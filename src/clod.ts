@@ -12,7 +12,7 @@ export interface ClodWallet {
 }
 
 export interface ClodEntry {
-  id: string;
+  id: string | number;
   ts: string | number;
   from: ClodWalletRef | string;
   to: ClodWalletRef | string;
@@ -21,7 +21,7 @@ export interface ClodEntry {
 }
 
 export interface ClodRequest {
-  id: string;
+  id: string | number;
   ts: string | number;
   from: ClodWalletRef | string;
   to: ClodWalletRef | string;
@@ -97,9 +97,14 @@ export interface ClodClientLike {
   getBankWallet(owner: string, walletName: string): Promise<ClodWallet | null>;
   getEntries(): Promise<ClodEntry[]>;
   getRequests(): Promise<ClodRequest[]>;
-  payRequest(id: string): Promise<ClodTransferResponse>;
-  cancelRequest(id: string): Promise<ClodCancelResponse>;
-  send(params: { from?: string; to: string; amount: number; memo?: string }): Promise<ClodTransferResponse>;
+  payRequest(id: string | number): Promise<ClodTransferResponse>;
+  cancelRequest(id: string | number): Promise<ClodCancelResponse>;
+  send(params: {
+    from?: { name: string; owner: string };
+    to: { name: string; owner: string };
+    amount: number;
+    memo?: string;
+  }): Promise<ClodTransferResponse>;
 }
 
 export class ClodClient implements ClodClientLike {
@@ -197,17 +202,17 @@ export class ClodClient implements ClodClientLike {
     return Array.isArray(data?.requests) ? data.requests : [];
   }
 
-  public async payRequest(id: string): Promise<ClodTransferResponse> {
+  public async payRequest(id: string | number): Promise<ClodTransferResponse> {
     return this.request<ClodTransferResponse>('POST', '/request/pay', { id });
   }
 
-  public async cancelRequest(id: string): Promise<ClodCancelResponse> {
+  public async cancelRequest(id: string | number): Promise<ClodCancelResponse> {
     return this.request<ClodCancelResponse>('POST', '/request/cancel', { id });
   }
 
   public async send(params: {
-    from?: string;
-    to: string;
+    from?: { name: string; owner: string };
+    to: { name: string; owner: string };
     amount: number;
     memo?: string;
   }): Promise<ClodTransferResponse> {

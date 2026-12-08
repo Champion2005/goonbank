@@ -75,7 +75,7 @@ export async function reconcilePendingWithdrawals(deps: {
   }
 
   const entries = await clod.getEntries();
-  const openById = new Map(openRequests.map((r) => [r.id, r]));
+  const openById = new Map(openRequests.map((r) => [String(r.id), r]));
 
   // Candidate outgoing entries sent by the specific bank wallet.
   const outgoingEntries = entries
@@ -95,7 +95,8 @@ export async function reconcilePendingWithdrawals(deps: {
   for (const pending of pendingRows) {
     // 1. Check whether the payment already settled in Clod /entries.
     const matched = outgoingEntries.find((item) => {
-      if (claimedEntryIds.has(item.entry.id)) return false;
+      const entryId = String(item.entry.id);
+      if (claimedEntryIds.has(entryId)) return false;
       if (item.to.owner.toLowerCase() !== pending.clod_owner.toLowerCase()) return false;
       if (item.entry.amount !== pending.amount) return false;
       const memoMatches =
@@ -104,7 +105,7 @@ export async function reconcilePendingWithdrawals(deps: {
     });
 
     if (matched) {
-      claimedEntryIds.add(matched.entry.id);
+      claimedEntryIds.add(String(matched.entry.id));
       db.markWithdrawalCompleted(pending.clod_request_id);
       missingCounts?.delete(pending.clod_request_id);
       reconciled += 1;
@@ -114,11 +115,12 @@ export async function reconcilePendingWithdrawals(deps: {
       continue;
     }
 
-    // 2. If the request is still open on Clod, safely retry /request/pay.
-    if (openById.has(pending.clod_request_id)) {
+    // 2. If the request is still open on Clod, safely retry /request/pay using original request ID type.
+    const openMatch = openById.get(pending.clod_request_id);
+    if (openMatch) {
       missingCounts?.delete(pending.clod_request_id);
       try {
-        await clod.payRequest(pending.clod_request_id);
+        await clod.payRequest(openMatch.id);
         db.markWithdrawalCompleted(pending.clod_request_id);
         reconciled += 1;
         logger.info(
@@ -197,10 +199,11 @@ export async function pollWithdrawalsOnce(deps: {
       config.withdrawalRequestDirection,
     );
     if (!requester) continue;
-    if (db.hasWithdrawal(req.id)) continue;
+    const reqIdStr = String(req.id);
+    if (db.hasWithdrawal(reqIdStr)) continue;
 
     const reservation = db.reserveWithdrawal({
-      clodRequestId: req.id,
+      clodRequestId: reqIdStr,
       clodOwner: requester,
       amount: req.amount,
       order: config.withdrawalOrder,
@@ -212,13 +215,13 @@ export async function pollWithdrawalsOnce(deps: {
     if (reservation.action === 'rejected') {
       rejected += 1;
       logger.warn(
-        `[withdrawals] Rejected request=${req.id} user=${requester} requested=${req.amount} available=${reservation.available}`,
+        `[withdrawals] Rejected request=${reqIdStr} user=${requester} requested=${req.amount} available=${reservation.available}`,
       );
       try {
         await clod.cancelRequest(req.id);
       } catch (error) {
         logger.error(
-          `[withdrawals] Failed to cancel rejected request=${req.id}: ${error instanceof Error ? error.message : String(error)}`,
+          `[withdrawals] Failed to cancel rejected request=${reqIdStr}: ${error instanceof Error ? error.message : String(error)}`,
         );
       }
       continue;
@@ -226,23 +229,23 @@ export async function pollWithdrawalsOnce(deps: {
 
     try {
       await clod.payRequest(req.id);
-      db.markWithdrawalCompleted(req.id);
+      db.markWithdrawalCompleted(reqIdStr);
       completed += 1;
       logger.info(
-        `[withdrawals] Paid request=${req.id} user=${requester} amount=${req.amount} order=${config.withdrawalOrder}`,
+        `[withdrawals] Paid request=${reqIdStr} user=${requester} amount=${req.amount} order=${config.withdrawalOrder}`,
       );
     } catch (error) {
       if (isDefinitiveClientFailure(error)) {
-        db.refundPendingWithdrawal(req.id, reservation.deductedLots);
+        db.refundPendingWithdrawal(reqIdStr, reservation.deductedLots);
         rejected += 1;
         logger.error(
-          `[withdrawals] Pay request=${req.id} rejected by Clod; balance restored: ${error instanceof Error ? error.message : String(error)}`,
+          `[withdrawals] Pay request=${reqIdStr} rejected by Clod; balance restored: ${error instanceof Error ? error.message : String(error)}`,
         );
       } else {
         // Network timeout / transient 5xx / 401: keep pending and reconcile against /entries on next poll.
         pending += 1;
         logger.warn(
-          `[withdrawals] Pay request=${req.id} uncertain (leaving pending for reconciliation): ${error instanceof Error ? error.message : String(error)}`,
+          `[withdrawals] Pay request=${reqIdStr} uncertain (leaving pending for reconciliation): ${error instanceof Error ? error.message : String(error)}`,
         );
       }
     }

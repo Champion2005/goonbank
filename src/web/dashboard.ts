@@ -633,6 +633,13 @@ export function renderDashboardHtml(): string {
       </div>
     </div>
 
+    <div id="walletPendingBanner" class="banner">
+      <div>
+        <strong>Clod API connected — waiting for bank wallet to be created &amp; seeded.</strong>
+        Once <code id="pendingWalletName">goonbank@Champion</code> is created on Clod Ledger, live vault balance tracking, deposit ingestion, and automated withdrawals will activate automatically on the next 10s poll.
+      </div>
+    </div>
+
     <div id="reserveBanner" class="banner danger">
       <div>
         <strong>Reserve Warning:</strong>
@@ -794,13 +801,13 @@ export function renderDashboardHtml(): string {
           <div class="guide-step">01 // DEPOSITS</div>
           <h3>Depositing via Clod Ledger</h3>
           <p>
-            Users deposit by sending Clod directly to <span class="inline-code" id="guideVaultTarget">GoonBank/wallet</span>
-            through the Clod Ledger API or existing Discord bot.
+            Users deposit by sending Clod directly to <span class="inline-code" id="guideVaultTarget">goonbank@Champion</span>
+            (created implicitly on first transaction).
           </p>
+          <div class="code-line" id="guideDepositJson">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":100}</div>
           <ul>
-            <li>GoonBank polls <span class="inline-code">GET /entries</span> every <span id="guidePollSec">10</span>s and credits <span class="inline-code">entry.from.owner</span> automatically.</li>
-            <li>Every deposit is deduplicated by <span class="inline-code">clod_entry_id</span> and starts a <strong>24-hour lockup</strong> before earning yield.</li>
-            <li>At <strong>12:00 AM America/New_York</strong>, deposits older than 24h earn <span class="inline-code">floor(eligible × 0.01)</span>, compounding on subsequent days.</li>
+            <li>Polled from <span class="inline-code">GET /entries</span> every <span id="guidePollSec">10</span>s and credited to <span class="inline-code">entry.from.owner</span> automatically.</li>
+            <li>Deposits enter a <strong>24-hour lockup</strong> before earning <span class="inline-code">floor(eligible × 0.01)</span> daily at <strong>12:00 AM ET</strong>.</li>
           </ul>
         </div>
 
@@ -808,13 +815,14 @@ export function renderDashboardHtml(): string {
           <div class="guide-step">02 // WITHDRAWALS</div>
           <h3>Requesting a Withdrawal</h3>
           <p>
-            Users withdraw by creating a <strong>Clod payment request</strong> targeting <span class="inline-code" id="guideBankOwner">GoonBank</span>
-            (via Clod <span class="inline-code">/requests</span> or the existing bot's request command).
+            Users withdraw by submitting a Clod <strong>payment request</strong> from <span class="inline-code" id="guideBankOwner">goonbank@Champion</span>
+            to their wallet.
           </p>
+          <div class="code-line" id="guideWithdrawJson">POST /request {"from":{"name":"goonbank","owner":"673358575506292746"},"to":{"name":"wallet","owner":"&lt;user_id&gt;"},"amount":100}</div>
           <ul>
-            <li>GoonBank polls <span class="inline-code">GET /requests</span> every <span id="guidePollSec2">10</span>s and checks the requester's available balance atomically.</li>
-            <li><strong>Sufficient funds:</strong> Deducted using <span class="inline-code" id="guideOrder">LIFO</span> (newest deposits first, preserving matured 24h deposits for interest) and auto-paid via <span class="inline-code">POST /request/pay</span>.</li>
-            <li><strong>Insufficient funds:</strong> Logged as rejected and automatically cancelled via <span class="inline-code">POST /request/cancel</span>.</li>
+            <li>Polled from <span class="inline-code">GET /requests</span> every <span id="guidePollSec2">10</span>s; strictly scoped to the bank wallet.</li>
+            <li><strong>Sufficient balance:</strong> Deducted <span class="inline-code" id="guideOrder">LIFO</span> (newest first, protecting matured 24h deposits) and auto-paid via <span class="inline-code">POST /request/pay</span>.</li>
+            <li><strong>Insufficient balance:</strong> Rejected and auto-cancelled via <span class="inline-code">POST /request/cancel</span>.</li>
           </ul>
         </div>
 
@@ -925,9 +933,14 @@ export function renderDashboardHtml(): string {
 
     function renderAccounts() {
       const tbody = document.getElementById('accountsBody');
-      const accounts = (state.data?.accounts ?? []).filter((a) =>
-        !state.search || a.clodOwner.toLowerCase().includes(state.search.toLowerCase())
-      );
+      const accounts = (state.data?.accounts ?? []).filter((a) => {
+        if (!state.search) return true;
+        const q = state.search.toLowerCase();
+        return (
+          a.clodOwner.toLowerCase().includes(q) ||
+          (a.displayName && a.displayName.toLowerCase().includes(q))
+        );
+      });
 
       if (accounts.length === 0) {
         tbody.innerHTML = '<tr><td colspan="5" class="empty">No active depositor balances yet.</td></tr>';
@@ -936,7 +949,7 @@ export function renderDashboardHtml(): string {
 
       tbody.innerHTML = accounts.map((a) => \`
         <tr>
-          <td class="owner-cell">\${esc(a.clodOwner)}</td>
+          <td class="owner-cell" title="\${esc(a.clodOwner)}">\${esc(a.displayName || a.clodOwner)}</td>
           <td class="num"><strong>\${fmtNum(a.total)}</strong></td>
           <td class="num pos">\${fmtNum(a.eligible)}</td>
           <td class="num muted">\${fmtNum(a.locked)}</td>
@@ -969,7 +982,7 @@ export function renderDashboardHtml(): string {
         return \`
           <tr>
             <td><span class="badge \${esc(item.type)}">\${esc(item.type)}</span></td>
-            <td class="owner-cell">\${esc(item.clodOwner)}</td>
+            <td class="owner-cell" title="\${esc(item.clodOwner)}">\${esc(item.displayName || item.clodOwner)}</td>
             <td class="num \${amtClass}">\${sign}\${fmtNum(item.amount)}</td>
             <td><span class="badge \${esc(item.status)}">\${esc(item.status)}</span></td>
             <td class="muted" style="font-family:var(--font-mono);font-size:12px">\${esc(item.id)}</td>
@@ -983,16 +996,25 @@ export function renderDashboardHtml(): string {
       state.data = d;
       state.nextInterestIso = d.nextInterestRunIso;
 
-      const walletDisplay = d.config.bankWalletName + '@' + d.config.bankClodOwner;
+      const walletDisplay =
+        d.clod.walletDisplay ||
+        (d.config.bankWalletName + '@' + (d.clod.accountUsername || d.config.bankClodOwner));
       document.getElementById('bankIdentity').textContent = walletDisplay.toUpperCase();
       document.getElementById('vaultWalletTag').textContent = walletDisplay;
       document.getElementById('withdrawalOrder').textContent = d.config.withdrawalOrder;
 
       const pollSec = Math.round((d.config.pollIntervalMs || 10000) / 1000);
+      const bankRefJson = JSON.stringify({ name: d.config.bankWalletName, owner: d.config.bankClodOwner });
       document.getElementById('guideVaultTarget').textContent = walletDisplay;
       document.getElementById('guideSeedTarget').textContent = walletDisplay;
       document.getElementById('guideBankOwner').textContent = walletDisplay;
-      document.getElementById('guideSeedCmd').textContent = 'Send to ' + walletDisplay + ' with memo: SEED initial reserve';
+      document.getElementById('guideDepositJson').textContent =
+        'POST /send {"to":' + bankRefJson + ',"amount":100}';
+      document.getElementById('guideWithdrawJson').textContent =
+        'POST /request {"from":' + bankRefJson + ',"to":{"name":"wallet","owner":"<user_id>"},"amount":100}';
+      document.getElementById('guideSeedCmd').textContent =
+        'POST /send {"to":' + bankRefJson + ',"amount":1000,"memo":"SEED initial reserve"}';
+      document.getElementById('pendingWalletName').textContent = walletDisplay;
       document.getElementById('guideOrder').textContent = d.config.withdrawalOrder;
       document.getElementById('guidePollSec').textContent = String(pollSec);
       document.getElementById('guidePollSec2').textContent = String(pollSec);
@@ -1000,20 +1022,29 @@ export function renderDashboardHtml(): string {
       const dot = document.getElementById('statusDot');
       const statusText = document.getElementById('statusText');
       const tokenBanner = document.getElementById('tokenBanner');
+      const walletPendingBanner = document.getElementById('walletPendingBanner');
       const reserveBanner = document.getElementById('reserveBanner');
 
       if (!d.clod.configured) {
         dot.className = 'dot warn';
         statusText.textContent = 'Awaiting API Token';
         tokenBanner.classList.add('show');
-      } else if (d.clod.connected) {
+        walletPendingBanner.classList.remove('show');
+      } else if (d.clod.connected && d.clod.walletFound) {
         dot.className = 'dot live';
         statusText.textContent = 'Clod Live';
         tokenBanner.classList.remove('show');
+        walletPendingBanner.classList.remove('show');
+      } else if (d.clod.connected && !d.clod.walletFound) {
+        dot.className = 'dot warn';
+        statusText.textContent = 'Clod Live · Wallet Pending';
+        tokenBanner.classList.remove('show');
+        walletPendingBanner.classList.add('show');
       } else {
         dot.className = 'dot err';
         statusText.textContent = 'Clod Sync Error';
         tokenBanner.classList.remove('show');
+        walletPendingBanner.classList.remove('show');
       }
 
       const vaultVal = d.clod.vaultBalance;

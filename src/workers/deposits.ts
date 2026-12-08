@@ -69,6 +69,8 @@ export async function pollDepositsOnce(deps: {
       continue;
     }
 
+    const entryId = String(entry.id);
+
     if (
       isTreasurySeedEntry({
         fromOwner: from.owner,
@@ -78,7 +80,7 @@ export async function pollDepositsOnce(deps: {
     ) {
       const insertedSeed = db.insertTreasurySeedIfNew({
         clodOwner: from.owner,
-        clodEntryId: entry.id,
+        clodEntryId: entryId,
         amount: entry.amount,
         memo: entry.memo,
         createdAt: entry.ts,
@@ -87,7 +89,7 @@ export async function pollDepositsOnce(deps: {
         seeded += 1;
         seededAmount += entry.amount;
         logger.info(
-          `[deposits] Recorded treasury seed entry=${entry.id} from=${from.owner} amount=${entry.amount} memo=${JSON.stringify(entry.memo ?? '')}`,
+          `[deposits] Recorded treasury seed entry=${entryId} from=${from.owner} amount=${entry.amount} memo=${JSON.stringify(entry.memo ?? '')}`,
         );
       }
       continue;
@@ -95,7 +97,7 @@ export async function pollDepositsOnce(deps: {
 
     const inserted = db.insertDepositIfNew({
       clodOwner: from.owner,
-      clodEntryId: entry.id,
+      clodEntryId: entryId,
       amount: entry.amount,
       createdAt: entry.ts,
     });
@@ -104,7 +106,7 @@ export async function pollDepositsOnce(deps: {
       ingested += 1;
       ingestedAmount += entry.amount;
       logger.info(
-        `[deposits] Ingested deposit entry=${entry.id} from=${from.owner} amount=${entry.amount}`,
+        `[deposits] Ingested deposit entry=${entryId} from=${from.owner} amount=${entry.amount}`,
       );
     }
   }

@@ -9,6 +9,8 @@ import { renderDashboardHtml } from './dashboard.js';
 export interface VaultStateSnapshot {
   configured: boolean;
   connected: boolean;
+  walletFound: boolean;
+  walletDisplay: string | null;
   accountUsername: string | null;
   vaultBalance: number | null;
   lastFetchedAt: string | null;
@@ -59,11 +61,14 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
   let cachedVault: VaultStateSnapshot = {
     configured: Boolean(clod),
     connected: false,
+    walletFound: false,
+    walletDisplay: null,
     accountUsername: getInitialClodAccount(),
     vaultBalance: null,
     lastFetchedAt: null,
     lastError: null,
   };
+  let ownerDisplayMap = new Map<string, string>();
   let lastVaultFetchMs = 0;
 
   async function getLiveVaultState(): Promise<VaultStateSnapshot> {
@@ -71,6 +76,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
       return {
         configured: false,
         connected: false,
+        walletFound: false,
+        walletDisplay: null,
         accountUsername: null,
         vaultBalance: null,
         lastFetchedAt: null,
@@ -85,14 +92,43 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
     lastVaultFetchMs = nowMs;
     try {
-      const wallet = await clod.getBankWallet(config.bankClodOwner, config.bankWalletName);
+      const wallets = await clod.getWallets();
+      const nextMap = new Map<string, string>();
+      for (const w of wallets) {
+        if (w.owner && w.display && w.name.toLowerCase() === 'wallet') {
+          nextMap.set(w.owner, w.display);
+        } else if (w.owner && w.display && !nextMap.has(w.owner)) {
+          nextMap.set(w.owner, w.display);
+        }
+      }
+      ownerDisplayMap = nextMap;
+
+      const ownerLower = config.bankClodOwner.toLowerCase();
+      const nameLower = config.bankWalletName.toLowerCase();
+      const displayTarget = `${nameLower}@${ownerLower}`;
+      const wallet =
+        wallets.find(
+          (w) =>
+            (w.owner.toLowerCase() === ownerLower && w.name.toLowerCase() === nameLower) ||
+            (typeof w.display === 'string' && w.display.toLowerCase() === displayTarget),
+        ) ?? null;
+
+      const accountUsername = getInitialClodAccount() ?? nextMap.get(config.bankClodOwner) ?? null;
       cachedVault = {
         configured: true,
         connected: true,
-        accountUsername: getInitialClodAccount() ?? wallet?.owner ?? config.bankClodOwner,
+        walletFound: Boolean(wallet),
+        walletDisplay:
+          wallet?.display ??
+          (accountUsername
+            ? `${config.bankWalletName}@${accountUsername}`
+            : `${config.bankWalletName}@${config.bankClodOwner}`),
+        accountUsername,
         vaultBalance: wallet ? wallet.balance : null,
         lastFetchedAt: new Date(nowMs).toISOString(),
-        lastError: wallet ? null : `Wallet ${config.bankClodOwner}/${config.bankWalletName} not found`,
+        lastError: wallet
+          ? null
+          : `Wallet "${config.bankWalletName}" for owner "${accountUsername ?? config.bankClodOwner}" not found yet on Clod`,
       };
     } catch (error) {
       cachedVault = {
@@ -150,6 +186,15 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             Promise.resolve(db.getSummaryCounters()),
           ]);
 
+        const enrichedAccounts = accounts.map((a) => ({
+          ...a,
+          displayName: ownerDisplayMap.get(a.clodOwner) ?? a.clodOwner,
+        }));
+        const enrichedActivity = recentActivity.map((item) => ({
+          ...item,
+          displayName: ownerDisplayMap.get(item.clodOwner) ?? item.clodOwner,
+        }));
+
         const payload = {
           generatedAt: now.toISOString(),
           config: {
@@ -163,9 +208,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           clod: vaultState,
           liabilities,
           counters,
-          accounts,
+          accounts: enrichedAccounts,
           interestRuns,
-          recentActivity,
+          recentActivity: enrichedActivity,
           nextInterestRunIso: getInterestScheduler()?.getNextRunIso() ?? null,
           workers: {
             deposits: getDepositWorker()?.getStatus() ?? PAUSED_WORKER,
