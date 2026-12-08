@@ -1577,21 +1577,19 @@ export function renderDashboardHtml(): string {
         dot.className = 'dot live';
       }
 
-      // Queued actions list inside My Account
+      // Queued actions list inside My Account (only shown when actively queued actions exist)
       const qBox = document.getElementById('queuedActionsBox');
       const qBody = document.getElementById('queuedActionsBody');
-      const visibleQueue = (d.queuedActions ?? []).filter((q) =>
-        q.status === 'queued' || (Date.now() - new Date(q.updatedAt).getTime() < 3600000)
-      );
+      const visibleQueue = (d.queuedActions ?? []).filter((q) => q.status === 'queued');
       if (d.me && visibleQueue.length > 0) {
         qBox.classList.remove('hidden');
         qBody.innerHTML = visibleQueue.map((q) => \`
           <tr>
             <td><span class="tag \${esc(q.actionType === 'withdraw' ? 'withdrawal' : q.actionType === 'repay' ? 'loan_repayment' : 'deposit')}">\${esc(q.actionType)}</span></td>
             <td class="num">\${fmtNum(q.amount)}</td>
-            <td><span class="tag \${esc(q.status === 'queued' ? 'pending' : q.status === 'failed' || q.status === 'cancelled' ? 'rejected' : 'completed')}" title="\${esc(q.lastError || '')}">\${esc(q.status)}</span></td>
+            <td><span class="tag pending" title="\${esc(q.lastError || '')}">queued</span></td>
             <td class="num muted">\${fmtUtc(q.createdAt)}</td>
-            <td class="num">\${q.status === 'queued' ? '<button type="button" class="btn ghost cancel-queue-btn" data-qid="' + esc(q.id) + '" style="padding:3px 8px;font-size:11px;">Cancel</button>' : ''}</td>
+            <td class="num"><button type="button" class="btn ghost cancel-queue-btn" data-qid="\${esc(q.id)}" style="padding:3px 8px;font-size:11px;">Cancel</button></td>
           </tr>
         \`).join('');
       } else {
