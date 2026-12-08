@@ -375,6 +375,59 @@ export function renderDashboardHtml(): string {
       font-size: 13px;
     }
 
+    .loan-masthead {
+      margin-bottom: 22px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border-gold);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .loan-masthead-title {
+      font-family: var(--font-serif);
+      font-size: clamp(2rem, 3.6vw, 2.8rem);
+      font-weight: 400;
+      line-height: 1;
+      letter-spacing: -0.01em;
+      color: var(--text-0);
+    }
+
+    .loan-masthead-title em {
+      font-style: italic;
+      color: var(--gold);
+    }
+
+    #page-loans .card {
+      position: relative;
+      overflow: hidden;
+    }
+
+    #page-loans .card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--gold), transparent);
+      opacity: 0.55;
+    }
+
+    #page-loans .card.danger::before {
+      background: linear-gradient(90deg, transparent, var(--crimson), transparent);
+      opacity: 0.7;
+    }
+
+    #page-loans .section-title {
+      font-family: var(--font-serif);
+      font-size: 1.55rem;
+      font-weight: 400;
+      color: var(--text-0);
+    }
+
     .stack {
       display: flex;
       flex-direction: column;
@@ -485,6 +538,11 @@ export function renderDashboardHtml(): string {
 
     <!-- PAGE 2: LOANS -->
     <main id="page-loans" class="page">
+      <div class="loan-masthead">
+        <h1 class="loan-masthead-title">GoonBank <em>Reserve</em></h1>
+        <span class="mono gold" style="font-size:12px;">Credit Facility</span>
+      </div>
+
       <div class="grid-3">
         <section class="card highlight">
           <div class="metric-label"><span>Available to Lend</span></div>
