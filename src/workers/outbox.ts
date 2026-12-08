@@ -33,9 +33,17 @@ export async function syncVaultSnapshotOnce(deps: {
   const wallets = await clod.getWallets();
   const now = new Date();
 
-  const ownersToSave: Array<{ clodOwner: string; displayName: string }> = [];
+  const ownersToSave: Array<{
+    clodOwner: string;
+    displayName: string;
+    walletBalance: number | null;
+  }> = [];
   const primaryDisplay = new Map<string, string>();
+  const personalWalletBal = new Map<string, number>();
   for (const w of wallets) {
+    if (w.owner && w.name.toLowerCase() === 'wallet' && typeof w.balance === 'number') {
+      personalWalletBal.set(w.owner, w.balance);
+    }
     if (w.owner && w.display) {
       if (w.name.toLowerCase() === 'wallet' || !primaryDisplay.has(w.owner)) {
         primaryDisplay.set(w.owner, w.display);
@@ -43,7 +51,11 @@ export async function syncVaultSnapshotOnce(deps: {
     }
   }
   for (const [clodOwner, displayName] of primaryDisplay.entries()) {
-    ownersToSave.push({ clodOwner, displayName });
+    ownersToSave.push({
+      clodOwner,
+      displayName,
+      walletBalance: personalWalletBal.has(clodOwner) ? personalWalletBal.get(clodOwner)! : null,
+    });
   }
   db.upsertKnownOwners(ownersToSave, now);
 

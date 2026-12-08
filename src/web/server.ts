@@ -228,10 +228,13 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         ? 0
         : Math.min(personalCap, loanPool.availableLoanPool);
 
+    const clodWalletBalance = db.getKnownOwnerWalletBalance(session.discordId);
+
     return {
       account: {
         ...breakdown,
         displayName: ownerDisplayMap.get(session.discordId) ?? session.username,
+        clodWalletBalance,
         personalLoanCap: personalCap,
         maxBorrowable,
       },

@@ -427,6 +427,26 @@ export function renderDashboardHtml(): string {
     }
     .action-row input { flex: 1; min-width: 0; }
 
+    .inline-status {
+      display: none;
+      font-size: 12px;
+      line-height: 1.45;
+      padding: 8px 10px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+    }
+    .inline-status.show { display: block; }
+    .inline-status.ok {
+      border-color: rgba(34, 197, 94, 0.35);
+      background: rgba(34, 197, 94, 0.1);
+      color: #bbf7d0;
+    }
+    .inline-status.err {
+      border-color: rgba(239, 68, 68, 0.38);
+      background: rgba(239, 68, 68, 0.1);
+      color: #fecaca;
+    }
+
     .token-bar {
       margin-top: 14px;
       padding-top: 14px;
@@ -674,12 +694,15 @@ export function renderDashboardHtml(): string {
       <section id="myAccountCard" class="card highlight hidden" style="margin-bottom:20px;">
         <div class="section-head">
           <h2 class="section-title" id="myAccountTitle">My Account</h2>
-          <span class="mono muted" id="myWithdrawableLabel">Withdrawable: 0</span>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;" class="mono muted">
+            <span id="myClodWalletHeader">wallet@user: —</span>
+            <span id="myWithdrawableLabel">Withdrawable: 0</span>
+          </div>
         </div>
         <div class="grid-4" style="margin-bottom:0;">
-          <div class="mini-stat"><div class="k">My Balance</div><div class="v" id="meTotal">0</div></div>
-          <div class="mini-stat"><div class="k">Eligible (≥24h)</div><div class="v pos" id="meEligible">0</div></div>
-          <div class="mini-stat"><div class="k">Locked (&lt;24h)</div><div class="v muted" id="meLocked">0</div></div>
+          <div class="mini-stat"><div class="k">GoonBank Balance</div><div class="v" id="meTotal">0</div></div>
+          <div class="mini-stat"><div class="k" id="meClodWalletLabel">wallet@user</div><div class="v gold" id="meClodWallet">—</div></div>
+          <div class="mini-stat"><div class="k">Eligible / Locked</div><div class="v" style="font-size:0.95rem;"><span class="pos" id="meEligible">0</span> <span class="muted">/</span> <span class="muted" id="meLocked">0</span></div></div>
           <div class="mini-stat"><div class="k">Active Loan Owed</div><div class="v gold" id="meLoanOwed">0</div></div>
         </div>
 
@@ -693,6 +716,7 @@ export function renderDashboardHtml(): string {
               <input type="number" id="depositAmount" class="input" min="0.01" step="any" placeholder="Amount" required />
               <button type="submit" class="btn" id="depositBtn">Deposit</button>
             </div>
+            <div id="depositFeedback" class="inline-status"></div>
           </form>
 
           <form id="withdrawForm" class="action-box">
@@ -704,6 +728,7 @@ export function renderDashboardHtml(): string {
               <input type="number" id="withdrawAmount" class="input" min="0.01" step="any" placeholder="Amount" required />
               <button type="submit" class="btn" id="withdrawBtn">Withdraw</button>
             </div>
+            <div id="withdrawFeedback" class="inline-status"></div>
           </form>
         </div>
 
@@ -721,6 +746,7 @@ export function renderDashboardHtml(): string {
             <div class="code" id="revealedTokenCode"></div>
             <button type="button" class="btn ghost" id="copyRevealedTokenBtn">Copy</button>
           </div>
+          <div id="tokenFeedback" class="inline-status" style="width:100%;"></div>
         </div>
 
         <div id="queuedActionsBox" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
@@ -1185,6 +1211,15 @@ export function renderDashboardHtml(): string {
       return m + 'm';
     }
 
+    function showInlineStatus(elOrId, message, type = 'ok') {
+      const el = typeof elOrId === 'string' ? document.getElementById(elOrId) : elOrId;
+      if (!el) return;
+      el.textContent = message;
+      el.className = 'inline-status show ' + (type === 'error' ? 'err' : 'ok');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.className = 'inline-status'; }, 8000);
+    }
+
     function showToast(message, type = 'success') {
       const el = document.getElementById('actionToast');
       el.textContent = message;
@@ -1409,6 +1444,7 @@ export function renderDashboardHtml(): string {
             <button type="submit" class="btn" id="repayLoanBtn" \${d.me.hasClodToken ? '' : 'disabled'}>1-Click Repay</button>
             <button type="button" class="btn ghost" id="inspectMyLoanBtn">Full History</button>
           </form>
+          <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
           \${d.me.hasClodToken ? '' : '<p class="muted" style="font-size:12px;margin-top:8px;">Save your personal Clod API token on Overview to enable 1-click repayment.</p>'}
         \`;
 
@@ -1423,10 +1459,10 @@ export function renderDashboardHtml(): string {
           btn.disabled = true;
           try {
             const res = await apiMutate('POST', '/api/actions/repay', { amount: amt });
-            showToast(res.queued ? res.message : ('Repayment of ' + fmtNum(amt) + ' submitted (entry #' + res.entryId + ').'));
+            showInlineStatus('loanActionFeedback', res.queued ? res.message : ('Repayment of ' + fmtNum(amt) + ' submitted (entry #' + res.entryId + ').'), 'ok');
             await load();
           } catch (err) {
-            showToast(err.message, 'error');
+            showInlineStatus('loanActionFeedback', err.message, 'error');
           } finally {
             btn.disabled = !state.data?.me?.hasClodToken;
           }
@@ -1442,6 +1478,7 @@ export function renderDashboardHtml(): string {
             <input type="number" id="borrowLoanAmount" class="input" min="1" step="any" max="\${d.me.account.maxBorrowable}" placeholder="\${clodOffline ? 'Clod API offline — new loans paused' : 'Loan amount (max ' + fmtNum(d.me.account.maxBorrowable) + ')'}" \${clodOffline ? 'disabled' : 'required'} />
             <button type="submit" class="btn" id="borrowLoanBtn" \${!clodOffline && d.me.account.maxBorrowable > 0 ? '' : 'disabled'}>Borrow Now</button>
           </form>
+          <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
           <p class="muted" style="font-size:12px;margin-top:8px;">\${clodOffline ? 'New loans automatically resume once Clod API recovers. Withdrawals, deposits, and repayments still auto-queue.' : 'Instant disbursement to your Clod wallet · 12%/day compounding (7d term), then 100%/day if unpaid.'}</p>
         \`;
 
@@ -1452,10 +1489,10 @@ export function renderDashboardHtml(): string {
           btn.disabled = true;
           try {
             const res = await apiMutate('POST', '/api/actions/borrow', { amount: amt });
-            showToast('Loan #' + res.loan.id + ' for ' + fmtNum(amt) + ' disbursed to your Clod wallet.');
+            showInlineStatus('loanActionFeedback', 'Loan #' + res.loan.id + ' for ' + fmtNum(amt) + ' disbursed to your Clod wallet.', 'ok');
             await load();
           } catch (err) {
-            showToast(err.message, 'error');
+            showInlineStatus('loanActionFeedback', err.message, 'error');
           } finally {
             btn.disabled = false;
           }
@@ -1636,9 +1673,18 @@ export function renderDashboardHtml(): string {
       document.getElementById('activityTitle').textContent = isAdmin || !auth.enabled ? 'All Transactions' : 'My Transactions';
 
       if (isAuthed && d.me) {
-        document.getElementById('myAccountTitle').textContent = 'My Account · ' + (d.me.account.displayName || auth.user.username);
+        const displayUser = d.me.account.displayName || auth.user.username;
+        const walletTag = 'wallet@' + displayUser;
+        const walletBalText = d.me.account.clodWalletBalance !== null && d.me.account.clodWalletBalance !== undefined
+          ? fmtNum(d.me.account.clodWalletBalance)
+          : '—';
+
+        document.getElementById('myAccountTitle').textContent = 'My Account · ' + displayUser;
+        document.getElementById('myClodWalletHeader').textContent = walletTag + ': ' + walletBalText;
         document.getElementById('myWithdrawableLabel').textContent = 'Withdrawable: ' + fmtNum(d.me.account.withdrawable);
         document.getElementById('meTotal').textContent = fmtNum(d.me.account.total);
+        document.getElementById('meClodWalletLabel').textContent = walletTag;
+        document.getElementById('meClodWallet').textContent = walletBalText;
         document.getElementById('meEligible').textContent = fmtNum(d.me.account.eligible);
         document.getElementById('meLocked').textContent = fmtNum(d.me.account.locked);
         document.getElementById('meLoanOwed').textContent = fmtNum(d.me.account.activeLoanOwed);
@@ -1646,7 +1692,7 @@ export function renderDashboardHtml(): string {
         const hasToken = d.me.hasClodToken;
         document.getElementById('depositBtn').disabled = !hasToken;
         document.getElementById('depositTokenHint').textContent = hasToken
-          ? 'Connected as ' + (d.me.clodUsername || auth.user.username)
+          ? walletTag + ': ' + walletBalText
           : 'Save Clod token below';
         document.getElementById('tokenStatusText').textContent = hasToken
           ? 'Personal Clod token saved (' + (d.me.clodUsername || auth.user.username) + ', AES-256-GCM encrypted).'
@@ -1930,10 +1976,10 @@ export function renderDashboardHtml(): string {
       try {
         const res = await apiMutate('POST', '/api/me/clod-token', { token });
         input.value = '';
-        showToast('Clod API token verified & encrypted for ' + res.clodUsername + '.');
+        showInlineStatus('tokenFeedback', 'Clod API token verified & encrypted for ' + res.clodUsername + '.', 'ok');
         await load();
       } catch (err) {
-        showToast(err.message, 'error');
+        showInlineStatus('tokenFeedback', err.message, 'error');
       } finally {
         btn.disabled = false;
       }
@@ -1958,7 +2004,7 @@ export function renderDashboardHtml(): string {
         box.classList.remove('hidden');
         btn.textContent = 'Hide Token';
       } catch (err) {
-        showToast(err.message, 'error');
+        showInlineStatus('tokenFeedback', err.message, 'error');
       } finally {
         btn.disabled = false;
       }
@@ -1979,10 +2025,10 @@ export function renderDashboardHtml(): string {
         state.tokenRevealed = false;
         document.getElementById('tokenRevealBox').classList.add('hidden');
         document.getElementById('revealedTokenCode').textContent = '';
-        showToast('Personal Clod token removed.');
+        showInlineStatus('tokenFeedback', 'Personal Clod token removed.', 'ok');
         await load();
       } catch (err) {
-        showToast(err.message, 'error');
+        showInlineStatus('tokenFeedback', err.message, 'error');
       }
     });
 
@@ -2040,10 +2086,14 @@ export function renderDashboardHtml(): string {
       try {
         const res = await apiMutate('POST', '/api/actions/deposit', { amount });
         input.value = '';
-        showToast(res.queued ? res.message : ('Deposited ' + fmtNum(amount) + ' to GoonBank (entry #' + res.entryId + ').'));
+        showInlineStatus(
+          'depositFeedback',
+          res.queued ? res.message : ('Deposited ' + fmtNum(amount) + ' to GoonBank (entry #' + res.entryId + ').'),
+          'ok',
+        );
         await load();
       } catch (err) {
-        showToast(err.message, 'error');
+        showInlineStatus('depositFeedback', err.message, 'error');
       } finally {
         btn.disabled = !state.data?.me?.hasClodToken;
       }
@@ -2058,10 +2108,14 @@ export function renderDashboardHtml(): string {
       try {
         const res = await apiMutate('POST', '/api/actions/withdraw', { amount });
         input.value = '';
-        showToast(res.queued ? res.message : ('Withdrew ' + fmtNum(amount) + ' to your Clod wallet (entry #' + res.entryId + ').'));
+        showInlineStatus(
+          'withdrawFeedback',
+          res.queued ? res.message : ('Withdrew ' + fmtNum(amount) + ' to your Clod wallet (entry #' + res.entryId + ').'),
+          'ok',
+        );
         await load();
       } catch (err) {
-        showToast(err.message, 'error');
+        showInlineStatus('withdrawFeedback', err.message, 'error');
       } finally {
         btn.disabled = false;
       }

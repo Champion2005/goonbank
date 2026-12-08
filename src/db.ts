@@ -390,6 +390,7 @@ export class GoonBankDB {
       CREATE TABLE IF NOT EXISTS known_owners (
         clod_owner TEXT PRIMARY KEY,
         display_name TEXT NOT NULL,
+        wallet_balance INTEGER,
         updated_at TEXT NOT NULL
       );
 
@@ -439,6 +440,14 @@ export class GoonBankDB {
           .prepare(`INSERT INTO meta (key, value) VALUES ('schema_version', '2')`)
           .run();
       });
+    }
+
+    // Ensure known_owners.wallet_balance exists on existing databases.
+    const ownerCols = this.sqlite.prepare('PRAGMA table_info(known_owners)').all() as Array<{
+      name: string;
+    }>;
+    if (!ownerCols.some((c) => c.name === 'wallet_balance')) {
+      this.sqlite.exec('ALTER TABLE known_owners ADD COLUMN wallet_balance INTEGER;');
     }
   }
 
@@ -570,22 +579,27 @@ export class GoonBankDB {
   }
 
   public upsertKnownOwners(
-    entries: Array<{ clodOwner: string; displayName: string }>,
+    entries: Array<{ clodOwner: string; displayName: string; walletBalance?: number | null }>,
     now: Date = new Date(),
   ): void {
     if (entries.length === 0) return;
     const nowIso = now.toISOString();
     this.transaction(() => {
       const stmt = this.sqlite.prepare(
-        `INSERT INTO known_owners (clod_owner, display_name, updated_at)
-         VALUES (?, ?, ?)
+        `INSERT INTO known_owners (clod_owner, display_name, wallet_balance, updated_at)
+         VALUES (?, ?, ?, ?)
          ON CONFLICT(clod_owner) DO UPDATE SET
            display_name = excluded.display_name,
+           wallet_balance = COALESCE(excluded.wallet_balance, known_owners.wallet_balance),
            updated_at = excluded.updated_at`,
       );
       for (const item of entries) {
         if (item.clodOwner && item.displayName) {
-          stmt.run(item.clodOwner, item.displayName, nowIso);
+          const balUnits =
+            typeof item.walletBalance === 'number' && Number.isFinite(item.walletBalance)
+              ? Math.round(item.walletBalance * MONEY_SCALE)
+              : null;
+          stmt.run(item.clodOwner, item.displayName, balUnits, nowIso);
         }
       }
     });
@@ -600,6 +614,16 @@ export class GoonBankDB {
       map.set(r.clod_owner, r.display_name);
     }
     return map;
+  }
+
+  public getKnownOwnerWalletBalance(clodOwner: string): number | null {
+    const row = this.sqlite
+      .prepare('SELECT wallet_balance FROM known_owners WHERE clod_owner = ?')
+      .get(clodOwner) as { wallet_balance: number | null } | undefined;
+    if (!row || row.wallet_balance === null || row.wallet_balance === undefined) {
+      return null;
+    }
+    return fromUnits(Number(row.wallet_balance));
   }
 
   /**
