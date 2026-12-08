@@ -9,12 +9,10 @@ export interface AppConfig {
   clodApiToken: string;
   bankClodOwner: string;
   bankWalletName: string;
+  treasuryOwners: string[];
   withdrawalOrder: WithdrawalOrder;
   withdrawalRequestDirection: WithdrawalRequestDirection;
   pollIntervalMs: number;
-  discordToken: string | null;
-  discordClientId: string | null;
-  discordGuildId: string | null;
   dbPath: string;
   port: number;
   host: string;
@@ -78,6 +76,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('BANK_WALLET_NAME must not be empty');
   }
 
+  const treasuryOwners = (env.TREASURY_OWNERS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
   const rawOrder = (env.WITHDRAWAL_ORDER ?? 'LIFO').trim().toUpperCase();
   if (rawOrder !== 'LIFO' && rawOrder !== 'FIFO') {
     throw new Error(`Invalid WITHDRAWAL_ORDER: expected "LIFO" or "FIFO", got "${env.WITHDRAWAL_ORDER}"`);
@@ -95,21 +98,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const host = (env.HOST ?? '0.0.0.0').trim() || '0.0.0.0';
   const dbPath = (env.DB_PATH ?? '/data/goonbank.db').trim() || '/data/goonbank.db';
 
-  const discordToken = env.DISCORD_TOKEN?.trim() || null;
-  const discordClientId = env.DISCORD_CLIENT_ID?.trim() || null;
-  const discordGuildId = env.DISCORD_GUILD_ID?.trim() || null;
-
   return {
     clodApiBaseUrl,
     clodApiToken,
     bankClodOwner,
     bankWalletName,
+    treasuryOwners,
     withdrawalOrder: rawOrder,
     withdrawalRequestDirection: rawDir,
     pollIntervalMs,
-    discordToken,
-    discordClientId,
-    discordGuildId,
     dbPath,
     port,
     host,

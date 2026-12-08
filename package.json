@@ -1,7 +1,7 @@
 {
   "name": "goonbank",
   "version": "1.0.0",
-  "description": "GoonBank — Automated Clod Ledger vault service with 1% daily compounding interest, Discord bot, and read-only dashboard",
+  "description": "GoonBank — Automated Clod Ledger vault service with 1% daily compounding interest and read-only dashboard",
   "type": "module",
   "main": "dist/index.js",
   "engines": {
@@ -15,8 +15,7 @@
     "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
-    "cron": "^4.3.0",
-    "discord.js": "^14.28.0"
+    "cron": "^4.3.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

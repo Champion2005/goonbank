@@ -420,9 +420,87 @@ export function renderDashboardHtml(): string {
     .badge.deposit { background: var(--emerald-soft); color: var(--emerald); }
     .badge.interest { background: var(--gold-soft); color: var(--gold); }
     .badge.withdrawal { background: var(--sky-soft); color: var(--sky); }
+    .badge.seed, .badge.seeded { background: rgba(168, 85, 247, 0.14); color: #c084fc; }
     .badge.completed, .badge.credited { background: var(--emerald-soft); color: var(--emerald); }
     .badge.pending { background: var(--amber-soft); color: var(--amber); }
     .badge.rejected { background: var(--crimson-soft); color: var(--crimson); }
+
+    /* How-To & Bot Integration Guide */
+    .guide-section {
+      margin-top: 24px;
+    }
+
+    .guide-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+    }
+    @media (max-width: 820px) {
+      .guide-grid { grid-template-columns: 1fr; }
+    }
+
+    .guide-card {
+      background: rgba(6, 8, 10, 0.65);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .guide-step {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--gold);
+    }
+
+    .guide-card h3 {
+      font-family: var(--font-serif);
+      font-size: 1.3rem;
+      font-weight: 400;
+      color: var(--text-0);
+    }
+
+    .guide-card p, .guide-card li {
+      font-size: 13px;
+      color: var(--text-1);
+      line-height: 1.55;
+    }
+
+    .guide-card ul {
+      padding-left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .code-line {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: var(--bg-1);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-0);
+      padding: 8px 10px;
+      border-radius: 7px;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
+    .inline-code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: rgba(255, 255, 255, 0.06);
+      padding: 1px 6px;
+      border-radius: 4px;
+      color: var(--text-0);
+    }
 
     /* Tabs */
     .tabs {
@@ -681,6 +759,7 @@ export function renderDashboardHtml(): string {
           <button class="tab" data-filter="deposit" type="button">Deposits</button>
           <button class="tab" data-filter="interest" type="button">Interest</button>
           <button class="tab" data-filter="withdrawal" type="button">Withdrawals</button>
+          <button class="tab" data-filter="seed" type="button">Seeds</button>
         </div>
       </div>
       <div class="table-wrap">
@@ -699,6 +778,73 @@ export function renderDashboardHtml(): string {
             <tr><td colspan="6" class="empty">Loading recent activity...</td></tr>
           </tbody>
         </table>
+      </div>
+    </section>
+
+    <section class="card guide-section" id="how-to">
+      <div class="panel-head">
+        <div>
+          <h2 class="panel-title">How GoonBank Works &amp; Bot Integration Guide</h2>
+          <div class="panel-meta">Deposit flow, automated withdrawals, treasury seeding, and read-only endpoints for the existing bot</div>
+        </div>
+      </div>
+
+      <div class="guide-grid">
+        <div class="guide-card">
+          <div class="guide-step">01 // DEPOSITS</div>
+          <h3>Depositing via Clod Ledger</h3>
+          <p>
+            Users deposit by sending Clod directly to <span class="inline-code" id="guideVaultTarget">GoonBank/wallet</span>
+            through the Clod Ledger API or existing Discord bot.
+          </p>
+          <ul>
+            <li>GoonBank polls <span class="inline-code">GET /entries</span> every <span id="guidePollSec">10</span>s and credits <span class="inline-code">entry.from.owner</span> automatically.</li>
+            <li>Every deposit is deduplicated by <span class="inline-code">clod_entry_id</span> and starts a <strong>24-hour lockup</strong> before earning yield.</li>
+            <li>At <strong>12:00 AM America/New_York</strong>, deposits older than 24h earn <span class="inline-code">floor(eligible × 0.01)</span>, compounding on subsequent days.</li>
+          </ul>
+        </div>
+
+        <div class="guide-card">
+          <div class="guide-step">02 // WITHDRAWALS</div>
+          <h3>Requesting a Withdrawal</h3>
+          <p>
+            Users withdraw by creating a <strong>Clod payment request</strong> targeting <span class="inline-code" id="guideBankOwner">GoonBank</span>
+            (via Clod <span class="inline-code">/requests</span> or the existing bot's request command).
+          </p>
+          <ul>
+            <li>GoonBank polls <span class="inline-code">GET /requests</span> every <span id="guidePollSec2">10</span>s and checks the requester's available balance atomically.</li>
+            <li><strong>Sufficient funds:</strong> Deducted using <span class="inline-code" id="guideOrder">LIFO</span> (newest deposits first, preserving matured 24h deposits for interest) and auto-paid via <span class="inline-code">POST /request/pay</span>.</li>
+            <li><strong>Insufficient funds:</strong> Logged as rejected and automatically cancelled via <span class="inline-code">POST /request/cancel</span>.</li>
+          </ul>
+        </div>
+
+        <div class="guide-card">
+          <div class="guide-step">03 // TREASURY SEEDING</div>
+          <h3>Seeding Vault Reserves</h3>
+          <p>
+            To seed <span class="inline-code" id="guideSeedTarget">GoonBank/wallet</span> with initial reserve liquidity
+            <strong>without</strong> creating a user deposit liability or paying 1% daily interest on the seed:
+          </p>
+          <div class="code-line">Send to GoonBank/wallet with memo: SEED initial reserve</div>
+          <ul>
+            <li>Any incoming transfer whose memo starts with <span class="inline-code">SEED</span> (case-insensitive) is recorded as a <strong>Treasury Seed</strong>, never a user liability.</li>
+            <li>Alternatively, add treasury sender usernames to <span class="inline-code">TREASURY_OWNERS</span> (comma-separated) in Coolify env vars.</li>
+          </ul>
+        </div>
+
+        <div class="guide-card">
+          <div class="guide-step">04 // READ-ONLY API</div>
+          <h3>Querying GoonBank from Your Bot</h3>
+          <p>
+            The existing Discord bot can fetch live read-only stats and per-user balances over HTTPS (all endpoints are strictly <span class="inline-code">GET</span>-only):
+          </p>
+          <div class="code-line">GET /api/overview</div>
+          <div class="code-line">GET /api/accounts/&lt;clod_username&gt;</div>
+          <div class="code-line">GET /health</div>
+          <p class="muted" style="font-size:12px;">
+            <span class="inline-code">/api/accounts/:owner</span> returns <span class="inline-code">total</span>, <span class="inline-code">eligible</span> (≥24h), <span class="inline-code">locked</span> (&lt;24h), <span class="inline-code">estimatedDailyInterest</span>, and the last 25 ledger entries.
+          </p>
+        </div>
       </div>
     </section>
 
@@ -812,7 +958,14 @@ export function renderDashboardHtml(): string {
 
       tbody.innerHTML = items.map((item) => {
         const sign = item.type === 'withdrawal' ? '−' : '+';
-        const amtClass = item.type === 'withdrawal' ? 'neg' : item.type === 'interest' ? 'gold-txt' : 'pos';
+        const amtClass =
+          item.type === 'withdrawal'
+            ? 'neg'
+            : item.type === 'interest'
+              ? 'gold-txt'
+              : item.type === 'seed'
+                ? ''
+                : 'pos';
         return \`
           <tr>
             <td><span class="badge \${esc(item.type)}">\${esc(item.type)}</span></td>
@@ -834,6 +987,15 @@ export function renderDashboardHtml(): string {
         (d.config.bankClodOwner + '/' + d.config.bankWalletName).toUpperCase();
       document.getElementById('vaultWalletTag').textContent = d.config.bankWalletName;
       document.getElementById('withdrawalOrder').textContent = d.config.withdrawalOrder;
+
+      const vaultTarget = d.config.bankClodOwner + '/' + d.config.bankWalletName;
+      const pollSec = Math.round((d.config.pollIntervalMs || 10000) / 1000);
+      document.getElementById('guideVaultTarget').textContent = vaultTarget;
+      document.getElementById('guideSeedTarget').textContent = vaultTarget;
+      document.getElementById('guideBankOwner').textContent = d.config.bankClodOwner;
+      document.getElementById('guideOrder').textContent = d.config.withdrawalOrder;
+      document.getElementById('guidePollSec').textContent = String(pollSec);
+      document.getElementById('guidePollSec2').textContent = String(pollSec);
 
       const dot = document.getElementById('statusDot');
       const statusText = document.getElementById('statusText');
@@ -929,7 +1091,8 @@ export function renderDashboardHtml(): string {
         fmtNum(d.counters.totalDepositsCount) + ' deposits · ' +
         fmtNum(d.counters.totalWithdrawalsCompleted) + ' paid · ' +
         fmtNum(d.counters.totalWithdrawalsPending) + ' pending · ' +
-        fmtNum(d.counters.totalWithdrawalsRejected) + ' rejected';
+        fmtNum(d.counters.totalWithdrawalsRejected) + ' rejected' +
+        (d.counters.treasurySeededTotal > 0 ? ' · ' + fmtNum(d.counters.treasurySeededTotal) + ' seeded' : '');
 
       // Worker cards
       const depW = d.workers.deposits;

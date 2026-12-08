@@ -223,6 +223,69 @@ describe('GoonBank Deposit Poller Idempotency', () => {
       db.close();
     }
   });
+
+  it('treats SEED-memo and TREASURY_OWNERS transfers as reserve seeds, never user liabilities', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const entries: ClodEntry[] = [
+        {
+          id: 'seed-memo-1',
+          ts: '2026-06-10T10:00:00.000Z',
+          from: { owner: 'founder', name: 'wallet' },
+          to: { owner: 'GoonBank', name: 'wallet' },
+          amount: 50_000,
+          memo: 'SEED initial reserve',
+        },
+        {
+          id: 'seed-owner-1',
+          ts: '2026-06-10T10:05:00.000Z',
+          from: { owner: 'treasury_ops', name: 'wallet' },
+          to: { owner: 'GoonBank', name: 'wallet' },
+          amount: 25_000,
+          memo: 'top up',
+        },
+        {
+          id: 'normal-user-1',
+          ts: '2026-06-10T10:10:00.000Z',
+          from: { owner: 'founder', name: 'wallet' },
+          to: { owner: 'GoonBank', name: 'wallet' },
+          amount: 1_000,
+          memo: 'personal savings',
+        },
+      ];
+
+      const clod = createMockClod({ async getEntries() { return entries; } });
+      const config = {
+        bankClodOwner: 'GoonBank',
+        bankWalletName: 'wallet',
+        treasuryOwners: ['treasury_ops'],
+      };
+
+      const res = await pollDepositsOnce({ db, clod, config, logger: silentLogger });
+      assert.equal(res.seeded, 2);
+      assert.equal(res.seededAmount, 75_000);
+      assert.equal(res.ingested, 1);
+      assert.equal(res.ingestedAmount, 1_000);
+
+      // Only the 1,000 normal deposit counts as a liability; the 75,000 seeds do not.
+      assert.equal(db.getTotalLiabilities().total, 1_000);
+      assert.equal(db.getBalanceBreakdown('founder').total, 1_000);
+      assert.equal(db.getBalanceBreakdown('treasury_ops').total, 0);
+      assert.equal(db.getSummaryCounters().treasurySeededTotal, 75_000);
+
+      // Daily 1% interest pays only on the 1,000 customer deposit (= 10), never on seeds.
+      const interest = await runDailyInterestOnce({
+        db,
+        clod: null,
+        config,
+        now: new Date('2026-06-15T04:00:00.000Z'),
+        logger: silentLogger,
+      });
+      assert.equal(interest.totalPaid, 10);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 describe('GoonBank Withdrawals (LIFO/FIFO, Insufficient Funds, Timeout Reconciliation)', () => {

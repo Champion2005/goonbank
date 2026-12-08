@@ -44,11 +44,11 @@ export interface BalanceBreakdown {
 }
 
 export interface HistoryItem {
-  type: 'deposit' | 'interest' | 'withdrawal';
+  type: 'deposit' | 'interest' | 'withdrawal' | 'seed';
   id: string;
   clodOwner: string;
   amount: number;
-  status: 'credited' | 'pending' | 'completed' | 'rejected';
+  status: 'credited' | 'seeded' | 'pending' | 'completed' | 'rejected';
   createdAt: string;
 }
 
@@ -148,6 +148,14 @@ export class GoonBankDB {
         total_paid INTEGER NOT NULL,
         executed_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS treasury_seeds (
+        clod_entry_id TEXT PRIMARY KEY,
+        clod_owner TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        memo TEXT,
+        created_at TEXT NOT NULL
+      );
     `);
   }
 
@@ -238,6 +246,27 @@ export class GoonBankDB {
         ) VALUES (?, ?, ?, ?, 'deposit', ?)`,
       )
       .run(params.clodOwner, params.clodEntryId, params.amount, params.amount, createdAtIso);
+    return Number(result.changes) > 0;
+  }
+
+  public insertTreasurySeedIfNew(params: {
+    clodOwner: string;
+    clodEntryId: string;
+    amount: number;
+    memo?: string | null;
+    createdAt: string | number | Date;
+  }): boolean {
+    if (!Number.isInteger(params.amount) || params.amount <= 0) {
+      return false;
+    }
+    const createdAtIso = toIsoUtc(params.createdAt);
+    const result = this.sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO treasury_seeds (
+          clod_entry_id, clod_owner, amount, memo, created_at
+        ) VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(params.clodEntryId, params.clodOwner, params.amount, params.memo ?? null, createdAtIso);
     return Number(result.changes) > 0;
   }
 
@@ -684,16 +713,25 @@ export class GoonBankDB {
              status,
              created_at
            FROM withdrawals
+           UNION ALL
+           SELECT
+             'seed' AS type,
+             clod_entry_id AS id,
+             clod_owner,
+             amount,
+             'seeded' AS status,
+             created_at
+           FROM treasury_seeds
          )
          ORDER BY created_at DESC
          LIMIT ?`,
       )
       .all(limit) as Array<{
-      type: 'deposit' | 'interest' | 'withdrawal';
+      type: 'deposit' | 'interest' | 'withdrawal' | 'seed';
       id: string;
       clod_owner: string;
       amount: number;
-      status: 'credited' | 'pending' | 'completed' | 'rejected';
+      status: 'credited' | 'seeded' | 'pending' | 'completed' | 'rejected';
       created_at: string;
     }>;
 
@@ -724,6 +762,7 @@ export class GoonBankDB {
     totalWithdrawalsPending: number;
     totalWithdrawalsRejected: number;
     cumulativeInterestPaid: number;
+    treasurySeededTotal: number;
     linkedUsersCount: number;
   } {
     const dep = this.sqlite
@@ -741,6 +780,9 @@ export class GoonBankDB {
     const interest = this.sqlite
       .prepare(`SELECT COALESCE(SUM(total_paid), 0) AS total FROM interest_runs`)
       .get() as { total: number };
+    const seeded = this.sqlite
+      .prepare(`SELECT COALESCE(SUM(amount), 0) AS total FROM treasury_seeds`)
+      .get() as { total: number };
     const users = this.sqlite
       .prepare(`SELECT COUNT(*) AS cnt FROM users`)
       .get() as { cnt: number };
@@ -751,6 +793,7 @@ export class GoonBankDB {
       totalWithdrawalsPending: Number(wPend.cnt),
       totalWithdrawalsRejected: Number(wRej.cnt),
       cumulativeInterestPaid: Number(interest.total),
+      treasurySeededTotal: Number(seeded.total),
       linkedUsersCount: Number(users.cnt),
     };
   }

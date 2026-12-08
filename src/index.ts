@@ -4,7 +4,6 @@ import { GoonBankDB } from './db.js';
 import { startDepositPoller, type PollerHandle } from './workers/deposits.js';
 import { startWithdrawalPoller } from './workers/withdrawals.js';
 import { startInterestScheduler, type InterestSchedulerHandle } from './workers/interest.js';
-import { startDiscordBot, type BotHandle } from './bot/index.js';
 import { startWebServer, type WebServerHandle } from './web/server.js';
 
 async function main(): Promise<void> {
@@ -25,7 +24,6 @@ async function main(): Promise<void> {
   let depositPoller: PollerHandle | null = null;
   let withdrawalPoller: PollerHandle | null = null;
   let interestScheduler: InterestSchedulerHandle | null = null;
-  let botHandle: BotHandle | null = null;
   let webHandle: WebServerHandle | null = null;
 
   // Start read-only dashboard immediately so health checks pass even while connecting to external APIs.
@@ -93,14 +91,6 @@ async function main(): Promise<void> {
     );
   }
 
-  try {
-    botHandle = await startDiscordBot({ db, clod, config });
-  } catch (error) {
-    console.error(
-      `[discord] Failed to start Discord bot: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-
   let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (shuttingDown) return;
@@ -111,9 +101,6 @@ async function main(): Promise<void> {
     withdrawalPoller?.stop();
     interestScheduler?.stop();
 
-    if (botHandle) {
-      await botHandle.stop().catch(() => {});
-    }
     if (webHandle) {
       await webHandle.stop().catch(() => {});
     }

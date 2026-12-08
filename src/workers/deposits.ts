@@ -6,6 +6,8 @@ export interface DepositPollResult {
   checked: number;
   ingested: number;
   ingestedAmount: number;
+  seeded: number;
+  seededAmount: number;
 }
 
 export interface WorkerStatus {
@@ -22,10 +24,25 @@ export interface PollerHandle {
   triggerNow(): Promise<void>;
 }
 
+const SEED_MEMO_REGEX = /^\[?\s*seed\s*\]?(\b|:|-|$)/i;
+
+export function isTreasurySeedEntry(params: {
+  fromOwner: string;
+  memo?: string | null;
+  treasuryOwners?: string[];
+}): boolean {
+  const memo = (params.memo ?? '').trim();
+  if (memo && SEED_MEMO_REGEX.test(memo)) {
+    return true;
+  }
+  const owners = params.treasuryOwners ?? [];
+  return owners.some((owner) => owner.toLowerCase() === params.fromOwner.toLowerCase());
+}
+
 export async function pollDepositsOnce(deps: {
   db: GoonBankDB;
   clod: ClodClientLike;
-  config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'>;
+  config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'> & { treasuryOwners?: string[] };
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }): Promise<DepositPollResult> {
   const { db, clod, config, logger = console } = deps;
@@ -33,6 +50,8 @@ export async function pollDepositsOnce(deps: {
 
   let ingested = 0;
   let ingestedAmount = 0;
+  let seeded = 0;
+  let seededAmount = 0;
   const bankOwnerLower = config.bankClodOwner.toLowerCase();
   const bankWalletLower = config.bankWalletName.toLowerCase();
 
@@ -43,6 +62,30 @@ export async function pollDepositsOnce(deps: {
     if (to.owner.toLowerCase() !== bankOwnerLower) continue;
     if (to.name.toLowerCase() !== bankWalletLower) continue;
     if (from.owner.toLowerCase() === bankOwnerLower) continue;
+
+    if (
+      isTreasurySeedEntry({
+        fromOwner: from.owner,
+        memo: entry.memo,
+        treasuryOwners: config.treasuryOwners,
+      })
+    ) {
+      const insertedSeed = db.insertTreasurySeedIfNew({
+        clodOwner: from.owner,
+        clodEntryId: entry.id,
+        amount: entry.amount,
+        memo: entry.memo,
+        createdAt: entry.ts,
+      });
+      if (insertedSeed) {
+        seeded += 1;
+        seededAmount += entry.amount;
+        logger.info(
+          `[deposits] Recorded treasury seed entry=${entry.id} from=${from.owner} amount=${entry.amount} memo=${JSON.stringify(entry.memo ?? '')}`,
+        );
+      }
+      continue;
+    }
 
     const inserted = db.insertDepositIfNew({
       clodOwner: from.owner,
@@ -64,6 +107,8 @@ export async function pollDepositsOnce(deps: {
     checked: entries.length,
     ingested,
     ingestedAmount,
+    seeded,
+    seededAmount,
   };
 }
 

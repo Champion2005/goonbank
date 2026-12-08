@@ -156,7 +156,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             bankClodOwner: config.bankClodOwner,
             bankWalletName: config.bankWalletName,
             withdrawalOrder: config.withdrawalOrder,
+            withdrawalRequestDirection: config.withdrawalRequestDirection,
             pollIntervalMs: config.pollIntervalMs,
+            clodApiBaseUrl: config.clodApiBaseUrl,
           },
           clod: vaultState,
           liabilities,
@@ -176,6 +178,33 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           'Cache-Control': 'no-store',
         });
         res.end(method === 'HEAD' ? undefined : JSON.stringify(payload));
+        return;
+      }
+
+      if (url.pathname.startsWith('/api/accounts/')) {
+        const rawOwner = url.pathname.slice('/api/accounts/'.length);
+        const clodOwner = decodeURIComponent(rawOwner).trim();
+        if (!clodOwner || clodOwner.includes('/')) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Invalid clodOwner path parameter' }));
+          return;
+        }
+        const now = new Date();
+        const breakdown = db.getBalanceBreakdown(clodOwner, now);
+        const history = db.getUserHistory(clodOwner, 25);
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          method === 'HEAD'
+            ? undefined
+            : JSON.stringify({
+                generatedAt: now.toISOString(),
+                account: breakdown,
+                history,
+              }),
+        );
         return;
       }
 
