@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { GoonBankDB } from '../src/db.js';
+import { AuthCrypto } from '../src/web/auth.js';
 import {
   ClodApiError,
   type ClodClientLike,
@@ -955,6 +956,42 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
       assert.equal(g2.garnishmentsAmount, 153_800);
       assert.equal(db.getOpenLoanByOwner('degen'), null); // Fully repaid!
       assert.equal(db.getBalanceBreakdown('degen').total, 6_200); // Excess credited to deposit!
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('GoonBank Auth Crypto & Encrypted Clod Token Storage', () => {
+  it('signs/verifies session payloads and encrypts/decrypts personal Clod tokens with AES-256-GCM', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const cryptoBox = new AuthCrypto('test-super-secret-key-32-bytes-long');
+
+      // Session signing & tamper detection
+      const signed = cryptoBox.signPayload({ sub: '12345', username: 'alice', exp: 9999999999 });
+      const verified = cryptoBox.verifyPayload<{ sub: string; username: string }>(signed);
+      assert.equal(verified?.sub, '12345');
+      assert.equal(verified?.username, 'alice');
+      assert.equal(cryptoBox.verifyPayload(signed + 'tamper'), null);
+
+      // AES-256-GCM encrypted token roundtrip & storage
+      const rawToken = 'eyJpZCI6IjEyMzQ1In0.secret-token-value';
+      const sealed = cryptoBox.encryptSecret(rawToken);
+      assert.notEqual(sealed, rawToken);
+      assert.equal(sealed.includes(rawToken), false);
+
+      db.saveEncryptedClodToken('12345', sealed, 'alice');
+      const stored = db.getEncryptedClodToken('12345');
+      assert.ok(stored);
+      assert.equal(stored.clodUsername, 'alice');
+      assert.equal(cryptoBox.decryptSecret(stored.encryptedToken), rawToken);
+
+      // Tampered ciphertext must fail GCM auth tag verification
+      assert.equal(cryptoBox.decryptSecret(stored.encryptedToken.slice(0, -2) + 'AA'), null);
+
+      assert.equal(db.deleteEncryptedClodToken('12345'), true);
+      assert.equal(db.getEncryptedClodToken('12345'), null);
     } finally {
       db.close();
     }

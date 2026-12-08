@@ -5,6 +5,7 @@ export function renderDashboardHtml(): string {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GoonBank</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2307090b'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='Georgia,serif' font-size='18' fill='%23d4a843'%3EG%3C/text%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
@@ -28,6 +29,7 @@ export function renderDashboardHtml(): string {
       --crimson-soft: rgba(239, 68, 68, 0.12);
       --sky: #38bdf8;
       --sky-soft: rgba(56, 189, 248, 0.12);
+      --discord: #5865f2;
       --radius: 10px;
       --font-serif: 'Instrument Serif', Georgia, serif;
       --font-sans: 'DM Sans', system-ui, sans-serif;
@@ -57,10 +59,10 @@ export function renderDashboardHtml(): string {
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 16px;
+      gap: 14px;
       padding-bottom: 18px;
       border-bottom: 1px solid var(--border);
-      margin-bottom: 28px;
+      margin-bottom: 26px;
     }
 
     .brand {
@@ -105,19 +107,20 @@ export function renderDashboardHtml(): string {
       border-radius: 8px;
       transition: color 0.15s, background 0.15s;
     }
-    .nav a:hover {
-      color: var(--text-0);
-      background: var(--bg-1);
-    }
-    .nav a.active {
-      color: var(--gold);
-      background: var(--gold-soft);
+    .nav a:hover { color: var(--text-0); background: var(--bg-1); }
+    .nav a.active { color: var(--gold); background: var(--gold-soft); }
+
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
     }
 
     .countdown-box {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
+      gap: 7px;
       font-family: var(--font-mono);
       font-size: 12px;
       color: var(--text-1);
@@ -128,7 +131,62 @@ export function renderDashboardHtml(): string {
       font-variant-numeric: tabular-nums;
     }
 
-    /* Alert Banner (only shown when action needed) */
+    .user-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text-0);
+    }
+    .avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 1px solid var(--border);
+    }
+
+    /* Buttons */
+    .btn {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border: 1px solid var(--border-gold);
+      background: var(--gold-soft);
+      color: var(--gold);
+      padding: 7px 13px;
+      border-radius: 7px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      text-decoration: none;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover { background: rgba(212, 168, 67, 0.2); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn.discord {
+      border-color: rgba(88, 101, 242, 0.55);
+      background: rgba(88, 101, 242, 0.16);
+      color: #c7ceff;
+      font-family: var(--font-sans);
+      font-weight: 500;
+      font-size: 13px;
+    }
+    .btn.discord:hover { background: rgba(88, 101, 242, 0.28); }
+    .btn.ghost {
+      border-color: var(--border);
+      background: var(--bg-0);
+      color: var(--text-1);
+    }
+    .btn.ghost:hover { color: var(--text-0); border-color: rgba(255, 255, 255, 0.2); }
+    .btn.danger {
+      border-color: rgba(239, 68, 68, 0.4);
+      background: var(--crimson-soft);
+      color: #fca5a5;
+    }
+
+    /* Alerts & Toasts */
     .alert {
       display: none;
       padding: 12px 16px;
@@ -145,12 +203,17 @@ export function renderDashboardHtml(): string {
       background: rgba(239, 68, 68, 0.1);
       color: #fecaca;
     }
+    .alert.success {
+      border-color: rgba(34, 197, 94, 0.4);
+      background: rgba(34, 197, 94, 0.1);
+      color: #bbf7d0;
+    }
 
-    /* Pages */
     .page { display: none; }
     .page.active { display: block; }
+    .hidden { display: none !important; }
 
-    /* Cards & Grids */
+    /* Layout Grids */
     .grid-2 {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -183,12 +246,8 @@ export function renderDashboardHtml(): string {
       border-radius: var(--radius);
       padding: 20px;
     }
-    .card.highlight {
-      border-color: var(--border-gold);
-    }
-    .card.danger {
-      border-color: rgba(239, 68, 68, 0.3);
-    }
+    .card.highlight { border-color: var(--border-gold); }
+    .card.danger { border-color: rgba(239, 68, 68, 0.3); }
 
     .metric-label {
       font-size: 12px;
@@ -209,9 +268,7 @@ export function renderDashboardHtml(): string {
       color: var(--text-0);
       line-height: 1.15;
     }
-    .metric-val.sm {
-      font-size: 1.35rem;
-    }
+    .metric-val.sm { font-size: 1.35rem; }
     .metric-val.gold { color: var(--gold); }
     .metric-val.pos { color: var(--emerald); }
     .metric-val.neg { color: var(--crimson); }
@@ -225,10 +282,7 @@ export function renderDashboardHtml(): string {
       flex-wrap: wrap;
       gap: 14px;
     }
-    .metric-foot span strong {
-      color: var(--text-1);
-      font-weight: 500;
-    }
+    .metric-foot span strong { color: var(--text-1); font-weight: 500; }
 
     .section-head {
       display: flex;
@@ -238,35 +292,24 @@ export function renderDashboardHtml(): string {
       gap: 12px;
       margin-bottom: 14px;
     }
+    .section-title { font-size: 15px; font-weight: 600; color: var(--text-0); }
 
-    .section-title {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text-0);
-    }
-
-    .search {
+    .input, .search {
       background: var(--bg-0);
       border: 1px solid var(--border);
       border-radius: 7px;
-      padding: 6px 11px;
+      padding: 7px 11px;
       color: var(--text-0);
       font-family: var(--font-mono);
-      font-size: 12px;
-      width: 200px;
+      font-size: 12.5px;
       outline: none;
     }
-    .search:focus { border-color: var(--gold); }
+    .input:focus, .search:focus { border-color: var(--gold); }
+    .search { width: 210px; }
 
     /* Tables */
     .table-wrap { overflow-x: auto; }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 13px;
-    }
-
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th {
       text-align: left;
       padding: 9px 10px;
@@ -277,7 +320,6 @@ export function renderDashboardHtml(): string {
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
     }
-
     td {
       padding: 11px 10px;
       border-bottom: 1px solid rgba(255, 255, 255, 0.04);
@@ -286,6 +328,9 @@ export function renderDashboardHtml(): string {
     }
     tbody tr:last-child td { border-bottom: none; }
     tbody tr:hover { background: rgba(255, 255, 255, 0.02); }
+    tr.clickable { cursor: pointer; }
+    tr.selected-row { background: rgba(212, 168, 67, 0.08); }
+    tr.default-row td { color: #fca5a5; }
 
     .num { text-align: right; font-family: var(--font-mono); }
     .mono { font-family: var(--font-mono); }
@@ -294,7 +339,6 @@ export function renderDashboardHtml(): string {
     .neg { color: var(--crimson); }
     .gold { color: var(--gold); }
 
-    /* Minimal Status Tag */
     .tag {
       display: inline-block;
       padding: 2px 7px;
@@ -311,7 +355,6 @@ export function renderDashboardHtml(): string {
     .tag.seed, .tag.seeded { background: rgba(168, 85, 247, 0.14); color: #c084fc; }
     .tag.pending { background: var(--amber-soft); color: var(--amber); }
 
-    /* Tabs */
     .tabs {
       display: inline-flex;
       gap: 4px;
@@ -330,32 +373,145 @@ export function renderDashboardHtml(): string {
       font-size: 12px;
       font-weight: 500;
     }
-    .tab.active {
-      background: var(--bg-2);
-      color: var(--text-0);
-    }
+    .tab.active { background: var(--bg-2); color: var(--text-0); }
 
-    /* Docs */
-    .doc-card {
+    /* Action Boxes */
+    .action-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+    }
+    @media (max-width: 680px) {
+      .action-grid { grid-template-columns: 1fr; }
+    }
+    .action-box {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
       display: flex;
       flex-direction: column;
       gap: 10px;
     }
-    .doc-card h3 {
-      font-size: 15px;
-      font-weight: 600;
-      color: var(--text-0);
+    .action-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
     }
-    .doc-card p, .doc-card li {
-      font-size: 13px;
+    .action-row input { flex: 1; min-width: 0; }
+
+    .token-bar {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12.5px;
       color: var(--text-1);
     }
-    .doc-card ul {
-      padding-left: 16px;
+
+    .gate-card {
+      text-align: center;
+      padding: 32px 20px;
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      align-items: center;
+      gap: 12px;
     }
+    .gate-card p { font-size: 13.5px; color: var(--text-1); max-width: 440px; }
+
+    /* Loans Page Golden Reserve Theme */
+    .loan-masthead {
+      margin-bottom: 22px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border-gold);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .loan-masthead-title {
+      font-family: var(--font-serif);
+      font-size: clamp(2rem, 3.6vw, 2.8rem);
+      font-weight: 400;
+      line-height: 1;
+      letter-spacing: -0.01em;
+      color: var(--text-0);
+    }
+    .loan-masthead-title em { font-style: italic; color: var(--gold); }
+
+    #page-loans .card { position: relative; overflow: hidden; }
+    #page-loans .card::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--gold), transparent);
+      opacity: 0.55;
+    }
+    #page-loans .card.danger::before {
+      background: linear-gradient(90deg, transparent, var(--crimson), transparent);
+      opacity: 0.7;
+    }
+    #page-loans .section-title {
+      font-family: var(--font-serif);
+      font-size: 1.55rem;
+      font-weight: 400;
+      color: var(--text-0);
+    }
+
+    /* Calculator & Inspector */
+    .inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .calc-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 820px) { .calc-grid { grid-template-columns: 1fr; } }
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+    .field label { font-size: 12px; color: var(--text-1); display: flex; justify-content: space-between; }
+    .field input[type="number"] {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 8px 11px;
+      color: var(--text-0);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      outline: none;
+      width: 100%;
+    }
+    .field input:focus { border-color: var(--gold); }
+    .field input[type="range"] { width: 100%; accent-color: var(--gold); cursor: pointer; }
+    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+    .calc-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+    @media (max-width: 560px) { .calc-summary { grid-template-columns: 1fr; } }
+
+    .mini-stat {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .mini-stat .k { font-size: 11px; color: var(--text-2); margin-bottom: 4px; }
+    .mini-stat .v { font-family: var(--font-mono); font-size: 1rem; font-weight: 600; color: var(--text-0); }
+
+    .detail-box { display: none; margin-bottom: 20px; }
+    .detail-box.show { display: block; }
+    .copy-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+    .copy-row .code { flex: 1; }
+
+    /* Docs */
+    .doc-card { display: flex; flex-direction: column; gap: 10px; }
+    .doc-card h3 { font-size: 15px; font-weight: 600; color: var(--text-0); }
+    .doc-card p, .doc-card li { font-size: 13px; color: var(--text-1); }
+    .doc-card ul { padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
     .code {
       font-family: var(--font-mono);
       font-size: 11.5px;
@@ -368,196 +524,8 @@ export function renderDashboardHtml(): string {
       white-space: nowrap;
     }
 
-    .empty {
-      text-align: center;
-      padding: 28px 12px;
-      color: var(--text-2);
-      font-size: 13px;
-    }
-
-    .loan-masthead {
-      margin-bottom: 22px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border-gold);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-    }
-
-    .loan-masthead-title {
-      font-family: var(--font-serif);
-      font-size: clamp(2rem, 3.6vw, 2.8rem);
-      font-weight: 400;
-      line-height: 1;
-      letter-spacing: -0.01em;
-      color: var(--text-0);
-    }
-
-    .loan-masthead-title em {
-      font-style: italic;
-      color: var(--gold);
-    }
-
-    #page-loans .card {
-      position: relative;
-      overflow: hidden;
-    }
-
-    #page-loans .card::before {
-      content: '';
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      height: 2px;
-      background: linear-gradient(90deg, transparent, var(--gold), transparent);
-      opacity: 0.55;
-    }
-
-    #page-loans .card.danger::before {
-      background: linear-gradient(90deg, transparent, var(--crimson), transparent);
-      opacity: 0.7;
-    }
-
-    #page-loans .section-title {
-      font-family: var(--font-serif);
-      font-size: 1.55rem;
-      font-weight: 400;
-      color: var(--text-0);
-    }
-
-    /* Calculator & Loan Detail Inspector */
-    .inline-form {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .btn {
-      cursor: pointer;
-      border: 1px solid var(--border-gold);
-      background: var(--gold-soft);
-      color: var(--gold);
-      padding: 6px 12px;
-      border-radius: 7px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      transition: background 0.15s, border-color 0.15s;
-    }
-    .btn:hover {
-      background: rgba(212, 168, 67, 0.2);
-    }
-    .btn.ghost {
-      border-color: var(--border);
-      background: var(--bg-0);
-      color: var(--text-1);
-    }
-    .btn.ghost:hover {
-      color: var(--text-0);
-      border-color: rgba(255, 255, 255, 0.2);
-    }
-
-    .calc-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-      gap: 20px;
-      align-items: start;
-    }
-    @media (max-width: 820px) {
-      .calc-grid { grid-template-columns: 1fr; }
-    }
-
-    .field {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      margin-bottom: 14px;
-    }
-    .field label {
-      font-size: 12px;
-      color: var(--text-1);
-      display: flex;
-      justify-content: space-between;
-    }
-    .field input[type="number"],
-    .field input[type="text"] {
-      background: var(--bg-0);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 8px 11px;
-      color: var(--text-0);
-      font-family: var(--font-mono);
-      font-size: 13px;
-      outline: none;
-      width: 100%;
-    }
-    .field input:focus { border-color: var(--gold); }
-    .field input[type="range"] {
-      width: 100%;
-      accent-color: var(--gold);
-      cursor: pointer;
-    }
-
-    .presets {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      margin-top: 2px;
-    }
-
-    .calc-summary {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 10px;
-      margin-bottom: 14px;
-    }
-    @media (max-width: 560px) {
-      .calc-summary { grid-template-columns: 1fr; }
-    }
-    .mini-stat {
-      background: var(--bg-0);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-    }
-    .mini-stat .k {
-      font-size: 11px;
-      color: var(--text-2);
-      margin-bottom: 4px;
-    }
-    .mini-stat .v {
-      font-family: var(--font-mono);
-      font-size: 1rem;
-      font-weight: 600;
-      color: var(--text-0);
-    }
-
-    tr.clickable { cursor: pointer; }
-    tr.selected-row { background: rgba(212, 168, 67, 0.08); }
-    tr.default-row td { color: #fca5a5; }
-
-    .detail-box {
-      display: none;
-      margin-bottom: 20px;
-    }
-    .detail-box.show { display: block; }
-
-    .copy-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 10px;
-    }
-    .copy-row .code { flex: 1; }
-
-    .stack {
-      display: flex;
-      flex-direction: column;
-      gap: 20px;
-    }
+    .empty { text-align: center; padding: 28px 12px; color: var(--text-2); font-size: 13px; }
+    .stack { display: flex; flex-direction: column; gap: 20px; }
   </style>
 </head>
 <body>
@@ -573,13 +541,19 @@ export function renderDashboardHtml(): string {
         <a href="/activity" data-route="/activity">Activity</a>
         <a href="/docs" data-route="/docs">Guide</a>
       </nav>
-      <div class="countdown-box">
-        <span>Next interest</span>
-        <strong id="countdown">--:--:--</strong>
+      <div class="topbar-right">
+        <div class="countdown-box">
+          <span>Next interest</span>
+          <strong id="countdown">--:--:--</strong>
+        </div>
+        <div id="authArea">
+          <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+        </div>
       </div>
     </header>
 
     <div id="alertBox" class="alert"></div>
+    <div id="actionToast" class="alert"></div>
 
     <!-- PAGE 1: OVERVIEW -->
     <main id="page-overview" class="page">
@@ -625,7 +599,7 @@ export function renderDashboardHtml(): string {
         <section class="card">
           <div class="metric-label">
             <span>Loans</span>
-            <a href="/loans" data-route="/loans" style="color:var(--gold);text-decoration:none;font-size:12px;">View terms →</a>
+            <a href="/loans" data-route="/loans" style="color:var(--gold);text-decoration:none;font-size:12px;">Open loans →</a>
           </div>
           <div class="metric-val sm" id="kpiLoansOut">0</div>
           <div class="metric-foot">
@@ -636,9 +610,64 @@ export function renderDashboardHtml(): string {
         </section>
       </div>
 
-      <section class="card">
+      <!-- Signed-out Gate -->
+      <section id="overviewAuthGate" class="card gate-card hidden">
+        <h2 class="section-title">Account Access Restricted</h2>
+        <p>Individual balances, deposits, and loans are private. Sign in with Discord and verify server membership to manage your account.</p>
+        <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+      </section>
+
+      <!-- Authenticated Member: My Account + 1-Click Deposit/Withdraw -->
+      <section id="myAccountCard" class="card highlight hidden" style="margin-bottom:20px;">
         <div class="section-head">
-          <h2 class="section-title">Depositors</h2>
+          <h2 class="section-title" id="myAccountTitle">My Account</h2>
+          <span class="mono muted" id="myWithdrawableLabel">Withdrawable: 0</span>
+        </div>
+        <div class="grid-4" style="margin-bottom:0;">
+          <div class="mini-stat"><div class="k">My Balance</div><div class="v" id="meTotal">0</div></div>
+          <div class="mini-stat"><div class="k">Eligible (≥24h)</div><div class="v pos" id="meEligible">0</div></div>
+          <div class="mini-stat"><div class="k">Locked (&lt;24h)</div><div class="v muted" id="meLocked">0</div></div>
+          <div class="mini-stat"><div class="k">Active Loan Owed</div><div class="v gold" id="meLoanOwed">0</div></div>
+        </div>
+
+        <div class="action-grid">
+          <form id="depositForm" class="action-box">
+            <div class="metric-label" style="margin-bottom:0;">
+              <span>Deposit to GoonBank</span>
+              <span class="muted" id="depositTokenHint">Requires Clod token</span>
+            </div>
+            <div class="action-row">
+              <input type="number" id="depositAmount" class="input" min="0.01" step="any" placeholder="Amount" required />
+              <button type="submit" class="btn" id="depositBtn">Deposit</button>
+            </div>
+          </form>
+
+          <form id="withdrawForm" class="action-box">
+            <div class="metric-label" style="margin-bottom:0;">
+              <span>Withdraw to Wallet</span>
+              <span class="muted">Instant 1-click</span>
+            </div>
+            <div class="action-row">
+              <input type="number" id="withdrawAmount" class="input" min="0.01" step="any" placeholder="Amount" required />
+              <button type="submit" class="btn" id="withdrawBtn">Withdraw</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="token-bar">
+          <div id="tokenStatusText">Personal Clod token enables 1-click deposits &amp; loan repayments (AES-256-GCM encrypted).</div>
+          <form id="saveTokenForm" class="inline-form">
+            <input type="password" id="clodTokenInput" class="input" style="width:230px;" placeholder="Paste your Clod API token..." autocomplete="off" />
+            <button type="submit" class="btn ghost" id="saveTokenBtn">Save Token</button>
+            <button type="button" class="btn danger hidden" id="removeTokenBtn">Remove</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- Admin-only: All Depositors Table -->
+      <section id="adminDepositorsCard" class="card hidden">
+        <div class="section-head">
+          <h2 class="section-title">All Depositors</h2>
           <input type="search" id="accountSearch" class="search" placeholder="Search account..." autocomplete="off" />
         </div>
         <div class="table-wrap">
@@ -665,13 +694,13 @@ export function renderDashboardHtml(): string {
     <main id="page-loans" class="page">
       <div class="loan-masthead">
         <h1 class="loan-masthead-title">GoonBank <em>Reserve</em></h1>
-        <form id="loanLookupForm" class="inline-form">
-          <input type="search" id="loanLookupInput" class="search" placeholder="Look up your username or ID..." autocomplete="off" />
+        <form id="loanLookupForm" class="inline-form hidden">
+          <input type="search" id="loanLookupInput" class="search" placeholder="Admin lookup: username or ID..." autocomplete="off" />
           <button type="submit" class="btn">Inspect</button>
         </form>
       </div>
 
-      <!-- Detailed Loan / Borrower Inspector (opens on lookup or clicking a loan row) -->
+      <!-- Detailed Loan / Borrower Inspector -->
       <section id="loanDetailBox" class="card highlight detail-box">
         <div class="section-head">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -728,10 +757,27 @@ export function renderDashboardHtml(): string {
       </div>
 
       <div class="stack">
-        <section class="card">
+        <!-- Logged-out Loans Gate -->
+        <section id="loansAuthGate" class="card gate-card hidden">
+          <h2 class="section-title">Sign in to Borrow or View Your Loan</h2>
+          <p>Loan balances and borrowing actions require Discord server verification.</p>
+          <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+        </section>
+
+        <!-- Authenticated Member: 1-Click Borrow or Repay Panel -->
+        <section id="myLoanActionCard" class="card highlight hidden">
           <div class="section-head">
-            <h2 class="section-title">Loans</h2>
-            <span class="muted" style="font-size:12px;">Click any loan for full breakdown &amp; repay payload</span>
+            <h2 class="section-title" id="myLoanActionTitle">Borrow from Reserve</h2>
+            <span class="mono gold" id="myLoanLimitLabel">Max borrowable: 0</span>
+          </div>
+          <div id="myLoanActionBody"></div>
+        </section>
+
+        <!-- Scoped Loans Table (Own loans for member, All loans for admin) -->
+        <section id="loansTableCard" class="card hidden">
+          <div class="section-head">
+            <h2 class="section-title" id="loansTableTitle">My Loans</h2>
+            <span class="muted" style="font-size:12px;">Click any loan for full breakdown &amp; history</span>
           </div>
           <div class="table-wrap">
             <table>
@@ -748,13 +794,13 @@ export function renderDashboardHtml(): string {
                 </tr>
               </thead>
               <tbody id="loansBody">
-                <tr><td colspan="8" class="empty">No loans issued yet.</td></tr>
+                <tr><td colspan="8" class="empty">No loans yet.</td></tr>
               </tbody>
             </table>
           </div>
         </section>
 
-        <!-- Interactive Loan Payoff & Eligibility Calculator -->
+        <!-- Interactive Loan Payoff & Eligibility Calculator (Always available) -->
         <section class="card">
           <div class="section-head">
             <h2 class="section-title">Loan Calculator</h2>
@@ -829,9 +875,15 @@ export function renderDashboardHtml(): string {
     <!-- PAGE 3: ACTIVITY -->
     <main id="page-activity" class="page">
       <div class="stack">
-        <section class="card">
+        <section id="activityAuthGate" class="card gate-card hidden">
+          <h2 class="section-title">Transaction History is Private</h2>
+          <p>Sign in with Discord to view your deposits, withdrawals, and loan repayments.</p>
+          <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+        </section>
+
+        <section id="activityTableCard" class="card hidden">
           <div class="section-head">
-            <h2 class="section-title">Transactions</h2>
+            <h2 class="section-title" id="activityTitle">Transactions</h2>
             <div class="tabs" id="activityTabs">
               <button class="tab active" data-filter="all" type="button">All</button>
               <button class="tab" data-filter="deposit" type="button">Deposits</button>
@@ -886,47 +938,41 @@ export function renderDashboardHtml(): string {
       <div class="stack">
         <div class="grid-2" style="margin-bottom:0;">
           <section class="card doc-card">
-            <h3>1. Borrow a Loan</h3>
-            <p>Submit a Clod payment request against <span class="mono" id="docVault">goonbank@Champion</span> with memo starting with <span class="mono">LOAN</span>.</p>
+            <h3>1. Dashboard &amp; Discord Login</h3>
+            <p>Sign in with Discord to verify server membership and unlock your private account view:</p>
+            <ul>
+              <li><strong>Withdraw &amp; Borrow:</strong> Instant 1-click execution straight from <span class="mono" id="docVault">goonbank@Champion</span> to your wallet.</li>
+              <li><strong>Deposit &amp; Repay:</strong> Save your personal Clod API token (encrypted with AES-256-GCM and verified to match your Discord ID) for 1-click deposits &amp; loan repayments, or send directly via Clod.</li>
+              <li><strong>Privacy:</strong> Members see only their own balances, loans, and activity.</li>
+            </ul>
+          </section>
+
+          <section class="card doc-card">
+            <h3>2. Borrowing via Clod / Bot</h3>
+            <p>Borrowers can also request loans via Clod <span class="mono">POST /request</span> with memo starting with <span class="mono">LOAN</span>:</p>
             <div class="code" id="docLoan">POST /request {"from":{"name":"goonbank","owner":"673358575506292746"},"to":{"name":"wallet","owner":"&lt;user_id&gt;"},"amount":10000,"memo":"LOAN"}</div>
             <ul>
-              <li><strong>Limits:</strong> Up to <strong>50,000</strong> uncollateralized, or up to <strong>10×</strong> your GoonBank deposits (collateral locked while open). Max 1 open loan per user; global cap <strong>75%</strong> of loan pool.</li>
-              <li><strong>Approval:</strong> GoonBank polls every 10s. Valid requests are auto-paid via <span class="mono">/request/pay</span>; requests violating caps are auto-cancelled via <span class="mono">/request/cancel</span>.</li>
-              <li><strong>Interest:</strong> Compounds <strong>12%/day</strong> at 12:00 AM ET for 7 days.</li>
+              <li><strong>Caps:</strong> Up to <strong>50,000</strong> uncollateralized, or <strong>10×</strong> GoonBank deposits (collateral locked). Global pool cap: <strong>75%</strong>. Max 1 open loan per user.</li>
+              <li><strong>Interest:</strong> <strong>12%/day</strong> compounding for 7 days at 12:00 AM ET.</li>
             </ul>
           </section>
 
           <section class="card doc-card">
-            <h3>2. Repay &amp; Default Rules</h3>
-            <p>Send Clod to <span class="mono" id="docVault2">goonbank@Champion</span> with memo starting with <span class="mono">REPAY</span> (partial or full repayment allowed anytime).</p>
+            <h3>3. Repaying &amp; Default Rules</h3>
+            <p>Repay anytime via the dashboard or by sending Clod to <span class="mono" id="docVault2">goonbank@Champion</span> with memo <span class="mono">REPAY</span>:</p>
             <div class="code" id="docRepay">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":11200,"memo":"REPAY"}</div>
             <ul>
-              <li><strong>Waterfall:</strong> Payments reduce accrued interest first, then principal. Any overpayment above total owed is credited to your savings balance.</li>
-              <li><strong>7-Day Default:</strong> Unpaid loans flip to <span class="mono">defaulted</span> past 7 days — GoonBank collateral is seized automatically, rate jumps to <strong>100%/day</strong> compounding, and <strong>100% of any new deposits</strong> are auto-garnished until fully paid.</li>
+              <li><strong>Waterfall:</strong> Reduces accrued interest first, then principal; overpayment credits to savings.</li>
+              <li><strong>Default (&gt;7d):</strong> GoonBank collateral seized automatically, rate jumps to <strong>100%/day</strong>, and <strong>100% of new deposits</strong> are auto-garnished until paid off.</li>
             </ul>
           </section>
 
           <section class="card doc-card">
-            <h3>3. Bot Tracking &amp; Read-Only API</h3>
-            <p>The existing Discord bot can query live vault, account, and loan details via <span class="mono">GET</span> endpoints (accepts owner ID <em>or</em> display name like <span class="mono">Champion</span>):</p>
-            <div class="code">GET /api/accounts/&lt;username_or_id&gt;</div>
-            <div class="code">GET /api/loans · GET /api/loans/&lt;loan_id&gt;</div>
-            <div class="code">GET /api/overview · GET /health</div>
-            <ul>
-              <li><span class="mono">/api/accounts/:user</span> returns <span class="mono">total</span>, <span class="mono">eligible</span>, <span class="mono">locked</span>, <span class="mono">collateralLocked</span>, <span class="mono">withdrawable</span>, <span class="mono">maxBorrowable</span>, full <span class="mono">openLoan</span> detail, and <span class="mono">history</span>.</li>
-              <li><span class="mono">/api/loans/:id</span> returns principal, accrued interest, <span class="mono">nextMidnightInterest</span>, <span class="mono">interestHistory</span>, and <span class="mono">repayments</span>.</li>
-            </ul>
-          </section>
-
-          <section class="card doc-card">
-            <h3>4. Deposits, Withdrawals &amp; Dashboard</h3>
-            <p>Regular savings earn <strong>1%/day</strong> compounding at 12:00 AM ET after a 24h lockup. Seed reserves with memo <span class="mono">SEED</span>.</p>
+            <h3>4. Deposits, Withdrawals &amp; Seeding</h3>
+            <p>Regular deposits earn <strong>1%/day</strong> compounding at 12:00 AM ET after a 24h lockup.</p>
             <div class="code" id="docDeposit">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":100}</div>
             <div class="code" id="docWithdraw">POST /request {"from":{"name":"goonbank","owner":"673358575506292746"},"to":{"name":"wallet","owner":"&lt;user_id&gt;"},"amount":100}</div>
             <div class="code" id="docSeed">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":2000000,"memo":"SEED"}</div>
-            <ul>
-              <li><strong>Deep Links:</strong> Link users directly to <span class="mono">/loans?account=&lt;username&gt;</span> or <span class="mono">/loans?loan=&lt;id&gt;</span> to inspect their payoff breakdown and repayment log.</li>
-            </ul>
           </section>
         </div>
       </div>
@@ -941,6 +987,7 @@ export function renderDashboardHtml(): string {
       search: '',
       nextInterestIso: null,
       selectedLoanId: null,
+      calcSyncedOnce: false,
     };
 
     const ROUTES = {
@@ -948,6 +995,15 @@ export function renderDashboardHtml(): string {
       '/loans': 'page-loans',
       '/activity': 'page-activity',
       '/docs': 'page-docs',
+    };
+
+    const AUTH_ERRORS = {
+      not_in_server: 'Access denied: your Discord account must be a member of the authorized server.',
+      cancelled: 'Discord sign-in was cancelled.',
+      invalid_state: 'Sign-in session expired. Please try again.',
+      token_exchange_failed: 'Discord OAuth token exchange failed. Check redirect URI configuration.',
+      user_fetch_failed: 'Unable to verify Discord profile or server membership.',
+      oauth_not_configured: 'Discord OAuth is not configured on this server.',
     };
 
     const esc = (s) => String(s ?? '')
@@ -971,6 +1027,40 @@ export function renderDashboardHtml(): string {
       const d = new Date(iso);
       return Number.isNaN(d.getTime()) ? esc(iso) : d.toISOString().replace('T', ' ').slice(0, 16) + 'Z';
     };
+
+    function fmtDuration(ms) {
+      const abs = Math.abs(ms);
+      const d = Math.floor(abs / 86400000);
+      const h = Math.floor((abs % 86400000) / 3600000);
+      const m = Math.floor((abs % 3600000) / 60000);
+      if (d > 0) return d + 'd ' + h + 'h';
+      if (h > 0) return h + 'h ' + m + 'm';
+      return m + 'm';
+    }
+
+    function showToast(message, type = 'success') {
+      const el = document.getElementById('actionToast');
+      el.textContent = message;
+      el.className = 'alert show ' + (type === 'error' ? 'danger' : 'success');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.className = 'alert'; }, 6000);
+    }
+
+    async function apiMutate(method, path, body) {
+      const res = await fetch(path, {
+        method,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'goonbank',
+        },
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || ('Request failed (HTTP ' + res.status + ')'));
+      }
+      return data;
+    }
 
     function setRoute(path, push = false) {
       const normalized = ROUTES[path] ? path : '/';
@@ -1022,21 +1112,11 @@ export function renderDashboardHtml(): string {
       \`).join('');
     }
 
-    function fmtDuration(ms) {
-      const abs = Math.abs(ms);
-      const d = Math.floor(abs / 86400000);
-      const h = Math.floor((abs % 86400000) / 3600000);
-      const m = Math.floor((abs % 3600000) / 60000);
-      if (d > 0) return d + 'd ' + h + 'h';
-      if (h > 0) return h + 'h ' + m + 'm';
-      return m + 'm';
-    }
-
     function renderLoans() {
       const tbody = document.getElementById('loansBody');
       const loans = state.data?.loans ?? [];
       if (loans.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="empty">No loans issued yet.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="empty">No loans yet.</td></tr>';
         return;
       }
       tbody.innerHTML = loans.map((l) => \`
@@ -1082,8 +1162,6 @@ export function renderDashboardHtml(): string {
           </div>
           \${pastHtml}
         \`;
-        document.getElementById('calcDeposits').value = String(borrowerBal.total || 0);
-        updateCalculator();
         return;
       }
 
@@ -1124,8 +1202,8 @@ export function renderDashboardHtml(): string {
         </div>
         \${(loan.status === 'active' || loan.status === 'defaulted') ? \`
           <div class="copy-row" style="margin-bottom:16px;">
-            <div class="code" id="detailRepayCode">\${esc(repayPayload)}</div>
-            <button type="button" class="btn" id="copyRepayBtn">Copy Repay</button>
+            <div class="code">\${esc(repayPayload)}</div>
+            <button type="button" class="btn ghost" id="copyRepayBtn">Copy Repay</button>
           </div>
         \` : ''}
         <div class="grid-2" style="margin-bottom:0;">
@@ -1155,6 +1233,86 @@ export function renderDashboardHtml(): string {
       renderLoans();
     }
 
+    function renderMyLoanActionPanel(d) {
+      const card = document.getElementById('myLoanActionCard');
+      const title = document.getElementById('myLoanActionTitle');
+      const limitLabel = document.getElementById('myLoanLimitLabel');
+      const body = document.getElementById('myLoanActionBody');
+      if (!d.me) {
+        card.classList.add('hidden');
+        return;
+      }
+      card.classList.remove('hidden');
+
+      const openLoan = d.me.openLoan;
+      if (openLoan) {
+        title.textContent = 'My Active Loan (#' + openLoan.id + ')';
+        limitLabel.textContent = 'Payoff today: ' + fmtNum(openLoan.totalOwed);
+        const msLeft = new Date(openLoan.dueAt).getTime() - Date.now();
+        const dueStr = msLeft >= 0 ? 'Due in ' + fmtDuration(msLeft) : 'Overdue by ' + fmtDuration(msLeft);
+        body.innerHTML = \`
+          <div class="grid-4" style="margin-bottom:14px;">
+            <div class="mini-stat"><div class="k">Remaining Principal</div><div class="v">\${fmtNum(openLoan.remainingPrincipal)}</div></div>
+            <div class="mini-stat"><div class="k">Accrued Interest</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(openLoan.accruedInterest)}</div></div>
+            <div class="mini-stat"><div class="k">Next Midnight</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}">+\${fmtNum(openLoan.nextMidnightInterest)}</div></div>
+            <div class="mini-stat"><div class="k">Deadline</div><div class="v \${msLeft < 0 ? 'neg' : ''}" style="font-size:0.9rem;">\${esc(dueStr)}</div></div>
+          </div>
+          <form id="repayLoanForm" class="action-row" style="flex-wrap:wrap;">
+            <input type="number" id="repayLoanAmount" class="input" min="0.01" step="any" value="\${openLoan.totalOwed}" placeholder="Repayment amount" required />
+            <button type="submit" class="btn" id="repayLoanBtn" \${d.me.hasClodToken ? '' : 'disabled'}>1-Click Repay</button>
+            <button type="button" class="btn ghost" id="inspectMyLoanBtn">Full History</button>
+          </form>
+          \${d.me.hasClodToken ? '' : '<p class="muted" style="font-size:12px;margin-top:8px;">Save your personal Clod API token on Overview to enable 1-click repayment.</p>'}
+        \`;
+
+        document.getElementById('inspectMyLoanBtn').addEventListener('click', () => {
+          renderLoanDetailCard(openLoan, d.me.account, []);
+        });
+
+        document.getElementById('repayLoanForm').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById('repayLoanBtn');
+          const amt = Number(document.getElementById('repayLoanAmount').value);
+          btn.disabled = true;
+          try {
+            const res = await apiMutate('POST', '/api/actions/repay', { amount: amt });
+            showToast('Repayment of ' + fmtNum(amt) + ' submitted (entry #' + res.entryId + ').');
+            await load();
+          } catch (err) {
+            showToast(err.message, 'error');
+          } finally {
+            btn.disabled = !state.data?.me?.hasClodToken;
+          }
+        });
+      } else {
+        title.textContent = 'Borrow from Reserve';
+        limitLabel.textContent = 'Max borrowable: ' + fmtNum(d.me.account.maxBorrowable);
+        body.innerHTML = \`
+          <form id="borrowLoanForm" class="action-row" style="flex-wrap:wrap;">
+            <input type="number" id="borrowLoanAmount" class="input" min="1" step="any" max="\${d.me.account.maxBorrowable}" placeholder="Loan amount (max \${fmtNum(d.me.account.maxBorrowable)})" required />
+            <button type="submit" class="btn" id="borrowLoanBtn" \${d.me.account.maxBorrowable > 0 ? '' : 'disabled'}>Borrow Now</button>
+          </form>
+          <p class="muted" style="font-size:12px;margin-top:8px;">Instant disbursement to your Clod wallet · 12%/day compounding (7d term), then 100%/day if unpaid.</p>
+        \`;
+
+        document.getElementById('borrowLoanForm').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const btn = document.getElementById('borrowLoanBtn');
+          const amt = Number(document.getElementById('borrowLoanAmount').value);
+          btn.disabled = true;
+          try {
+            const res = await apiMutate('POST', '/api/actions/borrow', { amount: amt });
+            showToast('Loan #' + res.loan.id + ' for ' + fmtNum(amt) + ' disbursed to your Clod wallet.');
+            await load();
+          } catch (err) {
+            showToast(err.message, 'error');
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      }
+    }
+
     async function inspectLoanById(loanId) {
       try {
         const res = await fetch('/api/loans/' + encodeURIComponent(loanId), { cache: 'no-store' });
@@ -1169,7 +1327,11 @@ export function renderDashboardHtml(): string {
       if (!trimmed) return;
       try {
         const res = await fetch('/api/accounts/' + encodeURIComponent(trimmed), { cache: 'no-store' });
-        if (!res.ok) return;
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          showToast(err.error || 'Account lookup failed', 'error');
+          return;
+        }
         const payload = await res.json();
         renderLoanDetailCard(payload.openLoan, payload.account, payload.loans);
       } catch {}
@@ -1283,6 +1445,73 @@ export function renderDashboardHtml(): string {
       }).join('');
     }
 
+    function renderAuthState(d) {
+      const authArea = document.getElementById('authArea');
+      const auth = d.auth;
+      const isAuthed = auth.authenticated && auth.user;
+      const isAdmin = Boolean(auth.user?.isAdmin);
+      const gated = auth.enabled && !isAuthed;
+
+      if (isAuthed) {
+        const avatarHtml = auth.user.avatar
+          ? '<img class="avatar" src="' + esc(auth.user.avatar) + '" alt="" />'
+          : '';
+        const adminBadge = isAdmin ? '<span class="tag interest">admin</span>' : '';
+        authArea.innerHTML = \`
+          <div class="user-chip">
+            \${avatarHtml}
+            <span>\${esc(auth.user.username)}</span>
+            \${adminBadge}
+            <a href="/auth/logout" class="btn ghost" style="padding:4px 9px;font-size:11px;">Log out</a>
+          </div>
+        \`;
+      } else if (auth.enabled) {
+        authArea.innerHTML = '<a href="/auth/discord" class="btn discord">Sign in with Discord</a>';
+      } else {
+        authArea.innerHTML = '';
+      }
+
+      // Toggle privacy gates vs member/admin views
+      document.getElementById('overviewAuthGate').classList.toggle('hidden', !gated);
+      document.getElementById('myAccountCard').classList.toggle('hidden', !isAuthed);
+      document.getElementById('adminDepositorsCard').classList.toggle('hidden', !(isAdmin || !auth.enabled));
+
+      document.getElementById('loansAuthGate').classList.toggle('hidden', !gated);
+      document.getElementById('loansTableCard').classList.toggle('hidden', gated);
+      document.getElementById('loanLookupForm').classList.toggle('hidden', !(isAdmin || !auth.enabled));
+      document.getElementById('loansTableTitle').textContent = isAdmin || !auth.enabled ? 'All Loans' : 'My Loans';
+
+      document.getElementById('activityAuthGate').classList.toggle('hidden', !gated);
+      document.getElementById('activityTableCard').classList.toggle('hidden', gated);
+      document.getElementById('activityTitle').textContent = isAdmin || !auth.enabled ? 'All Transactions' : 'My Transactions';
+
+      if (isAuthed && d.me) {
+        document.getElementById('myAccountTitle').textContent = 'My Account · ' + (d.me.account.displayName || auth.user.username);
+        document.getElementById('myWithdrawableLabel').textContent = 'Withdrawable: ' + fmtNum(d.me.account.withdrawable);
+        document.getElementById('meTotal').textContent = fmtNum(d.me.account.total);
+        document.getElementById('meEligible').textContent = fmtNum(d.me.account.eligible);
+        document.getElementById('meLocked').textContent = fmtNum(d.me.account.locked);
+        document.getElementById('meLoanOwed').textContent = fmtNum(d.me.account.activeLoanOwed);
+
+        const hasToken = d.me.hasClodToken;
+        document.getElementById('depositBtn').disabled = !hasToken;
+        document.getElementById('depositTokenHint').textContent = hasToken
+          ? 'Connected as ' + (d.me.clodUsername || auth.user.username)
+          : 'Save Clod token below';
+        document.getElementById('tokenStatusText').textContent = hasToken
+          ? 'Clod token encrypted & saved (' + (d.me.clodUsername || auth.user.username) + '). 1-click deposits & repayments active.'
+          : 'Save your personal Clod API token (AES-256-GCM encrypted) for 1-click deposits & repayments.';
+        document.getElementById('removeTokenBtn').classList.toggle('hidden', !hasToken);
+
+        if (!state.calcSyncedOnce) {
+          document.getElementById('calcDeposits').value = String(d.me.account.total || 0);
+          state.calcSyncedOnce = true;
+        }
+      }
+
+      renderMyLoanActionPanel(d);
+    }
+
     function render(d) {
       state.data = d;
       state.nextInterestIso = d.nextInterestRunIso;
@@ -1290,9 +1519,13 @@ export function renderDashboardHtml(): string {
       const walletName = d.clod.walletDisplay || (d.config.bankWalletName + '@' + d.config.bankClodOwner);
       const dot = document.getElementById('statusDot');
       const alertBox = document.getElementById('alertBox');
-      alertBox.className = 'alert';
+      const urlErr = new URLSearchParams(window.location.search).get('auth_error');
 
-      if (!d.clod.configured) {
+      alertBox.className = 'alert';
+      if (urlErr && AUTH_ERRORS[urlErr]) {
+        alertBox.textContent = AUTH_ERRORS[urlErr];
+        alertBox.classList.add('show', 'danger');
+      } else if (!d.clod.configured) {
         dot.className = 'dot warn';
         alertBox.textContent = 'CLOD_API_TOKEN is not configured.';
         alertBox.classList.add('show');
@@ -1312,7 +1545,11 @@ export function renderDashboardHtml(): string {
         dot.className = 'dot live';
       }
 
-      // Overview
+      if (d.clod.connected && d.clod.walletFound && !(d.clod.vaultBalance < d.liabilities.total)) {
+        dot.className = 'dot live';
+      }
+
+      // Aggregate Bank KPIs
       document.getElementById('vaultName').textContent = walletName;
       document.getElementById('kpiVault').textContent = d.clod.vaultBalance !== null ? fmtNum(d.clod.vaultBalance) : '—';
       document.getElementById('kpiSeeded').textContent = fmtNum(d.counters.treasurySeededTotal);
@@ -1333,12 +1570,11 @@ export function renderDashboardHtml(): string {
       document.getElementById('kpiEligible').textContent = fmtNum(d.liabilities.eligible);
       document.getElementById('kpiLocked').textContent = fmtNum(d.liabilities.locked);
 
-      const estNext = (d.accounts ?? []).reduce((s, a) => s + a.estimatedDailyInterest, 0);
-      document.getElementById('kpiNextPayout').textContent = '+' + fmtNum(estNext);
+      document.getElementById('kpiNextPayout').textContent = '+' + fmtNum(d.estNextTotalInterest ?? 0);
       document.getElementById('kpiTotalInterest').textContent = fmtNum(d.counters.cumulativeInterestPaid);
       document.getElementById('kpiLastRun').textContent = d.interestRuns[0] ? d.interestRuns[0].run_date : 'none';
 
-      // Loans summary (overview + loans page)
+      // Loan Pool Metrics
       const lp = d.loanPool;
       const lt = d.config.loans;
       document.getElementById('kpiLoansOut').textContent = fmtNum(lp.totalOutstanding);
@@ -1360,7 +1596,6 @@ export function renderDashboardHtml(): string {
       document.getElementById('termPersonal').textContent = fmtNum(lt.uncollateralizedCap) + ' / ' + lt.collateralMultiplier + '×';
       document.getElementById('termGlobal').textContent = Math.round(lt.poolUtilizationCap * 100) + '% max';
 
-      // Interest runs table
       const runsBody = document.getElementById('interestRunsBody');
       if (!d.interestRuns || d.interestRuns.length === 0) {
         runsBody.innerHTML = '<tr><td colspan="3" class="empty">No interest runs yet.</td></tr>';
@@ -1374,7 +1609,6 @@ export function renderDashboardHtml(): string {
         \`).join('');
       }
 
-      // Guide payloads
       const bankRef = JSON.stringify({ name: d.config.bankWalletName, owner: d.config.bankClodOwner });
       document.getElementById('docVault').textContent = walletName;
       document.getElementById('docVault2').textContent = walletName;
@@ -1384,6 +1618,7 @@ export function renderDashboardHtml(): string {
       document.getElementById('docRepay').textContent = 'POST /send {"to":' + bankRef + ',"amount":11200,"memo":"REPAY"}';
       document.getElementById('docSeed').textContent = 'POST /send {"to":' + bankRef + ',"amount":2000000,"memo":"SEED"}';
 
+      renderAuthState(d);
       renderAccounts();
       renderLoans();
       renderActivity();
@@ -1401,6 +1636,7 @@ export function renderDashboardHtml(): string {
       }
     }
 
+    // Event bindings
     document.addEventListener('click', (e) => {
       const link = e.target.closest('a[data-route]');
       if (!link) return;
@@ -1422,6 +1658,71 @@ export function renderDashboardHtml(): string {
       document.querySelectorAll('#activityTabs .tab').forEach((el) => el.classList.remove('active'));
       btn.classList.add('active');
       renderActivity();
+    });
+
+    document.getElementById('saveTokenForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = document.getElementById('clodTokenInput');
+      const btn = document.getElementById('saveTokenBtn');
+      const token = input.value.trim();
+      if (!token) return;
+      btn.disabled = true;
+      try {
+        const res = await apiMutate('POST', '/api/me/clod-token', { token });
+        input.value = '';
+        showToast('Clod API token verified & encrypted for ' + res.clodUsername + '.');
+        await load();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('removeTokenBtn').addEventListener('click', async () => {
+      try {
+        await apiMutate('DELETE', '/api/me/clod-token');
+        showToast('Personal Clod token removed.');
+        await load();
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
+
+    document.getElementById('depositForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('depositBtn');
+      const input = document.getElementById('depositAmount');
+      const amount = Number(input.value);
+      btn.disabled = true;
+      try {
+        const res = await apiMutate('POST', '/api/actions/deposit', { amount });
+        input.value = '';
+        showToast('Deposited ' + fmtNum(amount) + ' to GoonBank (entry #' + res.entryId + ').');
+        await load();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = !state.data?.me?.hasClodToken;
+      }
+    });
+
+    document.getElementById('withdrawForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('withdrawBtn');
+      const input = document.getElementById('withdrawAmount');
+      const amount = Number(input.value);
+      btn.disabled = true;
+      try {
+        const res = await apiMutate('POST', '/api/actions/withdraw', { amount });
+        input.value = '';
+        showToast('Withdrew ' + fmtNum(amount) + ' to your Clod wallet (entry #' + res.entryId + ').');
+        await load();
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
     });
 
     document.getElementById('loanLookupForm').addEventListener('submit', (e) => {

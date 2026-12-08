@@ -14,6 +14,15 @@ export interface LoanConfig {
   minAmount: number;
 }
 
+export interface DiscordOAuthConfig {
+  clientId: string | null;
+  clientSecret: string | null;
+  requiredGuildId: string | null;
+  redirectUri: string;
+  adminIds: string[];
+  sessionSecret: string | null;
+}
+
 export interface AppConfig {
   clodApiBaseUrl: string;
   clodApiToken: string;
@@ -24,6 +33,7 @@ export interface AppConfig {
   withdrawalRequestDirection: WithdrawalRequestDirection;
   pollIntervalMs: number;
   loans: LoanConfig;
+  discord: DiscordOAuthConfig;
   dbPath: string;
   port: number;
   host: string;
@@ -186,6 +196,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ),
   };
 
+  const discordClientId = env.DISCORD_CLIENT_ID?.trim() || null;
+  const discordClientSecret = env.DISCORD_CLIENT_SECRET?.trim() || null;
+  const discordRequiredGuildId = env.DISCORD_REQUIRED_GUILD_ID?.trim() || null;
+  const publicBaseUrl = (env.PUBLIC_BASE_URL ?? 'https://goonbank.apatel.xyz')
+    .trim()
+    .replace(/\/+$/, '');
+  const discordRedirectUri = (
+    env.DISCORD_REDIRECT_URI?.trim() || `${publicBaseUrl}/auth/discord/callback`
+  );
+  const rawAdmins = (env.DISCORD_ADMIN_IDS ?? bankClodOwner)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const sessionSecret = env.SESSION_SECRET?.trim() || null;
+
   return {
     clodApiBaseUrl,
     clodApiToken,
@@ -196,6 +221,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     withdrawalRequestDirection: rawDir,
     pollIntervalMs,
     loans,
+    discord: {
+      clientId: discordClientId,
+      clientSecret: discordClientSecret,
+      requiredGuildId: discordRequiredGuildId,
+      redirectUri: discordRedirectUri,
+      adminIds: rawAdmins,
+      sessionSecret,
+    },
     dbPath,
     port,
     host,

@@ -1,9 +1,25 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AppConfig } from '../config.js';
-import type { ClodClientLike } from '../clod.js';
+import { ClodApiError, ClodClient, type ClodClientLike } from '../clod.js';
 import type { GoonBankDB } from '../db.js';
+import { toUnits } from '../money.js';
 import type { PollerHandle, WorkerStatus } from '../workers/deposits.js';
 import type { InterestSchedulerHandle } from '../workers/interest.js';
+import {
+  buildCookie,
+  buildDiscordAuthorizeUrl,
+  createAuthCrypto,
+  createOAuthStateCookieValue,
+  createSessionCookieValue,
+  exchangeDiscordCodeAndVerifyGuild,
+  isDiscordOAuthEnabled,
+  OAUTH_STATE_COOKIE_NAME,
+  readSessionFromRequest,
+  SESSION_COOKIE_NAME,
+  verifyOAuthState,
+  type AuthSession,
+} from './auth.js';
 import { renderDashboardHtml } from './dashboard.js';
 
 export interface VaultStateSnapshot {
@@ -41,6 +57,70 @@ const PAUSED_WORKER: WorkerStatus = {
   processedTotal: 0,
 };
 
+const MAX_BODY_BYTES = 16 * 1024;
+
+function sendJson(
+  res: http.ServerResponse,
+  status: number,
+  body: unknown,
+  isHead = false,
+): void {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(isHead ? undefined : JSON.stringify(body));
+}
+
+function redirect(
+  res: http.ServerResponse,
+  location: string,
+  cookies?: string[],
+): void {
+  const headers: Record<string, string | string[]> = {
+    Location: location,
+    'Cache-Control': 'no-store',
+  };
+  if (cookies && cookies.length > 0) {
+    headers['Set-Cookie'] = cookies;
+  }
+  res.writeHead(302, headers);
+  res.end();
+}
+
+async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > MAX_BODY_BYTES) {
+      throw new Error('Payload too large');
+    }
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim();
+  if (!raw) return {};
+  const parsed = JSON.parse(raw);
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error('Expected JSON object');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function extractEntryId(entryField: unknown): string {
+  if (typeof entryField === 'object' && entryField !== null && 'id' in entryField) {
+    return String((entryField as { id: unknown }).id);
+  }
+  return String(entryField);
+}
+
+function isDefinitiveClientFailure(error: unknown): boolean {
+  if (!(error instanceof ClodApiError)) return false;
+  if (error.isNetworkError || error.isTimeout) return false;
+  return error.status >= 400 && error.status < 500;
+}
+
 export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
   const {
     db,
@@ -55,8 +135,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
   const dashboardHtml = renderDashboardHtml();
   const startedAtMs = Date.now();
+  const authCrypto = createAuthCrypto(db, config.discord.sessionSecret);
+  const oauthEnabled = isDiscordOAuthEnabled(config.discord);
 
-  // Cache live Clod vault balance briefly (5s) so concurrent dashboard viewers never hammer Clod.
   const VAULT_CACHE_TTL_MS = 5_000;
   let cachedVault: VaultStateSnapshot = {
     configured: Boolean(clod),
@@ -71,7 +152,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
   let ownerDisplayMap = new Map<string, string>();
   let lastVaultFetchMs = 0;
 
-  async function getLiveVaultState(): Promise<VaultStateSnapshot> {
+  async function getLiveVaultState(forceRefresh = false): Promise<VaultStateSnapshot> {
     if (!clod) {
       return {
         configured: false,
@@ -86,7 +167,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     }
 
     const nowMs = Date.now();
-    if (nowMs - lastVaultFetchMs < VAULT_CACHE_TTL_MS && cachedVault.lastFetchedAt) {
+    if (!forceRefresh && nowMs - lastVaultFetchMs < VAULT_CACHE_TTL_MS && cachedVault.lastFetchedAt) {
       return cachedVault;
     }
 
@@ -138,176 +219,352 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     return cachedVault;
   }
 
+  function buildPersonalSnapshot(
+    session: AuthSession,
+    vaultState: VaultStateSnapshot,
+    now: Date,
+  ) {
+    const breakdown = db.getBalanceBreakdown(session.discordId, now);
+    const openLoan = db.getOpenLoanByOwner(session.discordId);
+    const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
+    const tokenRow = db.getEncryptedClodToken(session.discordId);
+    const loanPool = db.getLoanPoolMetrics(
+      vaultState.vaultBalance,
+      config.loans.poolUtilizationCap,
+    );
+    const personalCap = Math.max(
+      config.loans.uncollateralizedCap,
+      Math.floor(breakdown.total * config.loans.collateralMultiplier * 100) / 100,
+    );
+    const maxBorrowable = openLoan ? 0 : Math.min(personalCap, loanPool.availableLoanPool);
+
+    return {
+      account: {
+        ...breakdown,
+        displayName: ownerDisplayMap.get(session.discordId) ?? session.username,
+        personalLoanCap: personalCap,
+        maxBorrowable,
+      },
+      openLoan: openLoanDetail
+        ? {
+            ...openLoanDetail,
+            displayName: ownerDisplayMap.get(session.discordId) ?? session.username,
+          }
+        : null,
+      hasClodToken: Boolean(tokenRow),
+      clodUsername: tokenRow?.clodUsername ?? null,
+    };
+  }
+
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? 'GET';
+    const isHead = method === 'HEAD';
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    const isSecureReq =
+      req.headers['x-forwarded-proto'] === 'https' ||
+      config.discord.redirectUri.startsWith('https://');
 
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'no-referrer');
 
-    if (method !== 'GET' && method !== 'HEAD') {
-      res.writeHead(405, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: 'Read-only dashboard: only GET requests are allowed' }));
-      return;
-    }
-
     try {
-      if (url.pathname === '/health') {
-        const payload = {
-          status: 'ok',
-          service: 'goonbank',
-          clodConfigured: Boolean(clod),
-          clodConnected: cachedVault.connected,
-          uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
-          timestamp: new Date().toISOString(),
-        };
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
+      // ---- Discord OAuth Routes ----
+      if (url.pathname === '/auth/discord' && method === 'GET') {
+        if (!oauthEnabled) {
+          redirect(res, '/?auth_error=oauth_not_configured');
+          return;
+        }
+        const { state, cookieValue } = createOAuthStateCookieValue(authCrypto);
+        const stateCookie = buildCookie(OAUTH_STATE_COOKIE_NAME, cookieValue, {
+          maxAgeSec: 600,
+          secure: isSecureReq,
         });
-        res.end(method === 'HEAD' ? undefined : JSON.stringify(payload));
+        redirect(res, buildDiscordAuthorizeUrl(config.discord, state), [stateCookie]);
         return;
       }
 
-      if (url.pathname === '/api/overview') {
+      if (url.pathname === '/auth/discord/callback' && method === 'GET') {
+        const clearState = buildCookie(OAUTH_STATE_COOKIE_NAME, '', {
+          maxAgeSec: 0,
+          secure: isSecureReq,
+        });
+
+        if (!oauthEnabled) {
+          redirect(res, '/?auth_error=oauth_not_configured', [clearState]);
+          return;
+        }
+
+        const errParam = url.searchParams.get('error');
+        if (errParam) {
+          redirect(res, '/?auth_error=cancelled', [clearState]);
+          return;
+        }
+
+        const code = url.searchParams.get('code');
+        const state = url.searchParams.get('state');
+        if (!code || !verifyOAuthState(req, state, authCrypto)) {
+          redirect(res, '/?auth_error=invalid_state', [clearState]);
+          return;
+        }
+
+        const result = await exchangeDiscordCodeAndVerifyGuild(code, config.discord);
+        if (!result.ok) {
+          logger.warn(`[auth] Discord OAuth rejected: ${result.reason}`);
+          redirect(res, `/?auth_error=${result.reason}`, [clearState]);
+          return;
+        }
+
+        const sessionVal = createSessionCookieValue(result.user, authCrypto);
+        const sessionCookie = buildCookie(SESSION_COOKIE_NAME, sessionVal, {
+          maxAgeSec: 7 * 24 * 60 * 60,
+          secure: isSecureReq,
+        });
+        logger.info(`[auth] Authenticated Discord user ${result.user.username} (${result.user.id})`);
+        redirect(res, '/', [clearState, sessionCookie]);
+        return;
+      }
+
+      if (url.pathname === '/auth/logout' && (method === 'POST' || method === 'GET')) {
+        const clearSession = buildCookie(SESSION_COOKIE_NAME, '', {
+          maxAgeSec: 0,
+          secure: isSecureReq,
+        });
+        if (method === 'POST') {
+          res.setHeader('Set-Cookie', clearSession);
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+        redirect(res, '/', [clearSession]);
+        return;
+      }
+
+      // ---- Health ----
+      if (url.pathname === '/health' && (method === 'GET' || isHead)) {
+        sendJson(
+          res,
+          200,
+          {
+            status: 'ok',
+            service: 'goonbank',
+            clodConfigured: Boolean(clod),
+            clodConnected: cachedVault.connected,
+            oauthEnabled,
+            uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
+            timestamp: new Date().toISOString(),
+          },
+          isHead,
+        );
+        return;
+      }
+
+      // Read authenticated session (null if logged out or invalid).
+      const session = readSessionFromRequest(req, authCrypto, config.discord.adminIds);
+
+      // ---- Read-Only / Scoped GET APIs ----
+      if (url.pathname === '/api/overview' && (method === 'GET' || isHead)) {
         const now = new Date();
-        const [vaultState, liabilities, accounts, interestRuns, recentActivity, counters, loans] =
-          await Promise.all([
-            getLiveVaultState(),
-            Promise.resolve(db.getTotalLiabilities(now)),
-            Promise.resolve(db.getAllAccountBalances(now)),
-            Promise.resolve(db.getInterestRuns(30)),
-            Promise.resolve(db.getRecentActivity(60)),
-            Promise.resolve(db.getSummaryCounters()),
-            Promise.resolve(db.getAllLoans(50)),
-          ]);
+        const [vaultState, liabilities, interestRuns, counters] = await Promise.all([
+          getLiveVaultState(),
+          Promise.resolve(db.getTotalLiabilities(now)),
+          Promise.resolve(db.getInterestRuns(30)),
+          Promise.resolve(db.getSummaryCounters()),
+        ]);
 
         const loanPool = db.getLoanPoolMetrics(
           vaultState.vaultBalance,
           config.loans.poolUtilizationCap,
         );
 
-        const enrichedAccounts = accounts.map((a) => ({
-          ...a,
-          displayName: ownerDisplayMap.get(a.clodOwner) ?? a.clodOwner,
-        }));
-        const enrichedActivity = recentActivity.map((item) => ({
-          ...item,
-          displayName: ownerDisplayMap.get(item.clodOwner) ?? item.clodOwner,
-        }));
-        const enrichedLoans = loans.map((l) => ({
-          ...l,
-          displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
-        }));
+        let accounts: Array<ReturnType<GoonBankDB['getBalanceBreakdown']> & { displayName: string }> =
+          [];
+        let loans: Array<ReturnType<GoonBankDB['getAllLoans']>[number] & { displayName: string }> =
+          [];
+        let recentActivity: Array<
+          ReturnType<GoonBankDB['getRecentActivity']>[number] & { displayName: string }
+        > = [];
+        let me: ReturnType<typeof buildPersonalSnapshot> | null = null;
 
-        const payload = {
-          generatedAt: now.toISOString(),
-          config: {
-            bankClodOwner: config.bankClodOwner,
-            bankWalletName: config.bankWalletName,
-            withdrawalOrder: config.withdrawalOrder,
-            withdrawalRequestDirection: config.withdrawalRequestDirection,
-            pollIntervalMs: config.pollIntervalMs,
-            clodApiBaseUrl: config.clodApiBaseUrl,
-            loans: config.loans,
-          },
-          clod: vaultState,
-          liabilities,
-          loanPool,
-          counters,
-          accounts: enrichedAccounts,
-          loans: enrichedLoans,
-          interestRuns,
-          recentActivity: enrichedActivity,
-          nextInterestRunIso: getInterestScheduler()?.getNextRunIso() ?? null,
-          workers: {
-            deposits: getDepositWorker()?.getStatus() ?? PAUSED_WORKER,
-            withdrawals: getWithdrawalWorker()?.getStatus() ?? PAUSED_WORKER,
-          },
-        };
+        // Enforce privacy: when OAuth is enabled, unauthenticated visitors see aggregate bank metrics ONLY.
+        if (session) {
+          me = buildPersonalSnapshot(session, vaultState, now);
+          if (session.isAdmin) {
+            accounts = db.getAllAccountBalances(now).map((a) => ({
+              ...a,
+              displayName: ownerDisplayMap.get(a.clodOwner) ?? a.clodOwner,
+            }));
+            loans = db.getAllLoans(50).map((l) => ({
+              ...l,
+              displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
+            }));
+            recentActivity = db.getRecentActivity(60).map((item) => ({
+              ...item,
+              displayName: ownerDisplayMap.get(item.clodOwner) ?? item.clodOwner,
+            }));
+          } else {
+            accounts = [me.account];
+            loans = db.getLoansByOwner(session.discordId, 25).map((l) => ({
+              ...l,
+              displayName: ownerDisplayMap.get(l.clodOwner) ?? session.username,
+            }));
+            recentActivity = db.getUserHistory(session.discordId, 40).map((item) => ({
+              ...item,
+              displayName: ownerDisplayMap.get(item.clodOwner) ?? session.username,
+            }));
+          }
+        } else if (!oauthEnabled) {
+          // If OAuth is not configured (e.g. local dev without Discord creds), keep read-only overview working.
+          accounts = db.getAllAccountBalances(now).map((a) => ({
+            ...a,
+            displayName: ownerDisplayMap.get(a.clodOwner) ?? a.clodOwner,
+          }));
+          loans = db.getAllLoans(50).map((l) => ({
+            ...l,
+            displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
+          }));
+          recentActivity = db.getRecentActivity(60).map((item) => ({
+            ...item,
+            displayName: ownerDisplayMap.get(item.clodOwner) ?? item.clodOwner,
+          }));
+        }
 
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(method === 'HEAD' ? undefined : JSON.stringify(payload));
+        const estNextTotalInterest =
+          Math.floor(liabilities.eligible * 100 * 0.01) / 100;
+
+        sendJson(
+          res,
+          200,
+          {
+            generatedAt: now.toISOString(),
+            auth: {
+              enabled: oauthEnabled,
+              authenticated: Boolean(session),
+              user: session
+                ? {
+                    discordId: session.discordId,
+                    username: session.username,
+                    avatar: session.avatar,
+                    isAdmin: session.isAdmin,
+                  }
+                : null,
+            },
+            config: {
+              bankClodOwner: config.bankClodOwner,
+              bankWalletName: config.bankWalletName,
+              withdrawalOrder: config.withdrawalOrder,
+              withdrawalRequestDirection: config.withdrawalRequestDirection,
+              pollIntervalMs: config.pollIntervalMs,
+              clodApiBaseUrl: config.clodApiBaseUrl,
+              loans: config.loans,
+            },
+            clod: vaultState,
+            liabilities,
+            estNextTotalInterest,
+            loanPool,
+            counters,
+            me,
+            accounts,
+            loans,
+            interestRuns,
+            recentActivity,
+            nextInterestRunIso: getInterestScheduler()?.getNextRunIso() ?? null,
+            workers: {
+              deposits: getDepositWorker()?.getStatus() ?? PAUSED_WORKER,
+              withdrawals: getWithdrawalWorker()?.getStatus() ?? PAUSED_WORKER,
+            },
+          },
+          isHead,
+        );
         return;
       }
 
-      if (url.pathname === '/api/loans') {
+      if (url.pathname === '/api/loans' && (method === 'GET' || isHead)) {
         const now = new Date();
         const vaultState = await getLiveVaultState();
         const loanPool = db.getLoanPoolMetrics(
           vaultState.vaultBalance,
           config.loans.poolUtilizationCap,
         );
-        const loans = db.getAllLoans(100).map((l) => ({
-          ...l,
-          displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
-        }));
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(
-          method === 'HEAD'
-            ? undefined
-            : JSON.stringify({
-                generatedAt: now.toISOString(),
-                terms: config.loans,
-                loanPool,
-                loans,
-              }),
+        const loansList = session
+          ? (session.isAdmin
+              ? db.getAllLoans(100)
+              : db.getLoansByOwner(session.discordId, 50)
+            ).map((l) => ({
+              ...l,
+              displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
+            }))
+          : !oauthEnabled
+            ? db.getAllLoans(100).map((l) => ({
+                ...l,
+                displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
+              }))
+            : [];
+
+        sendJson(
+          res,
+          200,
+          {
+            generatedAt: now.toISOString(),
+            terms: config.loans,
+            loanPool,
+            loans: loansList,
+          },
+          isHead,
         );
         return;
       }
 
-      if (url.pathname.startsWith('/api/loans/')) {
+      if (url.pathname.startsWith('/api/loans/') && (method === 'GET' || isHead)) {
+        if (oauthEnabled && !session) {
+          sendJson(res, 401, { error: 'Sign in with Discord to view loan details' }, isHead);
+          return;
+        }
         const rawId = url.pathname.slice('/api/loans/'.length).trim();
         const loanId = Number(rawId);
         if (!Number.isInteger(loanId) || loanId <= 0) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'Invalid loan ID' }));
+          sendJson(res, 400, { error: 'Invalid loan ID' }, isHead);
           return;
         }
         await getLiveVaultState();
         const detail = db.getLoanDetail(loanId);
         if (!detail) {
-          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'Loan not found' }));
+          sendJson(res, 404, { error: 'Loan not found' }, isHead);
+          return;
+        }
+        if (oauthEnabled && session && !session.isAdmin && detail.clodOwner !== session.discordId) {
+          sendJson(res, 403, { error: 'Forbidden: you can only view your own loans' }, isHead);
           return;
         }
         const borrowerBalance = db.getBalanceBreakdown(detail.clodOwner);
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(
-          method === 'HEAD'
-            ? undefined
-            : JSON.stringify({
-                generatedAt: new Date().toISOString(),
-                loan: {
-                  ...detail,
-                  displayName: ownerDisplayMap.get(detail.clodOwner) ?? detail.clodOwner,
-                },
-                borrowerBalance,
-              }),
+        sendJson(
+          res,
+          200,
+          {
+            generatedAt: new Date().toISOString(),
+            loan: {
+              ...detail,
+              displayName: ownerDisplayMap.get(detail.clodOwner) ?? detail.clodOwner,
+            },
+            borrowerBalance,
+          },
+          isHead,
         );
         return;
       }
 
-      if (url.pathname.startsWith('/api/accounts/')) {
+      if (url.pathname.startsWith('/api/accounts/') && (method === 'GET' || isHead)) {
+        if (oauthEnabled && !session) {
+          sendJson(res, 401, { error: 'Sign in with Discord to view account details' }, isHead);
+          return;
+        }
         const rawQuery = url.pathname.slice('/api/accounts/'.length);
         const query = decodeURIComponent(rawQuery).trim();
         if (!query || query.includes('/')) {
-          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'Invalid account identifier' }));
+          sendJson(res, 400, { error: 'Invalid account identifier' }, isHead);
           return;
         }
         const vaultState = await getLiveVaultState();
-        // Resolve by exact owner ID or case-insensitive Clod display name (e.g. "Champion" or "b4").
         let resolvedOwner = query;
         if (!ownerDisplayMap.has(query)) {
           const qLower = query.toLowerCase();
@@ -317,6 +574,11 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               break;
             }
           }
+        }
+
+        if (oauthEnabled && session && !session.isAdmin && resolvedOwner !== session.discordId) {
+          sendJson(res, 403, { error: 'Forbidden: you can only view your own account' }, isHead);
+          return;
         }
 
         const now = new Date();
@@ -335,55 +597,314 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         );
         const maxBorrowable = openLoan ? 0 : Math.min(personalCap, loanPool.availableLoanPool);
 
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'no-store',
-        });
-        res.end(
-          method === 'HEAD'
-            ? undefined
-            : JSON.stringify({
-                generatedAt: now.toISOString(),
-                account: {
-                  ...breakdown,
+        sendJson(
+          res,
+          200,
+          {
+            generatedAt: now.toISOString(),
+            account: {
+              ...breakdown,
+              displayName: ownerDisplayMap.get(resolvedOwner) ?? resolvedOwner,
+              personalLoanCap: personalCap,
+              maxBorrowable,
+            },
+            openLoan: openLoanDetail
+              ? {
+                  ...openLoanDetail,
                   displayName: ownerDisplayMap.get(resolvedOwner) ?? resolvedOwner,
-                  personalLoanCap: personalCap,
-                  maxBorrowable,
-                },
-                openLoan: openLoanDetail
-                  ? {
-                      ...openLoanDetail,
-                      displayName: ownerDisplayMap.get(resolvedOwner) ?? resolvedOwner,
-                    }
-                  : null,
-                loans,
-                history,
-              }),
+                }
+              : null,
+            loans,
+            history,
+          },
+          isHead,
         );
         return;
       }
 
+      // ---- Authenticated Mutating Actions (CSRF + Session + Server Verified) ----
+      if (method === 'POST' || method === 'DELETE') {
+        if (req.headers['x-requested-with'] !== 'goonbank') {
+          sendJson(res, 403, { error: 'Missing required CSRF header' });
+          return;
+        }
+        if (!session) {
+          sendJson(res, 401, { error: 'Sign in with Discord first' });
+          return;
+        }
+
+        // Save or delete personal encrypted Clod API token
+        if (url.pathname === '/api/me/clod-token') {
+          if (method === 'DELETE') {
+            db.deleteEncryptedClodToken(session.discordId);
+            sendJson(res, 200, { ok: true, hasClodToken: false });
+            return;
+          }
+
+          const body = await readJsonBody(req);
+          const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
+          if (!rawToken) {
+            sendJson(res, 400, { error: 'Clod API token is required' });
+            return;
+          }
+
+          const userClod = new ClodClient({
+            baseUrl: config.clodApiBaseUrl,
+            token: rawToken,
+          });
+          let clodMe;
+          try {
+            clodMe = await userClod.getMe();
+          } catch (error) {
+            sendJson(res, 400, {
+              error: `Invalid Clod API token: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+
+          if (String(clodMe.id) !== session.discordId) {
+            sendJson(res, 403, {
+              error: `This Clod token belongs to ${clodMe.username} (${clodMe.id}), which does not match your Discord account (${session.discordId})`,
+            });
+            return;
+          }
+
+          const sealed = authCrypto.encryptSecret(rawToken);
+          db.saveEncryptedClodToken(session.discordId, sealed, clodMe.username);
+          logger.info(`[auth] Saved encrypted Clod token for ${session.username} (${session.discordId})`);
+          sendJson(res, 200, { ok: true, hasClodToken: true, clodUsername: clodMe.username });
+          return;
+        }
+
+        if (method !== 'POST') {
+          sendJson(res, 405, { error: 'Method not allowed' });
+          return;
+        }
+
+        // Direct 1-click Withdraw (Bank -> User via bank token)
+        if (url.pathname === '/api/actions/withdraw') {
+          if (!clod) {
+            sendJson(res, 503, { error: 'Bank Clod API is not configured' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const amount = Number(body.amount);
+          if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+            sendJson(res, 400, { error: 'Enter a valid withdrawal amount' });
+            return;
+          }
+          const normalizedAmount = toUnits(amount) / 100;
+          const reqId = `ui-wdr-${crypto.randomUUID()}`;
+
+          const reservation = db.reserveWithdrawal({
+            clodRequestId: reqId,
+            clodOwner: session.discordId,
+            amount: normalizedAmount,
+            order: config.withdrawalOrder,
+            createdAt: new Date(),
+          });
+
+          if (reservation.action !== 'reserved') {
+            const msg =
+              reservation.action === 'rejected'
+                ? `${reservation.reason} (available: ${reservation.available})`
+                : 'Duplicate withdrawal request';
+            sendJson(res, 422, { error: msg });
+            return;
+          }
+
+          try {
+            const transfer = await clod.send({
+              from: { name: config.bankWalletName, owner: config.bankClodOwner },
+              to: { name: 'wallet', owner: session.discordId },
+              amount: normalizedAmount,
+              memo: `GoonBank withdrawal (${reqId})`,
+            });
+            db.markWithdrawalCompleted(reqId);
+            await getLiveVaultState(true);
+            logger.info(
+              `[actions] UI withdrawal user=${session.discordId} amount=${normalizedAmount} entry=${extractEntryId(transfer.entry)}`,
+            );
+            sendJson(res, 200, {
+              ok: true,
+              entryId: extractEntryId(transfer.entry),
+              amount: normalizedAmount,
+            });
+            return;
+          } catch (error) {
+            if (isDefinitiveClientFailure(error)) {
+              db.refundPendingWithdrawal(reqId, reservation.deductedLots);
+            }
+            sendJson(res, 502, {
+              error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+        }
+
+        // Direct 1-click Borrow (Bank -> User via bank token)
+        if (url.pathname === '/api/actions/borrow') {
+          if (!clod) {
+            sendJson(res, 503, { error: 'Bank Clod API is not configured' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const amount = Number(body.amount);
+          if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+            sendJson(res, 400, { error: 'Enter a valid loan amount' });
+            return;
+          }
+          const normalizedAmount = toUnits(amount) / 100;
+          const now = new Date();
+          db.processOverdueLoans(now);
+
+          const vaultState = await getLiveVaultState(true);
+          const reqId = `ui-loan-${crypto.randomUUID()}`;
+          const reservation = db.underwriteAndReserveLoan({
+            clodRequestId: reqId,
+            clodOwner: session.discordId,
+            amount: normalizedAmount,
+            liveVaultBalance: vaultState.vaultBalance,
+            loanConfig: config.loans,
+            createdAt: now,
+            now,
+          });
+
+          if (reservation.action !== 'reserved') {
+            const msg =
+              reservation.action === 'rejected' ? reservation.reason : 'Loan request skipped';
+            sendJson(res, 422, { error: msg });
+            return;
+          }
+
+          try {
+            const transfer = await clod.send({
+              from: { name: config.bankWalletName, owner: config.bankClodOwner },
+              to: { name: 'wallet', owner: session.discordId },
+              amount: normalizedAmount,
+              memo: `GoonBank loan #${reservation.loanId}`,
+            });
+            db.activatePendingLoan(reqId, now);
+            await getLiveVaultState(true);
+            logger.info(
+              `[actions] UI loan disbursed loan=#${reservation.loanId} user=${session.discordId} amount=${normalizedAmount} entry=${extractEntryId(transfer.entry)}`,
+            );
+            sendJson(res, 200, {
+              ok: true,
+              entryId: extractEntryId(transfer.entry),
+              loan: db.getLoanDetail(reservation.loanId),
+            });
+            return;
+          } catch (error) {
+            if (isDefinitiveClientFailure(error)) {
+              db.rejectPendingLoan(
+                reqId,
+                error instanceof Error ? error.message : String(error),
+                now,
+              );
+            }
+            sendJson(res, 502, {
+              error: `Loan disbursement failed: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+        }
+
+        // Direct 1-click Deposit or Repay (User -> Bank via user's encrypted personal Clod token)
+        if (url.pathname === '/api/actions/deposit' || url.pathname === '/api/actions/repay') {
+          const isRepay = url.pathname === '/api/actions/repay';
+          const body = await readJsonBody(req);
+          const amount = Number(body.amount);
+          if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+            sendJson(res, 400, { error: 'Enter a valid amount' });
+            return;
+          }
+          const normalizedAmount = toUnits(amount) / 100;
+
+          if (isRepay) {
+            const openLoan = db.getOpenLoanByOwner(session.discordId);
+            if (!openLoan || (openLoan.status !== 'active' && openLoan.status !== 'defaulted')) {
+              sendJson(res, 400, { error: 'You do not have an active or defaulted loan to repay' });
+              return;
+            }
+          }
+
+          const stored = db.getEncryptedClodToken(session.discordId);
+          if (!stored) {
+            sendJson(res, 400, {
+              error: 'Save your personal Clod API token in My Account first to enable 1-click deposits and repayments',
+            });
+            return;
+          }
+          const decryptedToken = authCrypto.decryptSecret(stored.encryptedToken);
+          if (!decryptedToken) {
+            sendJson(res, 500, {
+              error: 'Saved Clod token could not be decrypted — please re-save your token',
+            });
+            return;
+          }
+
+          const userClod = new ClodClient({
+            baseUrl: config.clodApiBaseUrl,
+            token: decryptedToken,
+          });
+
+          try {
+            const transfer = await userClod.send({
+              from: { name: 'wallet', owner: session.discordId },
+              to: { name: config.bankWalletName, owner: config.bankClodOwner },
+              amount: normalizedAmount,
+              memo: isRepay ? 'REPAY' : 'deposit',
+            });
+            const entryId = extractEntryId(transfer.entry);
+            const outcome = db.ingestIncomingTransfer({
+              clodOwner: session.discordId,
+              clodEntryId: entryId,
+              amount: normalizedAmount,
+              isRepaymentMemo: isRepay,
+              createdAt: new Date(),
+            });
+            await getLiveVaultState(true);
+            logger.info(
+              `[actions] UI ${isRepay ? 'repay' : 'deposit'} user=${session.discordId} amount=${normalizedAmount} entry=${entryId} action=${outcome.action}`,
+            );
+            sendJson(res, 200, { ok: true, entryId, outcome });
+            return;
+          } catch (error) {
+            sendJson(res, 422, {
+              error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+        }
+
+        sendJson(res, 404, { error: 'Not found' });
+        return;
+      }
+
+      // ---- Dashboard HTML Pages ----
       if (
-        url.pathname === '/' ||
-        url.pathname === '/index.html' ||
-        url.pathname === '/loans' ||
-        url.pathname === '/activity' ||
-        url.pathname === '/docs'
+        (method === 'GET' || isHead) &&
+        (url.pathname === '/' ||
+          url.pathname === '/index.html' ||
+          url.pathname === '/loans' ||
+          url.pathname === '/activity' ||
+          url.pathname === '/docs')
       ) {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-cache',
         });
-        res.end(method === 'HEAD' ? undefined : dashboardHtml);
+        res.end(isHead ? undefined : dashboardHtml);
         return;
       }
 
-      res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: 'Not found' }));
+      sendJson(res, 404, { error: 'Not found' }, isHead);
     } catch (error) {
-      logger.error(`[web] Request error on ${url.pathname}: ${error instanceof Error ? error.message : String(error)}`);
-      res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify({ error: 'Internal server error' }));
+      logger.error(
+        `[web] Request error on ${url.pathname}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      sendJson(res, 500, { error: 'Internal server error' }, isHead);
     }
   });
 
@@ -391,7 +912,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     server.once('error', reject);
     server.listen(config.port, config.host, () => {
       server.off('error', reject);
-      logger.info(`[web] Read-only dashboard listening on http://${config.host}:${config.port}`);
+      logger.info(
+        `[web] Dashboard listening on http://${config.host}:${config.port} (discordOAuth=${oauthEnabled})`,
+      );
       resolve({
         server,
         stop: () =>

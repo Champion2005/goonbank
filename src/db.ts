@@ -353,6 +353,13 @@ export class GoonBankDB {
         executed_at TEXT NOT NULL,
         PRIMARY KEY (run_date, loan_id)
       );
+
+      CREATE TABLE IF NOT EXISTS user_clod_tokens (
+        discord_id TEXT PRIMARY KEY,
+        encrypted_token TEXT NOT NULL,
+        clod_username TEXT,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     // Schema v2 migration: convert any legacy v1 whole-Clod rows to fixed-point cent units (x100) once.
@@ -400,6 +407,65 @@ export class GoonBankDB {
 
   public close(): void {
     this.sqlite.close();
+  }
+
+  // ---- Meta & Encrypted User Clod Tokens ----
+
+  public getOrCreateMeta(key: string, generator: () => string): string {
+    return this.transaction(() => {
+      const existing = this.sqlite
+        .prepare('SELECT value FROM meta WHERE key = ?')
+        .get(key) as { value: string } | undefined;
+      if (existing) return existing.value;
+      const val = generator();
+      this.sqlite.prepare('INSERT INTO meta (key, value) VALUES (?, ?)').run(key, val);
+      return val;
+    });
+  }
+
+  public saveEncryptedClodToken(
+    discordId: string,
+    encryptedToken: string,
+    clodUsername: string | null,
+    now: Date = new Date(),
+  ): void {
+    this.sqlite
+      .prepare(
+        `INSERT INTO user_clod_tokens (discord_id, encrypted_token, clod_username, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(discord_id) DO UPDATE SET
+           encrypted_token = excluded.encrypted_token,
+           clod_username = excluded.clod_username,
+           updated_at = excluded.updated_at`,
+      )
+      .run(discordId, encryptedToken, clodUsername, now.toISOString());
+  }
+
+  public getEncryptedClodToken(
+    discordId: string,
+  ): { encryptedToken: string; clodUsername: string | null; updatedAt: string } | null {
+    const row = this.sqlite
+      .prepare(
+        `SELECT encrypted_token, clod_username, updated_at
+         FROM user_clod_tokens
+         WHERE discord_id = ?`,
+      )
+      .get(discordId) as
+      | { encrypted_token: string; clod_username: string | null; updated_at: string }
+      | undefined;
+    if (!row) return null;
+    return {
+      encryptedToken: row.encrypted_token,
+      clodUsername: row.clod_username,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public deleteEncryptedClodToken(discordId: string): boolean {
+    const res = this.sqlite
+      .prepare('DELETE FROM user_clod_tokens WHERE discord_id = ?')
+      .run(discordId);
+    return Number(res.changes) > 0;
   }
 
   // ---- Incoming Entries (Deposits, Treasury Seeds, Loan Repayments & Garnishments) ----
