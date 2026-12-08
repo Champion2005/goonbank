@@ -118,11 +118,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         configured: true,
         connected: true,
         walletFound: Boolean(wallet),
-        walletDisplay:
-          wallet?.display ??
-          (accountUsername
-            ? `${config.bankWalletName}@${accountUsername}`
-            : `${config.bankWalletName}@${config.bankClodOwner}`),
+        walletDisplay: `${config.bankWalletName}@${accountUsername ?? wallet?.display ?? config.bankClodOwner}`,
         accountUsername,
         vaultBalance: wallet ? wallet.balance : null,
         lastFetchedAt: new Date(nowMs).toISOString(),
