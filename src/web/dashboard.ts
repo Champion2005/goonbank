@@ -428,6 +428,131 @@ export function renderDashboardHtml(): string {
       color: var(--text-0);
     }
 
+    /* Calculator & Loan Detail Inspector */
+    .inline-form {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      cursor: pointer;
+      border: 1px solid var(--border-gold);
+      background: var(--gold-soft);
+      color: var(--gold);
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .btn:hover {
+      background: rgba(212, 168, 67, 0.2);
+    }
+    .btn.ghost {
+      border-color: var(--border);
+      background: var(--bg-0);
+      color: var(--text-1);
+    }
+    .btn.ghost:hover {
+      color: var(--text-0);
+      border-color: rgba(255, 255, 255, 0.2);
+    }
+
+    .calc-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 820px) {
+      .calc-grid { grid-template-columns: 1fr; }
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .field label {
+      font-size: 12px;
+      color: var(--text-1);
+      display: flex;
+      justify-content: space-between;
+    }
+    .field input[type="number"],
+    .field input[type="text"] {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 8px 11px;
+      color: var(--text-0);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      outline: none;
+      width: 100%;
+    }
+    .field input:focus { border-color: var(--gold); }
+    .field input[type="range"] {
+      width: 100%;
+      accent-color: var(--gold);
+      cursor: pointer;
+    }
+
+    .presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .calc-summary {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    @media (max-width: 560px) {
+      .calc-summary { grid-template-columns: 1fr; }
+    }
+    .mini-stat {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .mini-stat .k {
+      font-size: 11px;
+      color: var(--text-2);
+      margin-bottom: 4px;
+    }
+    .mini-stat .v {
+      font-family: var(--font-mono);
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--text-0);
+    }
+
+    tr.clickable { cursor: pointer; }
+    tr.selected-row { background: rgba(212, 168, 67, 0.08); }
+    tr.default-row td { color: #fca5a5; }
+
+    .detail-box {
+      display: none;
+      margin-bottom: 20px;
+    }
+    .detail-box.show { display: block; }
+
+    .copy-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .copy-row .code { flex: 1; }
+
     .stack {
       display: flex;
       flex-direction: column;
@@ -466,7 +591,7 @@ export function renderDashboardHtml(): string {
           </div>
           <div class="metric-val gold" id="kpiVault">—</div>
           <div class="metric-foot">
-            <span>Reserve ratio: <strong id="kpiReserve">—</strong></span>
+            <span>Net reserve: <strong id="kpiReserve">—</strong></span>
             <span>Seeded: <strong id="kpiSeeded">0</strong></span>
           </div>
         </section>
@@ -540,8 +665,23 @@ export function renderDashboardHtml(): string {
     <main id="page-loans" class="page">
       <div class="loan-masthead">
         <h1 class="loan-masthead-title">GoonBank <em>Reserve</em></h1>
-        <span class="mono gold" style="font-size:12px;">Credit Facility</span>
+        <form id="loanLookupForm" class="inline-form">
+          <input type="search" id="loanLookupInput" class="search" placeholder="Look up your username or ID..." autocomplete="off" />
+          <button type="submit" class="btn">Inspect</button>
+        </form>
       </div>
+
+      <!-- Detailed Loan / Borrower Inspector (opens on lookup or clicking a loan row) -->
+      <section id="loanDetailBox" class="card highlight detail-box">
+        <div class="section-head">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <h2 class="section-title" id="detailHeading">Loan Details</h2>
+            <span id="detailStatusTag" class="tag"></span>
+          </div>
+          <button type="button" id="closeDetailBtn" class="btn ghost">Close</button>
+        </div>
+        <div id="detailContent"></div>
+      </section>
 
       <div class="grid-3">
         <section class="card highlight">
@@ -587,29 +727,103 @@ export function renderDashboardHtml(): string {
         </div>
       </div>
 
-      <section class="card">
-        <div class="section-head">
-          <h2 class="section-title">Loans</h2>
-        </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Borrower</th>
-                <th class="num">Principal</th>
-                <th class="num">Interest</th>
-                <th class="num">Total Owed</th>
-                <th class="num">Collateral</th>
-                <th>Status</th>
-                <th class="num">Due (UTC)</th>
-              </tr>
-            </thead>
-            <tbody id="loansBody">
-              <tr><td colspan="7" class="empty">No loans issued yet.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <div class="stack">
+        <section class="card">
+          <div class="section-head">
+            <h2 class="section-title">Loans</h2>
+            <span class="muted" style="font-size:12px;">Click any loan for full breakdown &amp; repay payload</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Borrower</th>
+                  <th class="num">Principal</th>
+                  <th class="num">Interest</th>
+                  <th class="num">Total Owed</th>
+                  <th class="num">Collateral</th>
+                  <th>Status</th>
+                  <th class="num">Due (UTC)</th>
+                </tr>
+              </thead>
+              <tbody id="loansBody">
+                <tr><td colspan="8" class="empty">No loans issued yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Interactive Loan Payoff & Eligibility Calculator -->
+        <section class="card">
+          <div class="section-head">
+            <h2 class="section-title">Loan Calculator</h2>
+            <span id="calcEligibility" class="tag credited">Eligible</span>
+          </div>
+          <div class="calc-grid">
+            <div>
+              <div class="field">
+                <label for="calcAmount">
+                  <span>Borrow Amount</span>
+                  <span class="mono muted" id="calcMaxHint">Max: 50,000</span>
+                </label>
+                <input type="number" id="calcAmount" min="1" step="100" value="10000" />
+                <div class="presets">
+                  <button type="button" class="btn ghost calc-preset" data-amt="10000">10k</button>
+                  <button type="button" class="btn ghost calc-preset" data-amt="50000">50k</button>
+                  <button type="button" class="btn ghost calc-preset" data-amt="100000">100k</button>
+                  <button type="button" class="btn ghost calc-preset" data-amt="500000">500k</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="calcDeposits">
+                  <span>Your GoonBank Deposits (for 10× collateral tier)</span>
+                </label>
+                <input type="number" id="calcDeposits" min="0" step="100" value="0" />
+              </div>
+              <div class="field">
+                <label for="calcDays">
+                  <span>Repay on Day <strong class="mono gold" id="calcDaysLabel">7</strong></span>
+                  <span class="muted" id="calcRateLabel">12% / day</span>
+                </label>
+                <input type="range" id="calcDays" min="1" max="10" value="7" />
+              </div>
+              <div class="calc-summary">
+                <div class="mini-stat">
+                  <div class="k">Total Payoff</div>
+                  <div class="v gold" id="calcTotal">22,106.81</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="k">Total Interest</div>
+                  <div class="v" id="calcInterest">12,106.81</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="k">Collateral Locked</div>
+                  <div class="v" id="calcCollateral">0</div>
+                </div>
+              </div>
+              <div class="copy-row">
+                <div class="code" id="calcRequestCmd">POST /request ...</div>
+                <button type="button" class="btn ghost" id="copyCalcCmd">Copy</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Day</th>
+                    <th>Rate</th>
+                    <th class="num">Daily Interest</th>
+                    <th class="num">Total Owed</th>
+                  </tr>
+                </thead>
+                <tbody id="calcScheduleBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </div>
     </main>
 
     <!-- PAGE 3: ACTIVITY -->
@@ -669,36 +883,52 @@ export function renderDashboardHtml(): string {
 
     <!-- PAGE 4: GUIDE -->
     <main id="page-docs" class="page">
-      <div class="grid-2">
-        <section class="card doc-card">
-          <h3>Deposit (1% Daily Yield)</h3>
-          <p>Send Clod to <span class="mono" id="docVault">goonbank@Champion</span>. Deposits lock for 24h, then earn 1% compounding daily at 12:00 AM ET.</p>
-          <div class="code" id="docDeposit">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":100}</div>
-        </section>
+      <div class="stack">
+        <div class="grid-2" style="margin-bottom:0;">
+          <section class="card doc-card">
+            <h3>1. Borrow a Loan</h3>
+            <p>Submit a Clod payment request against <span class="mono" id="docVault">goonbank@Champion</span> with memo starting with <span class="mono">LOAN</span>.</p>
+            <div class="code" id="docLoan">POST /request {"from":{"name":"goonbank","owner":"673358575506292746"},"to":{"name":"wallet","owner":"&lt;user_id&gt;"},"amount":10000,"memo":"LOAN"}</div>
+            <ul>
+              <li><strong>Limits:</strong> Up to <strong>50,000</strong> uncollateralized, or up to <strong>10×</strong> your GoonBank deposits (collateral locked while open). Max 1 open loan per user; global cap <strong>75%</strong> of loan pool.</li>
+              <li><strong>Approval:</strong> GoonBank polls every 10s. Valid requests are auto-paid via <span class="mono">/request/pay</span>; requests violating caps are auto-cancelled via <span class="mono">/request/cancel</span>.</li>
+              <li><strong>Interest:</strong> Compounds <strong>12%/day</strong> at 12:00 AM ET for 7 days.</li>
+            </ul>
+          </section>
 
-        <section class="card doc-card">
-          <h3>Withdraw</h3>
-          <p>Submit a payment request against <span class="mono" id="docVault2">goonbank@Champion</span>. Auto-paid if unlocked balance covers it; otherwise cancelled.</p>
-          <div class="code" id="docWithdraw">POST /request {"from":{"name":"goonbank","owner":"673358575506292746"},"to":{"name":"wallet","owner":"&lt;user_id&gt;"},"amount":100}</div>
-        </section>
+          <section class="card doc-card">
+            <h3>2. Repay &amp; Default Rules</h3>
+            <p>Send Clod to <span class="mono" id="docVault2">goonbank@Champion</span> with memo starting with <span class="mono">REPAY</span> (partial or full repayment allowed anytime).</p>
+            <div class="code" id="docRepay">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":11200,"memo":"REPAY"}</div>
+            <ul>
+              <li><strong>Waterfall:</strong> Payments reduce accrued interest first, then principal. Any overpayment above total owed is credited to your savings balance.</li>
+              <li><strong>7-Day Default:</strong> Unpaid loans flip to <span class="mono">defaulted</span> past 7 days — GoonBank collateral is seized automatically, rate jumps to <strong>100%/day</strong> compounding, and <strong>100% of any new deposits</strong> are auto-garnished until fully paid.</li>
+            </ul>
+          </section>
 
-        <section class="card doc-card">
-          <h3>Borrow &amp; Repay</h3>
-          <ul>
-            <li><strong>Terms:</strong> 12%/day compounding for 7 days, then <strong>100%/day</strong> if unpaid.</li>
-            <li><strong>Caps:</strong> Up to 50,000 uncollateralized, or 10× GoonBank deposits (collateral locked). Global cap: 75% of loan pool.</li>
-            <li><strong>Default (&gt;7d):</strong> Collateral deposits seized automatically; 100% of new deposits garnished until paid off.</li>
-          </ul>
-          <div class="code" id="docLoan">POST /request {"from":{"name":"goonbank","owner":"673358575506292746"},"to":{"name":"wallet","owner":"&lt;user_id&gt;"},"amount":10000,"memo":"LOAN"}</div>
-          <div class="code" id="docRepay">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":11200,"memo":"REPAY"}</div>
-        </section>
+          <section class="card doc-card">
+            <h3>3. Bot Tracking &amp; Read-Only API</h3>
+            <p>The existing Discord bot can query live vault, account, and loan details via <span class="mono">GET</span> endpoints (accepts owner ID <em>or</em> display name like <span class="mono">Champion</span>):</p>
+            <div class="code">GET /api/accounts/&lt;username_or_id&gt;</div>
+            <div class="code">GET /api/loans · GET /api/loans/&lt;loan_id&gt;</div>
+            <div class="code">GET /api/overview · GET /health</div>
+            <ul>
+              <li><span class="mono">/api/accounts/:user</span> returns <span class="mono">total</span>, <span class="mono">eligible</span>, <span class="mono">locked</span>, <span class="mono">collateralLocked</span>, <span class="mono">withdrawable</span>, <span class="mono">maxBorrowable</span>, full <span class="mono">openLoan</span> detail, and <span class="mono">history</span>.</li>
+              <li><span class="mono">/api/loans/:id</span> returns principal, accrued interest, <span class="mono">nextMidnightInterest</span>, <span class="mono">interestHistory</span>, and <span class="mono">repayments</span>.</li>
+            </ul>
+          </section>
 
-        <section class="card doc-card">
-          <h3>Reserve Seeding &amp; Read-Only API</h3>
-          <p>Transfers with memo starting with <span class="mono">SEED</span> (or from configured treasury owners) fund the vault without counting as customer deposits.</p>
-          <div class="code" id="docSeed">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":2000000,"memo":"SEED"}</div>
-          <div class="code">GET /api/overview · GET /api/loans · GET /api/accounts/&lt;owner_id&gt;</div>
-        </section>
+          <section class="card doc-card">
+            <h3>4. Deposits, Withdrawals &amp; Dashboard</h3>
+            <p>Regular savings earn <strong>1%/day</strong> compounding at 12:00 AM ET after a 24h lockup. Seed reserves with memo <span class="mono">SEED</span>.</p>
+            <div class="code" id="docDeposit">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":100}</div>
+            <div class="code" id="docWithdraw">POST /request {"from":{"name":"goonbank","owner":"673358575506292746"},"to":{"name":"wallet","owner":"&lt;user_id&gt;"},"amount":100}</div>
+            <div class="code" id="docSeed">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":2000000,"memo":"SEED"}</div>
+            <ul>
+              <li><strong>Deep Links:</strong> Link users directly to <span class="mono">/loans?account=&lt;username&gt;</span> or <span class="mono">/loans?loan=&lt;id&gt;</span> to inspect their payoff breakdown and repayment log.</li>
+            </ul>
+          </section>
+        </div>
       </div>
     </main>
   </div>
@@ -710,6 +940,7 @@ export function renderDashboardHtml(): string {
       filter: 'all',
       search: '',
       nextInterestIso: null,
+      selectedLoanId: null,
     };
 
     const ROUTES = {
@@ -791,15 +1022,26 @@ export function renderDashboardHtml(): string {
       \`).join('');
     }
 
+    function fmtDuration(ms) {
+      const abs = Math.abs(ms);
+      const d = Math.floor(abs / 86400000);
+      const h = Math.floor((abs % 86400000) / 3600000);
+      const m = Math.floor((abs % 3600000) / 60000);
+      if (d > 0) return d + 'd ' + h + 'h';
+      if (h > 0) return h + 'h ' + m + 'm';
+      return m + 'm';
+    }
+
     function renderLoans() {
       const tbody = document.getElementById('loansBody');
       const loans = state.data?.loans ?? [];
       if (loans.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="empty">No loans issued yet.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="empty">No loans issued yet.</td></tr>';
         return;
       }
       tbody.innerHTML = loans.map((l) => \`
-        <tr>
+        <tr class="clickable \${state.selectedLoanId === l.id ? 'selected-row' : ''}" data-loan-id="\${l.id}">
+          <td class="mono muted">#\${l.id}</td>
           <td class="mono" title="\${esc(l.clodOwner)}">\${esc(l.displayName || l.clodOwner)}</td>
           <td class="num">\${fmtNum(l.principal)}</td>
           <td class="num \${l.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(l.accruedInterest)}</td>
@@ -809,6 +1051,202 @@ export function renderDashboardHtml(): string {
           <td class="num muted">\${l.status === 'repaid' ? fmtUtc(l.closedAt) : l.status === 'rejected' ? '—' : fmtUtc(l.dueAt)}</td>
         </tr>
       \`).join('');
+    }
+
+    function renderLoanDetailCard(loan, borrowerBal, pastLoans) {
+      const box = document.getElementById('loanDetailBox');
+      const heading = document.getElementById('detailHeading');
+      const tag = document.getElementById('detailStatusTag');
+      const content = document.getElementById('detailContent');
+      const bankRef = state.data
+        ? JSON.stringify({ name: state.data.config.bankWalletName, owner: state.data.config.bankClodOwner })
+        : '{"name":"goonbank","owner":"673358575506292746"}';
+
+      box.classList.add('show');
+
+      if (!loan) {
+        state.selectedLoanId = null;
+        heading.textContent = (borrowerBal.displayName || borrowerBal.clodOwner) + ' — No Active Loan';
+        tag.className = 'tag credited';
+        tag.textContent = 'clear';
+        const pastHtml = (pastLoans && pastLoans.length > 0)
+          ? '<div class="table-wrap" style="margin-top:14px;"><table><thead><tr><th>ID</th><th class="num">Principal</th><th>Status</th><th class="num">Created</th></tr></thead><tbody>' +
+            pastLoans.map((l) => \`<tr class="clickable" data-loan-id="\${l.id}"><td class="mono muted">#\${l.id}</td><td class="num">\${fmtNum(l.principal)}</td><td><span class="tag \${esc(l.status)}">\${esc(l.status)}</span></td><td class="num muted">\${fmtUtc(l.createdAt)}</td></tr>\`).join('') +
+            '</tbody></table></div>'
+          : '';
+        content.innerHTML = \`
+          <div class="grid-3" style="margin-bottom:0;">
+            <div class="mini-stat"><div class="k">GoonBank Deposits</div><div class="v">\${fmtNum(borrowerBal.total)}</div></div>
+            <div class="mini-stat"><div class="k">Personal Loan Limit</div><div class="v gold">\${fmtNum(borrowerBal.personalLoanCap ?? Math.max(50000, borrowerBal.total * 10))}</div></div>
+            <div class="mini-stat"><div class="k">Max Borrowable Now</div><div class="v pos">\${fmtNum(borrowerBal.maxBorrowable ?? 0)}</div></div>
+          </div>
+          \${pastHtml}
+        \`;
+        document.getElementById('calcDeposits').value = String(borrowerBal.total || 0);
+        updateCalculator();
+        return;
+      }
+
+      state.selectedLoanId = loan.id;
+      heading.textContent = (loan.displayName || loan.clodOwner) + ' · Loan #' + loan.id;
+      tag.className = 'tag ' + loan.status;
+      tag.textContent = loan.status;
+
+      const msLeft = new Date(loan.dueAt).getTime() - Date.now();
+      const dueSummary = loan.status === 'repaid'
+        ? 'Repaid ' + fmtUtc(loan.closedAt)
+        : loan.status === 'rejected'
+          ? (loan.rejectionReason || 'Rejected')
+          : msLeft >= 0
+            ? 'Due in ' + fmtDuration(msLeft) + ' (' + fmtUtc(loan.dueAt) + ')'
+            : 'Overdue by ' + fmtDuration(msLeft);
+
+      const repayPayload = 'POST /send {"to":' + bankRef + ',"amount":' + loan.totalOwed + ',"memo":"REPAY"}';
+      const intRows = (loan.interestHistory ?? []).length > 0
+        ? loan.interestHistory.map((r) => \`<tr><td class="mono">\${esc(r.runDate)}</td><td class="mono muted">\${Math.round(r.rateBps / 100)}%/day</td><td class="num gold">+\${fmtNum(r.interestAdded)}</td></tr>\`).join('')
+        : '<tr><td colspan="3" class="empty">No midnight interest accrued yet.</td></tr>';
+      const repRows = (loan.repayments ?? []).length > 0
+        ? loan.repayments.map((r) => \`<tr><td><span class="tag \${esc(r.source === 'collateral_seizure' ? 'collateral_seizure' : 'loan_repayment')}">\${esc(r.source.replace(/_/g, ' '))}</span></td><td class="num pos">\${fmtNum(r.amount)}</td><td class="num muted">\${fmtNum(r.appliedInterest)}</td><td class="num muted">\${fmtNum(r.appliedPrincipal)}</td><td class="num muted">\${fmtUtc(r.createdAt)}</td></tr>\`).join('')
+        : '<tr><td colspan="5" class="empty">No repayments recorded yet.</td></tr>';
+
+      content.innerHTML = \`
+        <div class="grid-4" style="margin-bottom:14px;">
+          <div class="mini-stat"><div class="k">Original Principal</div><div class="v">\${fmtNum(loan.principal)}</div></div>
+          <div class="mini-stat"><div class="k">Remaining Principal</div><div class="v">\${fmtNum(loan.remainingPrincipal)}</div></div>
+          <div class="mini-stat"><div class="k">Accrued Interest</div><div class="v \${loan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(loan.accruedInterest)}</div></div>
+          <div class="mini-stat"><div class="k">Total Payoff Today</div><div class="v \${loan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(loan.totalOwed)}</div></div>
+        </div>
+        <div class="metric-foot" style="margin-top:0;margin-bottom:12px;">
+          <span>Deadline: <strong class="\${msLeft < 0 && loan.status !== 'repaid' ? 'neg' : ''}">\${esc(dueSummary)}</strong></span>
+          <span>Collateral locked: <strong>\${fmtNum(loan.collateralRequired)}</strong></span>
+          <span>Total repaid: <strong class="pos">\${fmtNum(loan.totalRepaid ?? 0)}</strong></span>
+          <span>Next midnight interest: <strong class="\${loan.status === 'defaulted' ? 'neg' : 'gold'}">+\${fmtNum(loan.nextMidnightInterest ?? 0)}</strong></span>
+        </div>
+        \${(loan.status === 'active' || loan.status === 'defaulted') ? \`
+          <div class="copy-row" style="margin-bottom:16px;">
+            <div class="code" id="detailRepayCode">\${esc(repayPayload)}</div>
+            <button type="button" class="btn" id="copyRepayBtn">Copy Repay</button>
+          </div>
+        \` : ''}
+        <div class="grid-2" style="margin-bottom:0;">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Interest Date (ET)</th><th>Rate</th><th class="num">Added</th></tr></thead>
+              <tbody>\${intRows}</tbody>
+            </table>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Payment</th><th class="num">Amount</th><th class="num">Interest</th><th class="num">Principal</th><th class="num">Time</th></tr></thead>
+              <tbody>\${repRows}</tbody>
+            </table>
+          </div>
+        </div>
+      \`;
+
+      const copyBtn = document.getElementById('copyRepayBtn');
+      if (copyBtn) {
+        copyBtn.addEventListener('click', () => {
+          navigator.clipboard?.writeText(repayPayload);
+          copyBtn.textContent = 'Copied';
+          setTimeout(() => { copyBtn.textContent = 'Copy Repay'; }, 1500);
+        });
+      }
+      renderLoans();
+    }
+
+    async function inspectLoanById(loanId) {
+      try {
+        const res = await fetch('/api/loans/' + encodeURIComponent(loanId), { cache: 'no-store' });
+        if (!res.ok) return;
+        const payload = await res.json();
+        renderLoanDetailCard(payload.loan, payload.borrowerBalance, []);
+      } catch {}
+    }
+
+    async function inspectAccount(query) {
+      const trimmed = query.trim();
+      if (!trimmed) return;
+      try {
+        const res = await fetch('/api/accounts/' + encodeURIComponent(trimmed), { cache: 'no-store' });
+        if (!res.ok) return;
+        const payload = await res.json();
+        renderLoanDetailCard(payload.openLoan, payload.account, payload.loans);
+      } catch {}
+    }
+
+    function updateCalculator() {
+      const lt = state.data?.config?.loans ?? {
+        dailyRateBps: 1200,
+        defaultDailyRateBps: 10000,
+        termDays: 7,
+        uncollateralizedCap: 50000,
+        collateralMultiplier: 10,
+        poolUtilizationCap: 0.75,
+      };
+      const availPool = state.data?.loanPool?.availableLoanPool ?? 1500000;
+      const amt = Math.max(0, Number(document.getElementById('calcAmount').value) || 0);
+      const dep = Math.max(0, Number(document.getElementById('calcDeposits').value) || 0);
+      const days = Math.min(10, Math.max(1, Number(document.getElementById('calcDays').value) || 7));
+
+      const personalCap = Math.max(lt.uncollateralizedCap, dep * lt.collateralMultiplier);
+      const effectiveMax = Math.min(personalCap, availPool);
+      const collateralReq = amt <= lt.uncollateralizedCap ? 0 : Math.ceil((amt / lt.collateralMultiplier) * 100) / 100;
+
+      document.getElementById('calcDaysLabel').textContent = String(days);
+      document.getElementById('calcRateLabel').textContent =
+        days > lt.termDays ? (lt.defaultDailyRateBps / 100) + '% / day (default penalty)' : (lt.dailyRateBps / 100) + '% / day';
+      document.getElementById('calcMaxHint').textContent = 'Max: ' + fmtNum(effectiveMax);
+
+      const elig = document.getElementById('calcEligibility');
+      if (amt <= 0) {
+        elig.className = 'tag rejected';
+        elig.textContent = 'Enter amount';
+      } else if (amt > personalCap) {
+        elig.className = 'tag rejected';
+        elig.textContent = 'Exceeds personal cap (' + fmtNum(personalCap) + ')';
+      } else if (amt > availPool) {
+        elig.className = 'tag rejected';
+        elig.textContent = 'Exceeds 75% pool cap (' + fmtNum(availPool) + ')';
+      } else if (collateralReq > 0) {
+        elig.className = 'tag active';
+        elig.textContent = 'Collateralized (' + fmtNum(collateralReq) + ' locked)';
+      } else {
+        elig.className = 'tag credited';
+        elig.textContent = 'Eligible (uncollateralized)';
+      }
+
+      let owedUnits = Math.round(amt * 100);
+      const rows = [];
+      let chosenTotal = owedUnits;
+      for (let d = 1; d <= 10; d++) {
+        const isDef = d > lt.termDays;
+        const rateBps = isDef ? lt.defaultDailyRateBps : lt.dailyRateBps;
+        const addUnits = owedUnits > 0 ? Math.max(1, Math.round((owedUnits * rateBps) / 10000)) : 0;
+        owedUnits += addUnits;
+        if (d === days) chosenTotal = owedUnits;
+        rows.push(\`
+          <tr class="\${d === days ? 'selected-row' : ''} \${isDef ? 'default-row' : ''}">
+            <td class="mono">Day \${d}\${d === lt.termDays ? ' (due)' : isDef ? ' (default)' : ''}</td>
+            <td class="mono muted">\${rateBps / 100}%</td>
+            <td class="num \${isDef ? 'neg' : 'gold'}">+\${fmtNum(addUnits / 100)}</td>
+            <td class="num"><strong>\${fmtNum(owedUnits / 100)}</strong></td>
+          </tr>
+        \`);
+      }
+
+      const totalClod = chosenTotal / 100;
+      const interestClod = Math.max(0, totalClod - amt);
+      document.getElementById('calcTotal').textContent = fmtNum(totalClod);
+      document.getElementById('calcInterest').textContent = fmtNum(interestClod);
+      document.getElementById('calcCollateral').textContent = fmtNum(collateralReq);
+      document.getElementById('calcScheduleBody').innerHTML = rows.join('');
+
+      const bankRef = state.data
+        ? JSON.stringify({ name: state.data.config.bankWalletName, owner: state.data.config.bankClodOwner })
+        : '{"name":"goonbank","owner":"673358575506292746"}';
+      document.getElementById('calcRequestCmd').textContent =
+        'POST /request {"from":' + bankRef + ',"to":{"name":"wallet","owner":"<user_id>"},"amount":' + amt + ',"memo":"LOAN"}';
     }
 
     function renderActivity() {
@@ -879,13 +1317,15 @@ export function renderDashboardHtml(): string {
       document.getElementById('kpiVault').textContent = d.clod.vaultBalance !== null ? fmtNum(d.clod.vaultBalance) : '—';
       document.getElementById('kpiSeeded').textContent = fmtNum(d.counters.treasurySeededTotal);
 
-      let reserveText = '—';
+      const reserveEl = document.getElementById('kpiReserve');
       if (d.clod.vaultBalance !== null) {
-        reserveText = d.liabilities.total === 0
-          ? (d.clod.vaultBalance > 0 ? '∞' : '100%')
-          : ((d.clod.vaultBalance / d.liabilities.total) * 100).toFixed(1) + '%';
+        const net = d.clod.vaultBalance - d.liabilities.total;
+        reserveEl.textContent = (net < 0 ? '−' : '') + fmtNum(Math.abs(net));
+        reserveEl.className = net < 0 ? 'neg' : '';
+      } else {
+        reserveEl.textContent = '—';
+        reserveEl.className = '';
       }
-      document.getElementById('kpiReserve').textContent = reserveText;
 
       document.getElementById('kpiDeposits').textContent = fmtNum(d.liabilities.total);
       document.getElementById('kpiDepositorCount').textContent =
@@ -947,6 +1387,7 @@ export function renderDashboardHtml(): string {
       renderAccounts();
       renderLoans();
       renderActivity();
+      updateCalculator();
       updateCountdown();
     }
 
@@ -983,8 +1424,55 @@ export function renderDashboardHtml(): string {
       renderActivity();
     });
 
+    document.getElementById('loanLookupForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      void inspectAccount(document.getElementById('loanLookupInput').value);
+    });
+
+    document.getElementById('closeDetailBtn').addEventListener('click', () => {
+      state.selectedLoanId = null;
+      document.getElementById('loanDetailBox').classList.remove('show');
+      renderLoans();
+    });
+
+    document.getElementById('page-loans').addEventListener('click', (e) => {
+      const row = e.target.closest('tr[data-loan-id]');
+      if (!row) return;
+      void inspectLoanById(row.dataset.loanId);
+    });
+
+    ['calcAmount', 'calcDeposits', 'calcDays'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', updateCalculator);
+    });
+
+    document.querySelectorAll('.calc-preset').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.getElementById('calcAmount').value = btn.dataset.amt;
+        updateCalculator();
+      });
+    });
+
+    document.getElementById('copyCalcCmd').addEventListener('click', () => {
+      const txt = document.getElementById('calcRequestCmd').textContent;
+      navigator.clipboard?.writeText(txt);
+      const b = document.getElementById('copyCalcCmd');
+      b.textContent = 'Copied';
+      setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+    });
+
     setRoute(window.location.pathname, false);
-    void load();
+    updateCalculator();
+    void load().then(() => {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('loan')) {
+        setRoute('/loans', false);
+        void inspectLoanById(params.get('loan'));
+      } else if (params.get('account')) {
+        setRoute('/loans', false);
+        document.getElementById('loanLookupInput').value = params.get('account');
+        void inspectAccount(params.get('account'));
+      }
+    });
     setInterval(load, 10_000);
     setInterval(updateCountdown, 1_000);
   </script>

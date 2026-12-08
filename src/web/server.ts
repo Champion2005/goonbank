@@ -263,18 +263,78 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         return;
       }
 
-      if (url.pathname.startsWith('/api/accounts/')) {
-        const rawOwner = url.pathname.slice('/api/accounts/'.length);
-        const clodOwner = decodeURIComponent(rawOwner).trim();
-        if (!clodOwner || clodOwner.includes('/')) {
+      if (url.pathname.startsWith('/api/loans/')) {
+        const rawId = url.pathname.slice('/api/loans/'.length).trim();
+        const loanId = Number(rawId);
+        if (!Number.isInteger(loanId) || loanId <= 0) {
           res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ error: 'Invalid clodOwner path parameter' }));
+          res.end(JSON.stringify({ error: 'Invalid loan ID' }));
           return;
         }
+        await getLiveVaultState();
+        const detail = db.getLoanDetail(loanId);
+        if (!detail) {
+          res.writeHead(404, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Loan not found' }));
+          return;
+        }
+        const borrowerBalance = db.getBalanceBreakdown(detail.clodOwner);
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          method === 'HEAD'
+            ? undefined
+            : JSON.stringify({
+                generatedAt: new Date().toISOString(),
+                loan: {
+                  ...detail,
+                  displayName: ownerDisplayMap.get(detail.clodOwner) ?? detail.clodOwner,
+                },
+                borrowerBalance,
+              }),
+        );
+        return;
+      }
+
+      if (url.pathname.startsWith('/api/accounts/')) {
+        const rawQuery = url.pathname.slice('/api/accounts/'.length);
+        const query = decodeURIComponent(rawQuery).trim();
+        if (!query || query.includes('/')) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Invalid account identifier' }));
+          return;
+        }
+        const vaultState = await getLiveVaultState();
+        // Resolve by exact owner ID or case-insensitive Clod display name (e.g. "Champion" or "b4").
+        let resolvedOwner = query;
+        if (!ownerDisplayMap.has(query)) {
+          const qLower = query.toLowerCase();
+          for (const [ownerId, display] of ownerDisplayMap.entries()) {
+            if (display.toLowerCase() === qLower) {
+              resolvedOwner = ownerId;
+              break;
+            }
+          }
+        }
+
         const now = new Date();
-        const breakdown = db.getBalanceBreakdown(clodOwner, now);
-        const openLoan = db.getOpenLoanByOwner(clodOwner);
-        const history = db.getUserHistory(clodOwner, 25);
+        const breakdown = db.getBalanceBreakdown(resolvedOwner, now);
+        const openLoan = db.getOpenLoanByOwner(resolvedOwner);
+        const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
+        const loans = db.getLoansByOwner(resolvedOwner, 25);
+        const history = db.getUserHistory(resolvedOwner, 25);
+        const loanPool = db.getLoanPoolMetrics(
+          vaultState.vaultBalance,
+          config.loans.poolUtilizationCap,
+        );
+        const personalCap = Math.max(
+          config.loans.uncollateralizedCap,
+          Math.floor(breakdown.total * config.loans.collateralMultiplier * 100) / 100,
+        );
+        const maxBorrowable = openLoan ? 0 : Math.min(personalCap, loanPool.availableLoanPool);
+
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-store',
@@ -286,9 +346,17 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 generatedAt: now.toISOString(),
                 account: {
                   ...breakdown,
-                  displayName: ownerDisplayMap.get(clodOwner) ?? clodOwner,
+                  displayName: ownerDisplayMap.get(resolvedOwner) ?? resolvedOwner,
+                  personalLoanCap: personalCap,
+                  maxBorrowable,
                 },
-                openLoan,
+                openLoan: openLoanDetail
+                  ? {
+                      ...openLoanDetail,
+                      displayName: ownerDisplayMap.get(resolvedOwner) ?? resolvedOwner,
+                    }
+                  : null,
+                loans,
                 history,
               }),
         );

@@ -60,6 +60,33 @@ export interface LoanRecord {
   closedAt: string | null;
 }
 
+export interface LoanRepaymentRow {
+  id: number;
+  loanId: number;
+  clodEntryId: string | null;
+  clodOwner: string;
+  source: 'repayment' | 'garnishment' | 'collateral_seizure';
+  amount: number;
+  appliedInterest: number;
+  appliedPrincipal: number;
+  createdAt: string;
+}
+
+export interface LoanInterestRunRecord {
+  runDate: string;
+  loanId: number;
+  rateBps: number;
+  interestAdded: number;
+  executedAt: string;
+}
+
+export interface LoanDetailRecord extends LoanRecord {
+  nextMidnightInterest: number;
+  totalRepaid: number;
+  repayments: LoanRepaymentRow[];
+  interestHistory: LoanInterestRunRecord[];
+}
+
 export interface BalanceBreakdown {
   clodOwner: string;
   total: number;
@@ -825,6 +852,102 @@ export class GoonBankDB {
       )
       .get(clodOwner) as RawLoanRow | undefined;
     return row ? mapLoanRow(row) : null;
+  }
+
+  public getLoansByOwner(clodOwner: string, limit = 25): LoanRecord[] {
+    const rows = this.sqlite
+      .prepare(
+        `SELECT * FROM loans
+         WHERE clod_owner = ?
+         ORDER BY
+           CASE status
+             WHEN 'defaulted' THEN 0
+             WHEN 'active' THEN 1
+             WHEN 'pending' THEN 2
+             WHEN 'repaid' THEN 3
+             ELSE 4
+           END,
+           created_at DESC, id DESC
+         LIMIT ?`,
+      )
+      .all(clodOwner, limit) as unknown as RawLoanRow[];
+    return rows.map(mapLoanRow);
+  }
+
+  public getLoanDetail(loanId: number): LoanDetailRecord | null {
+    if (!Number.isInteger(loanId) || loanId <= 0) return null;
+    const row = this.sqlite
+      .prepare('SELECT * FROM loans WHERE id = ?')
+      .get(loanId) as RawLoanRow | undefined;
+    if (!row) return null;
+
+    const loan = mapLoanRow(row);
+    const repRows = this.sqlite
+      .prepare(
+        `SELECT id, loan_id, clod_entry_id, clod_owner, source, amount, applied_interest, applied_principal, created_at
+         FROM loan_repayments
+         WHERE loan_id = ?
+         ORDER BY created_at DESC, id DESC`,
+      )
+      .all(loanId) as Array<{
+      id: number;
+      loan_id: number;
+      clod_entry_id: string | null;
+      clod_owner: string;
+      source: 'repayment' | 'garnishment' | 'collateral_seizure';
+      amount: number;
+      applied_interest: number;
+      applied_principal: number;
+      created_at: string;
+    }>;
+
+    const intRows = this.sqlite
+      .prepare(
+        `SELECT run_date, loan_id, rate_bps, interest_added, executed_at
+         FROM loan_interest_runs
+         WHERE loan_id = ?
+         ORDER BY run_date DESC`,
+      )
+      .all(loanId) as Array<{
+      run_date: string;
+      loan_id: number;
+      rate_bps: number;
+      interest_added: number;
+      executed_at: string;
+    }>;
+
+    const baseUnits = Number(row.remaining_principal) + Number(row.accrued_interest);
+    const isAccruing = loan.status === 'active' || loan.status === 'defaulted';
+    const rateBps =
+      loan.status === 'defaulted' ? Number(row.default_daily_rate_bps) : Number(row.daily_rate_bps);
+    const nextMidnightInterestUnits =
+      isAccruing && baseUnits > 0 ? Math.max(1, Math.round((baseUnits * rateBps) / 10_000)) : 0;
+
+    const totalRepaidUnits = repRows.reduce((sum, r) => sum + Number(r.amount), 0);
+
+    return {
+      ...loan,
+      nextMidnightInterest: fromUnits(nextMidnightInterestUnits),
+      totalRepaid: fromUnits(totalRepaidUnits),
+      repayments: repRows.map((r) => ({
+        id: Number(r.id),
+        loanId: Number(r.loan_id),
+        clodEntryId: r.clod_entry_id,
+        clodOwner: r.clod_owner,
+        source: r.source,
+        amount: fromUnits(Number(r.amount)),
+        appliedInterest: fromUnits(Number(r.applied_interest)),
+        appliedPrincipal: fromUnits(Number(r.applied_principal)),
+        createdAt: r.created_at,
+      })),
+      interestHistory: intRows.map((r) => ({
+        runDate: r.run_date,
+        loanId: Number(r.loan_id),
+        rateBps: Number(r.rate_bps),
+        interestAdded: fromUnits(Number(r.interest_added)),
+        executedAt: r.executed_at,
+      })),
+    };
   }
 
   public getAllLoans(limit = 50): LoanRecord[] {

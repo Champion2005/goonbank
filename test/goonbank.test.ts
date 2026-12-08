@@ -879,7 +879,12 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
       });
       assert.equal(day1.loansAccrued, 1);
       assert.equal(day1.loanInterestAdded, 12_000);
-      assert.equal(db.getOpenLoanByOwner('degen')?.totalOwed, 112_000);
+      const day1Open = db.getOpenLoanByOwner('degen');
+      assert.equal(day1Open?.totalOwed, 112_000);
+      const day1Detail = db.getLoanDetail(day1Open!.id);
+      assert.equal(day1Detail?.interestHistory.length, 1);
+      assert.equal(day1Detail?.interestHistory[0]?.interestAdded, 12_000);
+      assert.equal(day1Detail?.nextMidnightInterest, 13_440); // 12% of 112,000
 
       // Jump past 7-day deadline (2026-06-09 00:00 ET = 2026-06-09T04:00:00Z):
       // 1. Loan defaults & seizes degen's entire GoonBank balance (10,000 + 100 savings interest from day 1 = 10,100)
