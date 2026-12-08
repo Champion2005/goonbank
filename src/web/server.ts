@@ -654,6 +654,22 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           return;
         }
 
+        // Reveal personal Clod API token on explicit user request (never included in /api/overview)
+        if (method === 'POST' && url.pathname === '/api/me/clod-token/reveal') {
+          const stored = db.getEncryptedClodToken(session.discordId);
+          if (!stored) {
+            sendJson(res, 404, { error: 'No personal Clod token saved' });
+            return;
+          }
+          const rawToken = authCrypto.decryptSecret(stored.encryptedToken);
+          if (!rawToken) {
+            sendJson(res, 500, { error: 'Saved token could not be decrypted — please remove and re-save it' });
+            return;
+          }
+          sendJson(res, 200, { ok: true, token: rawToken, clodUsername: stored.clodUsername });
+          return;
+        }
+
         // Save or delete personal encrypted Clod API token
         if (url.pathname === '/api/me/clod-token') {
           if (method === 'DELETE') {

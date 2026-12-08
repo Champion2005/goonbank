@@ -36,7 +36,33 @@ export function renderDashboardHtml(): string {
       --font-mono: 'JetBrains Mono', ui-monospace, monospace;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(212, 168, 67, 0.32) #0a0d11;
+    }
+
+    *::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    *::-webkit-scrollbar-track {
+      background: #0a0d11;
+      border-radius: 99px;
+    }
+    *::-webkit-scrollbar-thumb {
+      background: rgba(212, 168, 67, 0.28);
+      border-radius: 99px;
+      border: 1px solid #0a0d11;
+    }
+    *::-webkit-scrollbar-thumb:hover {
+      background: rgba(212, 168, 67, 0.52);
+    }
+    *::-webkit-scrollbar-corner {
+      background: #0a0d11;
+    }
 
     html, body {
       background: var(--bg-0);
@@ -524,6 +550,33 @@ export function renderDashboardHtml(): string {
       white-space: nowrap;
     }
 
+    .code-row {
+      display: flex;
+      align-items: stretch;
+      gap: 8px;
+    }
+    .code-row .code {
+      flex: 1;
+      min-width: 0;
+    }
+    .builder-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    @media (max-width: 720px) {
+      .builder-grid { grid-template-columns: 1fr; }
+    }
+    .token-reveal-box {
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+    }
+    .token-reveal-box .code { flex: 1; min-width: 0; }
+
     .empty { text-align: center; padding: 28px 12px; color: var(--text-2); font-size: 13px; }
     .stack { display: flex; flex-direction: column; gap: 20px; }
   </style>
@@ -659,8 +712,15 @@ export function renderDashboardHtml(): string {
           <form id="saveTokenForm" class="inline-form">
             <input type="password" id="clodTokenInput" class="input" style="width:230px;" placeholder="Paste your Clod API token..." autocomplete="off" />
             <button type="submit" class="btn ghost" id="saveTokenBtn">Save Token</button>
-            <button type="button" class="btn danger hidden" id="removeTokenBtn">Remove</button>
           </form>
+          <div id="savedTokenActions" class="inline-form hidden">
+            <button type="button" class="btn ghost" id="viewTokenBtn">View Token</button>
+            <button type="button" class="btn danger" id="removeTokenBtn">Remove</button>
+          </div>
+          <div id="tokenRevealBox" class="token-reveal-box hidden">
+            <div class="code" id="revealedTokenCode"></div>
+            <button type="button" class="btn ghost" id="copyRevealedTokenBtn">Copy</button>
+          </div>
         </div>
 
         <div id="queuedActionsBox" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
@@ -956,43 +1016,106 @@ export function renderDashboardHtml(): string {
     <!-- PAGE 4: GUIDE -->
     <main id="page-docs" class="page">
       <div class="stack">
+        <!-- Interactive Command Builder -->
+        <section class="card highlight">
+          <div class="section-head">
+            <h2 class="section-title">Command Builder</h2>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <div class="tabs" id="builderActionTabs">
+                <button class="tab active" data-bact="deposit" type="button">Deposit</button>
+                <button class="tab" data-bact="withdraw" type="button">Withdraw</button>
+                <button class="tab" data-bact="loan" type="button">Borrow</button>
+                <button class="tab" data-bact="repay" type="button">Repay</button>
+                <button class="tab" data-bact="seed" type="button">Seed</button>
+              </div>
+              <div class="tabs" id="builderFormatTabs">
+                <button class="tab active" data-bfmt="json" type="button">API</button>
+                <button class="tab" data-bfmt="curl" type="button">cURL</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="builder-grid">
+            <div class="field" style="margin-bottom:0;">
+              <label for="builderAmount">
+                <span>Amount</span>
+                <button type="button" id="builderQuickFill" class="btn ghost hidden" style="padding:1px 7px;font-size:10.5px;">Auto-fill</button>
+              </label>
+              <input type="number" id="builderAmount" min="0.01" step="any" value="100" />
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label for="builderOwner">
+                <span>Your Clod User ID</span>
+                <span class="muted" id="builderOwnerHint">Auto-filled when signed in</span>
+              </label>
+              <input type="text" id="builderOwner" class="input" placeholder="e.g. 673358575506292746" autocomplete="off" />
+            </div>
+            <div class="field" style="margin-bottom:0;">
+              <label for="builderMemo"><span>Memo (optional note)</span></label>
+              <input type="text" id="builderMemo" class="input" placeholder="Auto-prefixed for LOAN / REPAY / SEED" autocomplete="off" />
+            </div>
+          </div>
+
+          <div class="code-row">
+            <div class="code" id="builderOutput">POST /send ...</div>
+            <button type="button" class="btn" data-copy-target="builderOutput">Copy</button>
+          </div>
+          <p class="muted" id="builderNote" style="font-size:12px;margin-top:8px;"></p>
+        </section>
+
+        <!-- Clean Reference Cards -->
         <div class="grid-2" style="margin-bottom:0;">
           <section class="card doc-card">
-            <h3>1. Dashboard &amp; Discord Login</h3>
-            <p>Sign in with Discord to verify server membership and unlock your private account view:</p>
+            <h3>Deposit &amp; Withdraw</h3>
             <ul>
-              <li><strong>Withdraw &amp; Borrow:</strong> Instant 1-click execution straight from <span class="mono" id="docVault">goonbank@Champion</span> to your wallet.</li>
-              <li><strong>Deposit &amp; Repay:</strong> Save your personal Clod API token (encrypted with AES-256-GCM and verified to match your Discord ID) for 1-click deposits &amp; loan repayments, or send directly via Clod.</li>
-              <li><strong>Privacy:</strong> Members see only their own balances, loans, and activity.</li>
+              <li><strong>Deposit:</strong> Send to <span class="mono" id="docVault">goonbank@Champion</span>. 24h lockup, then <strong>1%/day</strong> compounding at 12:00 AM ET.</li>
+              <li><strong>Withdraw:</strong> Request from <span class="mono" id="docVault2">goonbank@Champion</span> (or use 1-click Withdraw on Overview).</li>
             </ul>
+            <div class="code-row">
+              <div class="code" id="docDeposit">POST /send ...</div>
+              <button type="button" class="btn ghost" data-copy-target="docDeposit">Copy</button>
+            </div>
+            <div class="code-row">
+              <div class="code" id="docWithdraw">POST /request ...</div>
+              <button type="button" class="btn ghost" data-copy-target="docWithdraw">Copy</button>
+            </div>
           </section>
 
           <section class="card doc-card">
-            <h3>2. Borrowing via Clod / Bot</h3>
-            <p>Borrowers can also request loans via Clod <span class="mono">POST /request</span> with memo starting with <span class="mono">LOAN</span>:</p>
-            <div class="code" id="docLoan">POST /request {"from":{"name":"goonbank","owner":"673358575506292746"},"to":{"name":"wallet","owner":"&lt;user_id&gt;"},"amount":10000,"memo":"LOAN"}</div>
+            <h3>Borrow &amp; Repay</h3>
             <ul>
-              <li><strong>Caps:</strong> Up to <strong>50,000</strong> uncollateralized, or <strong>10×</strong> GoonBank deposits (collateral locked). Global pool cap: <strong>75%</strong>. Max 1 open loan per user.</li>
-              <li><strong>Interest:</strong> <strong>12%/day</strong> compounding for 7 days at 12:00 AM ET.</li>
+              <li><strong>Borrow:</strong> Request with memo <span class="mono">LOAN</span>. Up to <strong>50,000</strong> uncollateralized or <strong>10×</strong> deposits (75% global pool cap). <strong>12%/day</strong> for 7d.</li>
+              <li><strong>Repay:</strong> Send with memo <span class="mono">REPAY</span>. Unpaid &gt;7d: collateral seized, <strong>100%/day</strong> penalty, 100% new deposits garnished.</li>
             </ul>
+            <div class="code-row">
+              <div class="code" id="docLoan">POST /request ...</div>
+              <button type="button" class="btn ghost" data-copy-target="docLoan">Copy</button>
+            </div>
+            <div class="code-row">
+              <div class="code" id="docRepay">POST /send ...</div>
+              <button type="button" class="btn ghost" data-copy-target="docRepay">Copy</button>
+            </div>
           </section>
 
           <section class="card doc-card">
-            <h3>3. Repaying &amp; Default Rules</h3>
-            <p>Repay anytime via the dashboard or by sending Clod to <span class="mono" id="docVault2">goonbank@Champion</span> with memo <span class="mono">REPAY</span>:</p>
-            <div class="code" id="docRepay">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":11200,"memo":"REPAY"}</div>
-            <ul>
-              <li><strong>Waterfall:</strong> Reduces accrued interest first, then principal; overpayment credits to savings.</li>
-              <li><strong>Default (&gt;7d):</strong> GoonBank collateral seized automatically, rate jumps to <strong>100%/day</strong>, and <strong>100% of new deposits</strong> are auto-garnished until paid off.</li>
-            </ul>
+            <h3>Reserve Seeding</h3>
+            <p>Transfers with memo starting with <span class="mono">SEED</span> (or from treasury owners) fund vault reserves &amp; loan capacity without creating customer liabilities.</p>
+            <div class="code-row">
+              <div class="code" id="docSeed">POST /send ...</div>
+              <button type="button" class="btn ghost" data-copy-target="docSeed">Copy</button>
+            </div>
           </section>
 
           <section class="card doc-card">
-            <h3>4. Deposits, Withdrawals &amp; Seeding</h3>
-            <p>Regular deposits earn <strong>1%/day</strong> compounding at 12:00 AM ET after a 24h lockup.</p>
-            <div class="code" id="docDeposit">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":100}</div>
-            <div class="code" id="docWithdraw">POST /request {"from":{"name":"goonbank","owner":"673358575506292746"},"to":{"name":"wallet","owner":"&lt;user_id&gt;"},"amount":100}</div>
-            <div class="code" id="docSeed">POST /send {"to":{"name":"goonbank","owner":"673358575506292746"},"amount":2000000,"memo":"SEED"}</div>
+            <h3>Dashboard &amp; Account Privacy</h3>
+            <ul>
+              <li>Sign in with Discord (server-verified) to unlock your private balances, loan breakdown, and 1-click Withdraw &amp; Borrow.</li>
+              <li>Save your personal Clod token on Overview (AES-256-GCM encrypted, verified against your Discord ID) for 1-click Deposit &amp; Repay.</li>
+            </ul>
+            <div class="code-row">
+              <div class="code" id="docApiEndpoints">GET /api/overview · GET /api/loans · GET /api/accounts/&lt;id&gt;</div>
+              <button type="button" class="btn ghost" data-copy-target="docApiEndpoints">Copy</button>
+            </div>
           </section>
         </div>
       </div>
@@ -1008,6 +1131,10 @@ export function renderDashboardHtml(): string {
       nextInterestIso: null,
       selectedLoanId: null,
       calcSyncedOnce: false,
+      builderSyncedOnce: false,
+      builderAction: 'deposit',
+      builderFormat: 'json',
+      tokenRevealed: false,
     };
 
     const ROUTES = {
@@ -1522,17 +1649,99 @@ export function renderDashboardHtml(): string {
           ? 'Connected as ' + (d.me.clodUsername || auth.user.username)
           : 'Save Clod token below';
         document.getElementById('tokenStatusText').textContent = hasToken
-          ? 'Clod token encrypted & saved (' + (d.me.clodUsername || auth.user.username) + '). 1-click deposits & repayments active.'
+          ? 'Personal Clod token saved (' + (d.me.clodUsername || auth.user.username) + ', AES-256-GCM encrypted).'
           : 'Save your personal Clod API token (AES-256-GCM encrypted) for 1-click deposits & repayments.';
-        document.getElementById('removeTokenBtn').classList.toggle('hidden', !hasToken);
+        document.getElementById('saveTokenForm').classList.toggle('hidden', hasToken);
+        document.getElementById('savedTokenActions').classList.toggle('hidden', !hasToken);
+        if (!hasToken) {
+          state.tokenRevealed = false;
+          document.getElementById('tokenRevealBox').classList.add('hidden');
+          document.getElementById('revealedTokenCode').textContent = '';
+          document.getElementById('viewTokenBtn').textContent = 'View Token';
+        }
 
         if (!state.calcSyncedOnce) {
           document.getElementById('calcDeposits').value = String(d.me.account.total || 0);
           state.calcSyncedOnce = true;
         }
+        if (!state.builderSyncedOnce) {
+          document.getElementById('builderOwner').value = auth.user.discordId;
+          document.getElementById('builderOwnerHint').textContent = 'Filled from Discord (' + auth.user.username + ')';
+          state.builderSyncedOnce = true;
+        }
       }
 
       renderMyLoanActionPanel(d);
+    }
+
+    function updateCommandBuilder() {
+      const bank = state.data
+        ? { name: state.data.config.bankWalletName, owner: state.data.config.bankClodOwner }
+        : { name: 'goonbank', owner: '673358575506292746' };
+      const baseUrl = state.data?.config?.clodApiBaseUrl || 'https://clod.boratto.ca';
+      const userId = document.getElementById('builderOwner').value.trim() || state.data?.auth?.user?.discordId || '<user_id>';
+      const rawAmt = Number(document.getElementById('builderAmount').value);
+      const amount = Number.isFinite(rawAmt) && rawAmt > 0 ? Math.round(rawAmt * 100) / 100 : 100;
+      const extraMemo = document.getElementById('builderMemo').value.trim();
+
+      const me = state.data?.me;
+      const quickBtn = document.getElementById('builderQuickFill');
+      let quickVal = null;
+      let quickLabel = '';
+      if (me) {
+        if (state.builderAction === 'withdraw' && me.account.withdrawable > 0) {
+          quickVal = me.account.withdrawable;
+          quickLabel = 'Max withdraw (' + fmtNum(quickVal) + ')';
+        } else if (state.builderAction === 'loan' && me.account.maxBorrowable > 0) {
+          quickVal = me.account.maxBorrowable;
+          quickLabel = 'Max borrow (' + fmtNum(quickVal) + ')';
+        } else if (state.builderAction === 'repay' && me.openLoan?.totalOwed > 0) {
+          quickVal = me.openLoan.totalOwed;
+          quickLabel = 'Exact payoff (' + fmtNum(quickVal) + ')';
+        }
+      }
+      if (quickVal !== null) {
+        quickBtn.textContent = quickLabel;
+        quickBtn.dataset.fillAmt = String(quickVal);
+        quickBtn.classList.remove('hidden');
+      } else {
+        quickBtn.classList.add('hidden');
+      }
+
+      let endpoint = '/send';
+      let payload;
+      let note = '';
+
+      if (state.builderAction === 'deposit') {
+        endpoint = '/send';
+        payload = { from: { name: 'wallet', owner: userId }, to: bank, amount, memo: extraMemo || 'deposit' };
+        note = 'Sends from your Clod wallet into GoonBank. Earns 1%/day compounding after 24h lockup.';
+      } else if (state.builderAction === 'withdraw') {
+        endpoint = '/request';
+        payload = { from: bank, to: { name: 'wallet', owner: userId }, amount };
+        if (extraMemo) payload.memo = extraMemo;
+        note = 'Requests withdrawal from GoonBank to your Clod wallet. Auto-paid within 10s if unlocked balance covers it.';
+      } else if (state.builderAction === 'loan') {
+        endpoint = '/request';
+        payload = { from: bank, to: { name: 'wallet', owner: userId }, amount, memo: extraMemo ? ('LOAN ' + extraMemo) : 'LOAN' };
+        note = 'Requests a 7-day loan (12%/day compounding, 100%/day if unpaid after 7d). Auto-approved within personal & 75% pool caps.';
+      } else if (state.builderAction === 'repay') {
+        endpoint = '/send';
+        payload = { from: { name: 'wallet', owner: userId }, to: bank, amount, memo: extraMemo ? ('REPAY ' + extraMemo) : 'REPAY' };
+        note = 'Applies toward accrued loan interest first, then principal. Overpayment credits to your savings balance.';
+      } else {
+        endpoint = '/send';
+        payload = { from: { name: 'wallet', owner: userId }, to: bank, amount, memo: extraMemo ? ('SEED ' + extraMemo) : 'SEED' };
+        note = 'Funds bank reserves & loan pool without creating a customer deposit liability.';
+      }
+
+      const jsonStr = JSON.stringify(payload);
+      const output = state.builderFormat === 'curl'
+        ? "curl -X POST '" + baseUrl + endpoint + "' -H 'Authorization: Bearer <YOUR_CLOD_TOKEN>' -H 'Content-Type: application/json' -d '" + jsonStr + "'"
+        : 'POST ' + endpoint + ' ' + jsonStr;
+
+      document.getElementById('builderOutput').textContent = output;
+      document.getElementById('builderNote').textContent = note;
     }
 
     function render(d) {
@@ -1657,19 +1866,23 @@ export function renderDashboardHtml(): string {
       }
 
       const bankRef = JSON.stringify({ name: d.config.bankWalletName, owner: d.config.bankClodOwner });
+      const uid = d.auth?.user?.discordId || '<user_id>';
+      const repayAmt = d.me?.openLoan?.totalOwed || 11200;
       document.getElementById('docVault').textContent = walletName;
       document.getElementById('docVault2').textContent = walletName;
-      document.getElementById('docDeposit').textContent = 'POST /send {"to":' + bankRef + ',"amount":100}';
-      document.getElementById('docWithdraw').textContent = 'POST /request {"from":' + bankRef + ',"to":{"name":"wallet","owner":"<user_id>"},"amount":100}';
-      document.getElementById('docLoan').textContent = 'POST /request {"from":' + bankRef + ',"to":{"name":"wallet","owner":"<user_id>"},"amount":10000,"memo":"LOAN"}';
-      document.getElementById('docRepay').textContent = 'POST /send {"to":' + bankRef + ',"amount":11200,"memo":"REPAY"}';
+      document.getElementById('docDeposit').textContent = 'POST /send {"from":{"name":"wallet","owner":"' + uid + '"},"to":' + bankRef + ',"amount":100,"memo":"deposit"}';
+      document.getElementById('docWithdraw').textContent = 'POST /request {"from":' + bankRef + ',"to":{"name":"wallet","owner":"' + uid + '"},"amount":100}';
+      document.getElementById('docLoan').textContent = 'POST /request {"from":' + bankRef + ',"to":{"name":"wallet","owner":"' + uid + '"},"amount":10000,"memo":"LOAN"}';
+      document.getElementById('docRepay').textContent = 'POST /send {"from":{"name":"wallet","owner":"' + uid + '"},"to":' + bankRef + ',"amount":' + repayAmt + ',"memo":"REPAY"}';
       document.getElementById('docSeed').textContent = 'POST /send {"to":' + bankRef + ',"amount":2000000,"memo":"SEED"}';
+      document.getElementById('docApiEndpoints').textContent = 'GET /api/overview · GET /api/loans · GET /api/accounts/' + uid;
 
       renderAuthState(d);
       renderAccounts();
       renderLoans();
       renderActivity();
       updateCalculator();
+      updateCommandBuilder();
       updateCountdown();
     }
 
@@ -1726,13 +1939,95 @@ export function renderDashboardHtml(): string {
       }
     });
 
+    document.getElementById('viewTokenBtn').addEventListener('click', async () => {
+      const box = document.getElementById('tokenRevealBox');
+      const code = document.getElementById('revealedTokenCode');
+      const btn = document.getElementById('viewTokenBtn');
+      if (state.tokenRevealed) {
+        state.tokenRevealed = false;
+        box.classList.add('hidden');
+        code.textContent = '';
+        btn.textContent = 'View Token';
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const res = await apiMutate('POST', '/api/me/clod-token/reveal');
+        state.tokenRevealed = true;
+        code.textContent = res.token;
+        box.classList.remove('hidden');
+        btn.textContent = 'Hide Token';
+      } catch (err) {
+        showToast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('copyRevealedTokenBtn').addEventListener('click', () => {
+      const txt = document.getElementById('revealedTokenCode').textContent;
+      if (!txt) return;
+      navigator.clipboard?.writeText(txt);
+      const b = document.getElementById('copyRevealedTokenBtn');
+      b.textContent = 'Copied';
+      setTimeout(() => { b.textContent = 'Copy'; }, 1500);
+    });
+
     document.getElementById('removeTokenBtn').addEventListener('click', async () => {
       try {
         await apiMutate('DELETE', '/api/me/clod-token');
+        state.tokenRevealed = false;
+        document.getElementById('tokenRevealBox').classList.add('hidden');
+        document.getElementById('revealedTokenCode').textContent = '';
         showToast('Personal Clod token removed.');
         await load();
       } catch (err) {
         showToast(err.message, 'error');
+      }
+    });
+
+    // Global data-copy-target handler for Guide & Builder copy buttons
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-copy-target]');
+      if (!btn) return;
+      const target = document.getElementById(btn.dataset.copyTarget);
+      if (!target) return;
+      navigator.clipboard?.writeText(target.textContent || '');
+      const prev = btn.textContent;
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = prev; }, 1500);
+    });
+
+    document.getElementById('builderActionTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('.tab');
+      if (!btn) return;
+      state.builderAction = btn.dataset.bact;
+      document.querySelectorAll('#builderActionTabs .tab').forEach((el) => el.classList.remove('active'));
+      btn.classList.add('active');
+      if (state.builderAction === 'repay' && state.data?.me?.openLoan?.totalOwed) {
+        document.getElementById('builderAmount').value = String(state.data.me.openLoan.totalOwed);
+      }
+      updateCommandBuilder();
+    });
+
+    document.getElementById('builderFormatTabs').addEventListener('click', (e) => {
+      const btn = e.target.closest('.tab');
+      if (!btn) return;
+      state.builderFormat = btn.dataset.bfmt;
+      document.querySelectorAll('#builderFormatTabs .tab').forEach((el) => el.classList.remove('active'));
+      btn.classList.add('active');
+      updateCommandBuilder();
+    });
+
+    ['builderAmount', 'builderOwner', 'builderMemo'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', updateCommandBuilder);
+    });
+
+    document.getElementById('builderQuickFill').addEventListener('click', (e) => {
+      const amt = e.currentTarget.dataset.fillAmt;
+      if (amt) {
+        document.getElementById('builderAmount').value = amt;
+        updateCommandBuilder();
       }
     });
 
@@ -1824,6 +2119,7 @@ export function renderDashboardHtml(): string {
 
     setRoute(window.location.pathname, false);
     updateCalculator();
+    updateCommandBuilder();
     void load().then(() => {
       const params = new URLSearchParams(window.location.search);
       if (params.get('loan')) {
