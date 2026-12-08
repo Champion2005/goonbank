@@ -1,0 +1,14 @@
+services:
+  goonbank:
+    build: .
+    container_name: goonbank
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - DB_PATH=/data/goonbank.db
+      - PORT=3000
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data
