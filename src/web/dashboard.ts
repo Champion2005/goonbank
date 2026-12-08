@@ -843,7 +843,7 @@ export function renderDashboardHtml(): string {
         <div class="card">
           <div class="metric-label"><span>Loan Interest</span></div>
           <div class="metric-val sm gold" id="termDaily">12% / day</div>
-          <div class="metric-foot"><span id="termWindow">Compounds daily · 7d term</span></div>
+          <div class="metric-foot"><span id="termWindow">Compounds continuously · 7d term</span></div>
         </div>
         <div class="card danger">
           <div class="metric-label"><span>After 7 Days Unpaid</span></div>
@@ -1110,7 +1110,7 @@ export function renderDashboardHtml(): string {
           <section class="card doc-card">
             <h3>Borrow &amp; Repay</h3>
             <ul>
-              <li><strong>Borrow:</strong> Request with memo <span class="mono">LOAN</span>. Up to <strong>50,000</strong> uncollateralized or <strong>10×</strong> deposits (75% global pool cap). <strong>12%/day</strong> for 7d.</li>
+              <li><strong>Borrow:</strong> Request with memo <span class="mono">LOAN</span>. Up to <strong>50,000</strong> uncollateralized or <strong>10×</strong> deposits (75% global pool cap). <strong>12%/day</strong> continuous compounding for 7d.</li>
               <li><strong>Repay:</strong> Send with memo <span class="mono">REPAY</span>. Unpaid &gt;7d: collateral seized, <strong>100%/day</strong> penalty, 100% new deposits garnished.</li>
             </ul>
             <div class="code-row">
@@ -1364,7 +1364,7 @@ export function renderDashboardHtml(): string {
       const repayPayload = 'POST /send {"to":' + bankRef + ',"amount":' + loan.totalOwed + ',"memo":"REPAY"}';
       const intRows = (loan.interestHistory ?? []).length > 0
         ? loan.interestHistory.map((r) => \`<tr><td class="mono">\${esc(r.runDate)}</td><td class="mono muted">\${Math.round(r.rateBps / 100)}%/day</td><td class="num gold">+\${fmtNum(r.interestAdded)}</td></tr>\`).join('')
-        : '<tr><td colspan="3" class="empty">No midnight interest accrued yet.</td></tr>';
+        : '<tr><td colspan="3" class="empty">No interest accrued yet.</td></tr>';
       const repRows = (loan.repayments ?? []).length > 0
         ? loan.repayments.map((r) => \`<tr><td><span class="tag \${esc(r.source === 'collateral_seizure' ? 'collateral_seizure' : 'loan_repayment')}">\${esc(r.source.replace(/_/g, ' '))}</span></td><td class="num pos">\${fmtNum(r.amount)}</td><td class="num muted">\${fmtNum(r.appliedInterest)}</td><td class="num muted">\${fmtNum(r.appliedPrincipal)}</td><td class="num muted">\${fmtUtc(r.createdAt)}</td></tr>\`).join('')
         : '<tr><td colspan="5" class="empty">No repayments recorded yet.</td></tr>';
@@ -1374,13 +1374,13 @@ export function renderDashboardHtml(): string {
           <div class="mini-stat"><div class="k">Original Principal</div><div class="v">\${fmtNum(loan.principal)}</div></div>
           <div class="mini-stat"><div class="k">Remaining Principal</div><div class="v">\${fmtNum(loan.remainingPrincipal)}</div></div>
           <div class="mini-stat"><div class="k">Accrued Interest</div><div class="v \${loan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(loan.accruedInterest)}</div></div>
-          <div class="mini-stat"><div class="k">Total Payoff Today</div><div class="v \${loan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(loan.totalOwed)}</div></div>
+          <div class="mini-stat"><div class="k">Current Payoff</div><div class="v \${loan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(loan.totalOwed)}</div></div>
         </div>
         <div class="metric-foot" style="margin-top:0;margin-bottom:12px;">
           <span>Deadline: <strong class="\${msLeft < 0 && loan.status !== 'repaid' ? 'neg' : ''}">\${esc(dueSummary)}</strong></span>
           <span>Collateral locked: <strong>\${fmtNum(loan.collateralRequired)}</strong></span>
           <span>Total repaid: <strong class="pos">\${fmtNum(loan.totalRepaid ?? 0)}</strong></span>
-          <span>Next midnight interest: <strong class="\${loan.status === 'defaulted' ? 'neg' : 'gold'}">+\${fmtNum(loan.nextMidnightInterest ?? 0)}</strong></span>
+          <span>Est. 1h / 24h interest: <strong class="\${loan.status === 'defaulted' ? 'neg' : 'gold'}">+\${fmtNum(loan.nextHourInterest ?? 0)} / +\${fmtNum(loan.next24hInterest ?? loan.nextMidnightInterest ?? 0)}</strong></span>
         </div>
         \${(loan.status === 'active' || loan.status === 'defaulted') ? \`
           <div class="copy-row" style="margin-bottom:16px;">
@@ -1429,34 +1429,55 @@ export function renderDashboardHtml(): string {
       const openLoan = d.me.openLoan;
       if (openLoan) {
         title.textContent = 'My Active Loan (#' + openLoan.id + ')';
-        limitLabel.textContent = 'Payoff today: ' + fmtNum(openLoan.totalOwed);
+        limitLabel.textContent = 'Current payoff: ' + fmtNum(openLoan.totalOwed);
         const msLeft = new Date(openLoan.dueAt).getTime() - Date.now();
         const dueStr = msLeft >= 0 ? 'Due in ' + fmtDuration(msLeft) : 'Overdue by ' + fmtDuration(msLeft);
         body.innerHTML = \`
           <div class="grid-4" style="margin-bottom:14px;">
             <div class="mini-stat"><div class="k">Remaining Principal</div><div class="v">\${fmtNum(openLoan.remainingPrincipal)}</div></div>
             <div class="mini-stat"><div class="k">Accrued Interest</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(openLoan.accruedInterest)}</div></div>
-            <div class="mini-stat"><div class="k">Next Midnight</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}">+\${fmtNum(openLoan.nextMidnightInterest)}</div></div>
+            <div class="mini-stat"><div class="k">Est. 1h / 24h</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}" style="font-size:0.9rem;">+\${fmtNum(openLoan.nextHourInterest ?? 0)} / +\${fmtNum(openLoan.next24hInterest ?? openLoan.nextMidnightInterest)}</div></div>
             <div class="mini-stat"><div class="k">Deadline</div><div class="v \${msLeft < 0 ? 'neg' : ''}" style="font-size:0.9rem;">\${esc(dueStr)}</div></div>
           </div>
           <form id="repayLoanForm" class="action-row" style="flex-wrap:wrap;">
             <input type="number" id="repayLoanAmount" class="input" min="0.01" step="any" value="\${openLoan.totalOwed}" placeholder="Repayment amount" required />
-            <button type="submit" class="btn" id="repayLoanBtn" \${d.me.hasClodToken ? '' : 'disabled'}>1-Click Repay</button>
+            <button type="submit" class="btn" id="repayLoanBtn" \${d.me.hasClodToken ? '' : 'disabled'}>Repay</button>
+            <button type="button" class="btn" id="payFullLoanBtn" \${d.me.hasClodToken ? '' : 'disabled'}>Pay Full</button>
             <button type="button" class="btn ghost" id="inspectMyLoanBtn">Full History</button>
           </form>
           <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
-          \${d.me.hasClodToken ? '' : '<p class="muted" style="font-size:12px;margin-top:8px;">Save your personal Clod API token on Overview to enable 1-click repayment.</p>'}
+          \${d.me.hasClodToken ? '<p class="muted" style="font-size:12px;margin-top:8px;">Interest ticks continuously. Use Pay Full to close your loan to 0.00 in one click.</p>' : '<p class="muted" style="font-size:12px;margin-top:8px;">Save your personal Clod API token on Overview to enable 1-click repayment.</p>'}
         \`;
 
         document.getElementById('inspectMyLoanBtn').addEventListener('click', () => {
           renderLoanDetailCard(openLoan, d.me.account, []);
         });
 
+        document.getElementById('payFullLoanBtn').addEventListener('click', async () => {
+          const btn = document.getElementById('payFullLoanBtn');
+          const repayBtn = document.getElementById('repayLoanBtn');
+          btn.disabled = true;
+          repayBtn.disabled = true;
+          try {
+            const res = await apiMutate('POST', '/api/actions/repay', { payFull: true });
+            showInlineStatus('loanActionFeedback', res.queued ? res.message : ('Paid off full loan balance of ' + fmtNum(res.amount) + ' (entry #' + res.entryId + ').'), 'ok');
+            await load();
+          } catch (err) {
+            showInlineStatus('loanActionFeedback', err.message, 'error');
+          } finally {
+            const hasTok = Boolean(state.data?.me?.hasClodToken);
+            btn.disabled = !hasTok;
+            repayBtn.disabled = !hasTok;
+          }
+        });
+
         document.getElementById('repayLoanForm').addEventListener('submit', async (e) => {
           e.preventDefault();
           const btn = document.getElementById('repayLoanBtn');
+          const fullBtn = document.getElementById('payFullLoanBtn');
           const amt = Number(document.getElementById('repayLoanAmount').value);
           btn.disabled = true;
+          fullBtn.disabled = true;
           try {
             const res = await apiMutate('POST', '/api/actions/repay', { amount: amt });
             showInlineStatus('loanActionFeedback', res.queued ? res.message : ('Repayment of ' + fmtNum(amt) + ' submitted (entry #' + res.entryId + ').'), 'ok');
@@ -1464,7 +1485,9 @@ export function renderDashboardHtml(): string {
           } catch (err) {
             showInlineStatus('loanActionFeedback', err.message, 'error');
           } finally {
-            btn.disabled = !state.data?.me?.hasClodToken;
+            const hasTok = Boolean(state.data?.me?.hasClodToken);
+            btn.disabled = !hasTok;
+            fullBtn.disabled = !hasTok;
           }
         });
       } else {
@@ -1479,7 +1502,7 @@ export function renderDashboardHtml(): string {
             <button type="submit" class="btn" id="borrowLoanBtn" \${!clodOffline && d.me.account.maxBorrowable > 0 ? '' : 'disabled'}>Borrow Now</button>
           </form>
           <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
-          <p class="muted" style="font-size:12px;margin-top:8px;">\${clodOffline ? 'New loans automatically resume once Clod API recovers. Withdrawals, deposits, and repayments still auto-queue.' : 'Instant disbursement to your Clod wallet · 12%/day compounding (7d term), then 100%/day if unpaid.'}</p>
+          <p class="muted" style="font-size:12px;margin-top:8px;">\${clodOffline ? 'New loans automatically resume once Clod API recovers. Withdrawals, deposits, and repayments still auto-queue.' : 'Instant disbursement to your Clod wallet · 12%/day continuous compounding (7d term), then 100%/day if unpaid.'}</p>
         \`;
 
         document.getElementById('borrowLoanForm').addEventListener('submit', async (e) => {
@@ -1544,7 +1567,7 @@ export function renderDashboardHtml(): string {
 
       document.getElementById('calcDaysLabel').textContent = String(days);
       document.getElementById('calcRateLabel').textContent =
-        days > lt.termDays ? (lt.defaultDailyRateBps / 100) + '% / day (default penalty)' : (lt.dailyRateBps / 100) + '% / day';
+        days > lt.termDays ? (lt.defaultDailyRateBps / 100) + '% / day (default penalty · continuous)' : (lt.dailyRateBps / 100) + '% / day (continuous)';
       document.getElementById('calcMaxHint').textContent = 'Max: ' + fmtNum(effectiveMax);
 
       const elig = document.getElementById('calcEligibility');
@@ -1770,7 +1793,7 @@ export function renderDashboardHtml(): string {
       } else if (state.builderAction === 'loan') {
         endpoint = '/request';
         payload = { from: bank, to: { name: 'wallet', owner: userId }, amount, memo: extraMemo ? ('LOAN ' + extraMemo) : 'LOAN' };
-        note = 'Requests a 7-day loan (12%/day compounding, 100%/day if unpaid after 7d). Auto-approved within personal & 75% pool caps.';
+        note = 'Requests a 7-day loan (12%/day continuous compounding, 100%/day if unpaid after 7d). Auto-approved within personal & 75% pool caps.';
       } else if (state.builderAction === 'repay') {
         endpoint = '/send';
         payload = { from: { name: 'wallet', owner: userId }, to: bank, amount, memo: extraMemo ? ('REPAY ' + extraMemo) : 'REPAY' };
@@ -1893,7 +1916,7 @@ export function renderDashboardHtml(): string {
       document.getElementById('loanDefaultCnt').textContent = String(lp.defaultedLoansCount);
 
       document.getElementById('termDaily').textContent = (lt.dailyRateBps / 100) + '% / day';
-      document.getElementById('termWindow').textContent = 'Compounds daily · ' + lt.termDays + 'd term';
+      document.getElementById('termWindow').textContent = 'Compounds continuously · ' + lt.termDays + 'd term';
       document.getElementById('termDefault').textContent = (lt.defaultDailyRateBps / 100) + '% / day';
       document.getElementById('termPersonal').textContent = fmtNum(lt.uncollateralizedCap) + ' / ' + lt.collateralMultiplier + '×';
       document.getElementById('termGlobal').textContent = Math.round(lt.poolUtilizationCap * 100) + '% max';

@@ -11,7 +11,7 @@ import {
 } from '../src/clod.js';
 import { pollDepositsOnce } from '../src/workers/deposits.js';
 import { pollWithdrawalsOnce } from '../src/workers/withdrawals.js';
-import { runDailyInterestOnce } from '../src/workers/interest.js';
+import { runDailyInterestOnce, tickLoanInterestOnce } from '../src/workers/interest.js';
 import { drainActionQueueOnce } from '../src/workers/outbox.js';
 
 const silentLogger = {
@@ -839,10 +839,10 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
     }
   });
 
-  it('compounds 12%/day during 7d, defaults & seizes collateral after 7d, compounds 100%/day, and auto-garnishes new deposits until paid off', async () => {
+  it('compounds 12%/day continuously during 7d, defaults & seizes collateral after 7d, compounds 100%/day continuously, and auto-garnishes new deposits until paid off', async () => {
     const db = new GoonBankDB(':memory:');
     try {
-      const start = new Date('2026-06-01T12:00:00.000Z');
+      const start = new Date('2026-06-01T04:00:00.000Z');
       // Borrower deposits 10,000 and borrows 100,000 (10x collateralized)
       db.insertDepositIfNew({
         clodOwner: 'degen',
@@ -871,7 +871,7 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
       assert.equal(res.action, 'reserved');
       db.activatePendingLoan('loan-degen-1', start);
 
-      // Day 1 midnight (within 7d): 12% daily interest on 100,000 = +12,000 => 112,000 owed.
+      // Exactly 24h later (Day 1 midnight ET): 12%/day continuous interest on 100,000 = +12,000 => 112,000 owed.
       const day1 = await runDailyInterestOnce({
         db,
         clod: null,
@@ -886,32 +886,44 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
       const day1Detail = db.getLoanDetail(day1Open!.id);
       assert.equal(day1Detail?.interestHistory.length, 1);
       assert.equal(day1Detail?.interestHistory[0]?.interestAdded, 12_000);
-      assert.equal(day1Detail?.nextMidnightInterest, 13_440); // 12% of 112,000
+      assert.equal(day1Detail?.next24hInterest, 13_440); // 12% of 112,000
+      assert.equal(day1Detail?.nextMidnightInterest, 13_440); // backwards-compatible alias
 
-      // Jump past 7-day deadline (2026-06-09 00:00 ET = 2026-06-09T04:00:00Z):
-      // 1. Loan defaults & seizes degen's entire GoonBank balance (10,000 + 100 savings interest from day 1 = 10,100)
-      //    leaving 112,000 - 10,100 = 101,900 owed (interest 1,900 + principal 100,000).
-      // 2. Defaulted rate (100%/day) immediately doubles 101,900 -> +101,900 interest => 203,800 owed!
-      const day8 = await runDailyInterestOnce({
+      // Jump to exact 7-day deadline (2026-06-08T04:00:00Z):
+      // 1. Remaining 6 days of 12%/day continuous compounding accrue up to due_at:
+      //    100,000 * 1.12^7 = 221,068.14 owed.
+      // 2. Loan defaults & seizes degen's entire GoonBank balance (10,000 + 100 savings interest from day 1 = 10,100)
+      //    leaving 221,068.14 - 10,100 = 210,968.14 owed.
+      const day7 = await runDailyInterestOnce({
         db,
         clod: null,
         config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
-        now: new Date('2026-06-09T04:00:00.000Z'),
+        now: new Date('2026-06-08T04:00:00.000Z'),
         logger: silentLogger,
       });
-      assert.equal(day8.loansDefaulted, 1);
+      assert.equal(day7.loansDefaulted, 1);
       assert.equal(db.getBalanceBreakdown('degen').total, 0); // Collateral fully seized!
       const defaultedLoan = db.getOpenLoanByOwner('degen');
       assert.equal(defaultedLoan?.status, 'defaulted');
-      assert.equal(defaultedLoan?.totalOwed, 203_800);
+      assert.equal(defaultedLoan?.totalOwed, 210_968.14);
 
-      // Now degen tries to make a "normal deposit" of 50,000 -> 100% auto-garnished!
+      // 24 hours in default (100%/day continuous compounding): balance doubles to 421,936.28!
+      const day8 = tickLoanInterestOnce({
+        db,
+        clod: null,
+        now: new Date('2026-06-09T04:00:00.000Z'),
+        logger: silentLogger,
+      });
+      assert.equal(day8.loansAccrued, 1);
+      assert.equal(db.getOpenLoanByOwner('degen')?.totalOwed, 421_936.28);
+
+      // Now degen tries to make a "normal deposit" of 50,000 right at 04:00:00Z -> 100% auto-garnished!
       const clodGarnish1 = createMockClod({
         async getEntries() {
           return [
             {
               id: 'dep-garnish-1',
-              ts: '2026-06-09T12:00:00.000Z',
+              ts: '2026-06-09T04:00:00.000Z',
               from: { name: 'wallet', owner: 'degen' },
               to: { name: 'goonbank', owner: 'champion' },
               amount: 50_000,
@@ -924,24 +936,24 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
         db,
         clod: clodGarnish1,
         config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
-        now: new Date('2026-06-09T12:05:00.000Z'),
+        now: new Date('2026-06-09T04:00:00.000Z'),
         logger: silentLogger,
       });
       assert.equal(g1.garnishments, 1);
       assert.equal(g1.garnishmentsAmount, 50_000);
       assert.equal(db.getBalanceBreakdown('degen').total, 0);
-      assert.equal(db.getOpenLoanByOwner('degen')?.totalOwed, 153_800);
+      assert.equal(db.getOpenLoanByOwner('degen')?.totalOwed, 371_936.28);
 
-      // Degen sends 160,000 -> 153,800 finishes paying off the defaulted loan, and 6,200 excess credits to savings!
+      // Degen sends 380,000 -> 371,936.28 finishes paying off the defaulted loan, and 8,063.72 excess credits to savings!
       const clodGarnish2 = createMockClod({
         async getEntries() {
           return [
             {
               id: 'dep-garnish-2',
-              ts: '2026-06-09T13:00:00.000Z',
+              ts: '2026-06-09T04:00:00.000Z',
               from: { name: 'wallet', owner: 'degen' },
               to: { name: 'goonbank', owner: 'champion' },
-              amount: 160_000,
+              amount: 380_000,
             },
           ];
         },
@@ -950,15 +962,216 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
         db,
         clod: clodGarnish2,
         config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
-        now: new Date('2026-06-09T13:05:00.000Z'),
+        now: new Date('2026-06-09T04:00:00.000Z'),
         logger: silentLogger,
       });
       assert.equal(g2.garnishments, 1);
-      assert.equal(g2.garnishmentsAmount, 153_800);
+      assert.equal(g2.garnishmentsAmount, 371_936.28);
       assert.equal(db.getOpenLoanByOwner('degen'), null); // Fully repaid!
-      assert.equal(db.getBalanceBreakdown('degen').total, 6_200); // Excess credited to deposit!
+      assert.equal(db.getBalanceBreakdown('degen').total, 8_063.72); // Excess credited to deposit!
     } finally {
       db.close();
+    }
+  });
+
+  it('ticks continuous loan interest accurately (prevents same-day 0-interest loans, matches 24h compounding across 10s ticks, and aggregates daily history)', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const start = new Date('2026-06-15T10:00:00.000Z');
+      const loanConfig = {
+        dailyRateBps: 1200,
+        defaultDailyRateBps: 10000,
+        termDays: 7,
+        uncollateralizedCap: 50_000,
+        collateralMultiplier: 10,
+        poolUtilizationCap: 0.75,
+        minAmount: 1,
+      };
+
+      // Loan 1: 10,000 Clod ticked every 10 seconds for a full 24h (8,640 ticks)
+      db.underwriteAndReserveLoan({
+        clodRequestId: 'loan-cont-1',
+        clodOwner: 'alice',
+        amount: 10_000,
+        liveVaultBalance: 2_000_000,
+        loanConfig,
+        createdAt: start,
+        now: start,
+      });
+      db.activatePendingLoan('loan-cont-1', start);
+
+      // Loan 2: Tiny 1 Clod loan ticked every 10 seconds (tests sub-cent interest_carry precision)
+      db.underwriteAndReserveLoan({
+        clodRequestId: 'loan-cont-tiny',
+        clodOwner: 'tiny',
+        amount: 1,
+        liveVaultBalance: 1_990_000,
+        loanConfig,
+        createdAt: start,
+        now: start,
+      });
+      db.activatePendingLoan('loan-cont-tiny', start);
+
+      // Loan 3: Same-day borrower who tries to repay after 1 hour without any prior tick
+      db.underwriteAndReserveLoan({
+        clodRequestId: 'loan-sameday',
+        clodOwner: 'sameday',
+        amount: 10_000,
+        liveVaultBalance: 1_989_999,
+        loanConfig,
+        createdAt: start,
+        now: start,
+      });
+      db.activatePendingLoan('loan-sameday', start);
+
+      // Same-day borrower tries to repay just the 10,000 principal 1 hour later (well before midnight ET):
+      // Must accrue 1 hour of 12%/day continuous interest: 10,000 * (1.12^(1/24) - 1) = 47.33 Clod!
+      const oneHourLater = new Date(start.getTime() + 60 * 60 * 1000);
+      const earlyRepay = db.ingestIncomingTransfer({
+        clodOwner: 'sameday',
+        clodEntryId: 'repay-sameday-1',
+        amount: 10_000,
+        isRepaymentMemo: true,
+        createdAt: oneHourLater,
+      });
+      assert.equal(earlyRepay.action, 'repaid');
+      assert.equal(earlyRepay.appliedInterest, 47.33);
+      assert.equal(earlyRepay.appliedPrincipal, 9_952.67);
+      assert.equal(earlyRepay.loanClosed, false); // Still owes 47.33!
+      assert.equal(db.getOpenLoanByOwner('sameday')?.totalOwed, 47.33);
+
+      // Finish paying off sameday at the same timestamp -> closes cleanly!
+      const finishRepay = db.ingestIncomingTransfer({
+        clodOwner: 'sameday',
+        clodEntryId: 'repay-sameday-2',
+        amount: 47.33,
+        isRepaymentMemo: true,
+        createdAt: oneHourLater,
+      });
+      assert.equal(finishRepay.action, 'repaid');
+      assert.equal(finishRepay.loanClosed, true);
+      assert.equal(db.getOpenLoanByOwner('sameday'), null);
+
+      // Tick alice & tiny every 10 seconds for 24 hours (8,640 ticks)
+      for (let i = 1; i <= 8_640; i++) {
+        tickLoanInterestOnce({
+          db,
+          clod: null,
+          now: new Date(start.getTime() + i * 10_000),
+          logger: silentLogger,
+        });
+      }
+
+      // After 8,640 ten-second ticks (24h):
+      // Alice: exactly 10,000 * 1.12 = 11,200.00 (zero drift!)
+      const aliceAfter24h = db.getOpenLoanByOwner('alice');
+      assert.equal(aliceAfter24h?.totalOwed, 11_200);
+      assert.equal(aliceAfter24h?.accruedInterest, 1_200);
+
+      // Tiny 1 Clod loan: exactly 1 * 1.12 = 1.12 (zero sub-cent loss!)
+      const tinyAfter24h = db.getOpenLoanByOwner('tiny');
+      assert.equal(tinyAfter24h?.totalOwed, 1.12);
+      assert.equal(tinyAfter24h?.accruedInterest, 0.12);
+
+      // Daily history should stay compact (aggregated by ET date, 2 rows across 2026-06-15 & 2026-06-16, NOT 8,640 rows!)
+      const aliceDetail = db.getLoanDetail(aliceAfter24h!.id);
+      assert.ok(aliceDetail);
+      assert.equal(aliceDetail.interestHistory.length, 2);
+      const historySum =
+        Math.round(
+          aliceDetail.interestHistory.reduce((sum, r) => sum + r.interestAdded, 0) * 100,
+        ) / 100;
+      assert.equal(historySum, 1_200);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('migrates legacy loans safely using last loan_interest_runs executed_at without double-charging', async () => {
+    const { DatabaseSync } = await import('node:sqlite');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const fs = await import('node:fs');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'goonbank-mig-'));
+    const dbFile = path.join(tmpDir, 'legacy.db');
+    try {
+      // Create a legacy v2 schema DB without last_interest_at / interest_carry
+      const raw = new DatabaseSync(dbFile);
+      raw.exec(`
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO meta (key, value) VALUES ('schema_version', '2');
+        CREATE TABLE loans (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          clod_request_id TEXT UNIQUE NOT NULL,
+          clod_owner TEXT NOT NULL,
+          principal INTEGER NOT NULL,
+          remaining_principal INTEGER NOT NULL,
+          accrued_interest INTEGER NOT NULL DEFAULT 0,
+          collateral_required INTEGER NOT NULL DEFAULT 0,
+          daily_rate_bps INTEGER NOT NULL,
+          default_daily_rate_bps INTEGER NOT NULL,
+          term_days INTEGER NOT NULL,
+          status TEXT NOT NULL,
+          rejection_reason TEXT,
+          created_at TEXT NOT NULL,
+          disbursed_at TEXT,
+          due_at TEXT NOT NULL,
+          defaulted_at TEXT,
+          closed_at TEXT
+        );
+        CREATE TABLE loan_interest_runs (
+          run_date TEXT NOT NULL,
+          loan_id INTEGER NOT NULL REFERENCES loans(id),
+          rate_bps INTEGER NOT NULL,
+          interest_added INTEGER NOT NULL,
+          executed_at TEXT NOT NULL,
+          PRIMARY KEY (run_date, loan_id)
+        );
+        INSERT INTO loans (
+          id, clod_request_id, clod_owner, principal, remaining_principal, accrued_interest,
+          collateral_required, daily_rate_bps, default_daily_rate_bps, term_days, status,
+          created_at, disbursed_at, due_at
+        ) VALUES (
+          1, 'legacy-1', 'bob', 1000000, 1000000, 120000,
+          0, 1200, 10000, 7, 'active',
+          '2026-06-01T04:00:00.000Z', '2026-06-01T04:00:00.000Z', '2026-06-08T04:00:00.000Z'
+        );
+        INSERT INTO loan_interest_runs (run_date, loan_id, rate_bps, interest_added, executed_at)
+        VALUES ('2026-06-02', 1, 1200, 120000, '2026-06-02T04:00:00.000Z');
+      `);
+      raw.close();
+
+      // Open with GoonBankDB -> should migrate and anchor last_interest_at to 2026-06-02T04:00:00.000Z
+      const db = new GoonBankDB(dbFile);
+      try {
+        const beforeTick = db.getOpenLoanByOwner('bob');
+        assert.equal(beforeTick?.lastInterestAt, '2026-06-02T04:00:00.000Z');
+
+        // Tick at the exact same timestamp (2026-06-02T04:00:00.000Z) -> 0 added (no double charge!)
+        const t0 = tickLoanInterestOnce({
+          db,
+          clod: null,
+          now: new Date('2026-06-02T04:00:00.000Z'),
+          logger: silentLogger,
+        });
+        assert.equal(t0.loanInterestAdded, 0);
+        assert.equal(db.getOpenLoanByOwner('bob')?.totalOwed, 11_200);
+
+        // Tick 24h later -> accrues 12% on 11,200 = +1,344 => 12,544 owed!
+        const t1 = tickLoanInterestOnce({
+          db,
+          clod: null,
+          now: new Date('2026-06-03T04:00:00.000Z'),
+          logger: silentLogger,
+        });
+        assert.equal(t1.loanInterestAdded, 1_344);
+        assert.equal(db.getOpenLoanByOwner('bob')?.totalOwed, 12_544);
+      } finally {
+        db.close();
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

@@ -1,18 +1,17 @@
 import { CronJob } from 'cron';
 import type { AppConfig } from '../config.js';
 import type { ClodClientLike } from '../clod.js';
-import type { GoonBankDB } from '../db.js';
+import { getNewYorkDateString, INTEREST_TIMEZONE, type GoonBankDB } from '../db.js';
+import type { WorkerStatus } from './deposits.js';
 
-export const INTEREST_TIMEZONE = 'America/New_York';
+export { getNewYorkDateString, INTEREST_TIMEZONE };
 
-export function getNewYorkDateString(date: Date = new Date()): string {
-  const formatter = new Intl.DateTimeFormat('en-CA', {
-    timeZone: INTEREST_TIMEZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  });
-  return formatter.format(date);
+export interface LoanInterestTickResult {
+  runDate: string;
+  loansDefaulted: number;
+  loansTicked: number;
+  loansAccrued: number;
+  loanInterestAdded: number;
 }
 
 export interface InterestJobResult {
@@ -32,6 +31,40 @@ export interface InterestSchedulerHandle {
   stop(): void;
   getNextRunIso(): string | null;
   runNow(): Promise<InterestJobResult>;
+  tickLoansNow(): LoanInterestTickResult;
+  getLoanTickerStatus(): WorkerStatus;
+}
+
+export function tickLoanInterestOnce(deps: {
+  db: GoonBankDB;
+  clod?: ClodClientLike | null;
+  config?: { defaultOutageGraceMs?: number };
+  now?: Date;
+  logger?: Pick<Console, 'info' | 'warn' | 'error'>;
+}): LoanInterestTickResult {
+  const { db, clod = null, config = {}, now = new Date(), logger = console } = deps;
+  const runDate = getNewYorkDateString(now);
+  const graceMs = config.defaultOutageGraceMs ?? 30 * 60 * 1000;
+  const outageGraceActive = clod?.isOutageGraceActive?.(graceMs, now) ?? false;
+
+  // 1. Flip overdue active loans (> 7d) to 'defaulted' unless Clod is in an outage grace window.
+  const defaults = outageGraceActive ? [] : db.processOverdueLoans(now);
+  for (const d of defaults) {
+    logger.warn(
+      `[interest] Defaulted overdue loan #${d.loanId} (${d.clodOwner}): seized=${d.seizedCollateral}, remainingOwed=${d.remainingOwed}`,
+    );
+  }
+
+  // 2. Continuously compound interest on all currently active & defaulted loans up to `now`.
+  const loanInterest = db.accrueContinuousLoanInterest(now, runDate);
+
+  return {
+    runDate,
+    loansDefaulted: defaults.length,
+    loansTicked: loanInterest.loansTicked,
+    loansAccrued: loanInterest.loansAccrued,
+    loanInterestAdded: loanInterest.totalInterestAdded,
+  };
 }
 
 export async function runDailyInterestOnce(deps: {
@@ -46,22 +79,15 @@ export async function runDailyInterestOnce(deps: {
   const graceMs = config.defaultOutageGraceMs ?? 30 * 60 * 1000;
   const outageGraceActive = clod?.isOutageGraceActive?.(graceMs, now) ?? false;
 
-  // 1. Flip overdue active loans (> 7d) to 'defaulted' unless Clod is in an outage grace window.
-  const defaults = outageGraceActive ? [] : db.processOverdueLoans(now);
   if (outageGraceActive) {
     logger.info('[interest] Outage grace window active — deferring 7d loan default transitions.');
   }
-  for (const d of defaults) {
-    logger.warn(
-      `[interest] Defaulted overdue loan #${d.loanId} (${d.clodOwner}): seized=${d.seizedCollateral}, remainingOwed=${d.remainingOwed}`,
-    );
-  }
 
-  // 2. Accrue daily loan interest (12% daily while active; 100% daily while defaulted), idempotent per (runDate, loanId).
-  const loanInterest = db.executeDailyLoanInterest(runDate, now);
-  if (loanInterest.loansAccrued > 0) {
+  // 1 & 2. Process overdue loan defaults (unless in outage grace) and bring continuous loan interest up to `now`.
+  const loanTick = tickLoanInterestOnce({ db, clod, config, now, logger });
+  if (loanTick.loansAccrued > 0) {
     logger.info(
-      `[interest] Accrued ${loanInterest.totalInterestAdded} loan interest across ${loanInterest.loansAccrued} loan(s) for ${runDate}.`,
+      `[interest] Accrued ${loanTick.loanInterestAdded} continuous loan interest across ${loanTick.loansAccrued} loan(s) at ${runDate} check.`,
     );
   }
 
@@ -76,9 +102,9 @@ export async function runDailyInterestOnce(deps: {
       runDate,
       totalPaid: 0,
       accountsPaid: 0,
-      loansDefaulted: defaults.length,
-      loansAccrued: loanInterest.loansAccrued,
-      loanInterestAdded: loanInterest.totalInterestAdded,
+      loansDefaulted: loanTick.loansDefaulted,
+      loansAccrued: loanTick.loansAccrued,
+      loanInterestAdded: loanTick.loanInterestAdded,
       underfundedWarning: false,
       totalLiabilities: liabilities,
       liveVaultBalance: null,
@@ -120,9 +146,9 @@ export async function runDailyInterestOnce(deps: {
     runDate,
     totalPaid: execution.totalPaid,
     accountsPaid: execution.accountsPaid,
-    loansDefaulted: defaults.length,
-    loansAccrued: loanInterest.loansAccrued,
-    loanInterestAdded: loanInterest.totalInterestAdded,
+    loansDefaulted: loanTick.loansDefaulted,
+    loansAccrued: loanTick.loansAccrued,
+    loanInterestAdded: loanTick.loanInterestAdded,
     underfundedWarning,
     totalLiabilities: liabilities,
     liveVaultBalance,
@@ -136,6 +162,7 @@ export function startInterestScheduler(deps: {
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }): InterestSchedulerHandle {
   const { db, clod = null, config, logger = console } = deps;
+  const tickIntervalMs = config.loanInterestTickMs ?? config.pollIntervalMs;
 
   const job = CronJob.from({
     cronTime: '0 0 * * *',
@@ -150,13 +177,59 @@ export function startInterestScheduler(deps: {
     },
   });
 
+  let stopped = false;
+  const tickerStatus: WorkerStatus = {
+    running: true,
+    lastRunAt: null,
+    lastSuccessAt: null,
+    lastError: null,
+    processedTotal: 0,
+  };
+
+  const runLoanTick = (): LoanInterestTickResult => {
+    const now = new Date();
+    tickerStatus.lastRunAt = now.toISOString();
+    try {
+      const result = tickLoanInterestOnce({ db, clod, config, now, logger });
+      tickerStatus.lastSuccessAt = new Date().toISOString();
+      tickerStatus.lastError = null;
+      tickerStatus.processedTotal += result.loansAccrued;
+      return result;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      tickerStatus.lastError = message;
+      logger.error(`[interest] Continuous loan interest tick failed: ${message}`);
+      throw error;
+    }
+  };
+
+  // Run an initial catch-up tick immediately on startup, then tick continuously every interval.
+  try {
+    runLoanTick();
+  } catch {
+    // Error already logged in runLoanTick.
+  }
+
+  const loanTimer = setInterval(() => {
+    if (stopped) return;
+    try {
+      runLoanTick();
+    } catch {
+      // Error already logged in runLoanTick.
+    }
+  }, tickIntervalMs);
+  loanTimer.unref?.();
+
   const nextIso = job.nextDate().toISO();
   logger.info(
-    `[interest] Scheduled daily savings (1%) & loan (12% / 100% default) interest job at 00:00 ${INTEREST_TIMEZONE} (next: ${nextIso})`,
+    `[interest] Scheduled daily savings (1%) at 00:00 ${INTEREST_TIMEZONE} (next: ${nextIso}) & continuous loan interest ticker (${config.loans.dailyRateBps / 100}%/day active, ${config.loans.defaultDailyRateBps / 100}%/day default) every ${tickIntervalMs}ms`,
   );
 
   return {
     stop() {
+      stopped = true;
+      tickerStatus.running = false;
+      clearInterval(loanTimer);
       job.stop();
     },
     getNextRunIso() {
@@ -168,6 +241,12 @@ export function startInterestScheduler(deps: {
     },
     async runNow() {
       return runDailyInterestOnce({ db, clod, config, logger });
+    },
+    tickLoansNow() {
+      return runLoanTick();
+    },
+    getLoanTickerStatus() {
+      return { ...tickerStatus };
     },
   };
 }

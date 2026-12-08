@@ -6,6 +6,17 @@ import { fromUnits, MONEY_SCALE, toUnits } from './money.js';
 
 export const LOCKUP_MS = 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+export const INTEREST_TIMEZONE = 'America/New_York';
+
+export function getNewYorkDateString(date: Date = new Date()): string {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: INTEREST_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  return formatter.format(date);
+}
 
 export interface UserRow {
   discord_id: string;
@@ -58,6 +69,7 @@ export interface LoanRecord {
   dueAt: string;
   defaultedAt: string | null;
   closedAt: string | null;
+  lastInterestAt: string | null;
 }
 
 export interface LoanRepaymentRow {
@@ -82,6 +94,8 @@ export interface LoanInterestRunRecord {
 
 export interface LoanDetailRecord extends LoanRecord {
   nextMidnightInterest: number;
+  next24hInterest: number;
+  nextHourInterest: number;
   totalRepaid: number;
   repayments: LoanRepaymentRow[];
   interestHistory: LoanInterestRunRecord[];
@@ -230,6 +244,8 @@ interface RawLoanRow {
   due_at: string;
   defaulted_at: string | null;
   closed_at: string | null;
+  last_interest_at: string | null;
+  interest_carry: number;
 }
 
 function mapLoanRow(r: RawLoanRow): LoanRecord {
@@ -254,6 +270,7 @@ function mapLoanRow(r: RawLoanRow): LoanRecord {
     dueAt: r.due_at,
     defaultedAt: r.defaulted_at,
     closedAt: r.closed_at,
+    lastInterestAt: r.last_interest_at ?? null,
   };
 }
 
@@ -347,7 +364,9 @@ export class GoonBankDB {
         disbursed_at TEXT,
         due_at TEXT NOT NULL,
         defaulted_at TEXT,
-        closed_at TEXT
+        closed_at TEXT,
+        last_interest_at TEXT,
+        interest_carry REAL NOT NULL DEFAULT 0
       );
 
       CREATE INDEX IF NOT EXISTS idx_loans_owner_status
@@ -448,6 +467,27 @@ export class GoonBankDB {
     }>;
     if (!ownerCols.some((c) => c.name === 'wallet_balance')) {
       this.sqlite.exec('ALTER TABLE known_owners ADD COLUMN wallet_balance INTEGER;');
+    }
+
+    // Ensure continuous loan interest columns exist on existing databases and backfill anchor timestamps
+    // from the latest prior loan_interest_runs execution (never double-charging prior midnight runs).
+    const loanCols = this.sqlite.prepare('PRAGMA table_info(loans)').all() as Array<{
+      name: string;
+    }>;
+    if (!loanCols.some((c) => c.name === 'last_interest_at')) {
+      this.sqlite.exec('ALTER TABLE loans ADD COLUMN last_interest_at TEXT;');
+      this.sqlite.exec(`
+        UPDATE loans
+        SET last_interest_at = COALESCE(
+          (SELECT MAX(executed_at) FROM loan_interest_runs WHERE loan_id = loans.id),
+          disbursed_at,
+          created_at
+        )
+        WHERE status IN ('active', 'defaulted') AND last_interest_at IS NULL;
+      `);
+    }
+    if (!loanCols.some((c) => c.name === 'interest_carry')) {
+      this.sqlite.exec('ALTER TABLE loans ADD COLUMN interest_carry REAL NOT NULL DEFAULT 0;');
     }
   }
 
@@ -967,8 +1007,10 @@ export class GoonBankDB {
         openLoan && (openLoan.status === 'defaulted' || params.isRepaymentMemo);
 
       if (openLoan && shouldApplyToLoan) {
-        const remPrincipal = Number(openLoan.remaining_principal);
-        const accInterest = Number(openLoan.accrued_interest);
+        // Accrue continuous interest up to the exact transfer timestamp before applying repayment.
+        const { updatedLoan } = this.accrueSingleLoanInternal(openLoan, new Date(createdAtIso));
+        const remPrincipal = Number(updatedLoan.remaining_principal);
+        const accInterest = Number(updatedLoan.accrued_interest);
         const totalOwed = remPrincipal + accInterest;
 
         if (totalOwed > 0) {
@@ -983,10 +1025,11 @@ export class GoonBankDB {
             this.sqlite
               .prepare(
                 `UPDATE loans
-                 SET accrued_interest = 0, remaining_principal = 0, status = 'repaid', closed_at = ?
+                 SET accrued_interest = 0, remaining_principal = 0, interest_carry = 0,
+                     status = 'repaid', closed_at = ?, last_interest_at = ?
                  WHERE id = ?`,
               )
-              .run(createdAtIso, openLoan.id);
+              .run(createdAtIso, createdAtIso, openLoan.id);
           } else {
             this.sqlite
               .prepare(
@@ -1380,14 +1423,20 @@ export class GoonBankDB {
     const isAccruing = loan.status === 'active' || loan.status === 'defaulted';
     const rateBps =
       loan.status === 'defaulted' ? Number(row.default_daily_rate_bps) : Number(row.daily_rate_bps);
-    const nextMidnightInterestUnits =
+    const next24hInterestUnits =
       isAccruing && baseUnits > 0 ? Math.max(1, Math.round((baseUnits * rateBps) / 10_000)) : 0;
+    const nextHourInterestUnits =
+      isAccruing && baseUnits > 0
+        ? Math.round(baseUnits * Math.expm1((1 / 24) * Math.log1p(rateBps / 10_000)))
+        : 0;
 
     const totalRepaidUnits = repRows.reduce((sum, r) => sum + Number(r.amount), 0);
 
     return {
       ...loan,
-      nextMidnightInterest: fromUnits(nextMidnightInterestUnits),
+      nextMidnightInterest: fromUnits(next24hInterestUnits),
+      next24hInterest: fromUnits(next24hInterestUnits),
+      nextHourInterest: fromUnits(nextHourInterestUnits),
       totalRepaid: fromUnits(totalRepaidUnits),
       repayments: repRows.map((r) => ({
         id: Number(r.id),
@@ -1596,10 +1645,10 @@ export class GoonBankDB {
       this.sqlite
         .prepare(
           `UPDATE loans
-           SET status = 'active', disbursed_at = ?, due_at = ?
+           SET status = 'active', disbursed_at = ?, due_at = ?, last_interest_at = ?, interest_carry = 0
            WHERE id = ?`,
         )
-        .run(disbursedIso, dueIso, row.id);
+        .run(disbursedIso, dueIso, disbursedIso, row.id);
       return true;
     });
   }
@@ -1634,8 +1683,10 @@ export class GoonBankDB {
       const results: OverdueDefaultResult[] = [];
 
       for (const loan of overdue) {
-        const remPrincipal = Number(loan.remaining_principal);
-        const accInterest = Number(loan.accrued_interest);
+        // First accrue any remaining active-rate interest up to due_at before seizing collateral.
+        const { updatedLoan } = this.accrueSingleLoanInternal(loan, new Date(loan.due_at));
+        const remPrincipal = Number(updatedLoan.remaining_principal);
+        const accInterest = Number(updatedLoan.accrued_interest);
         const totalOwed = remPrincipal + accInterest;
 
         // Drain borrower's GoonBank deposits up to totalOwed as collateral seizure.
@@ -1675,20 +1726,20 @@ export class GoonBankDB {
           this.sqlite
             .prepare(
               `UPDATE loans
-               SET status = 'repaid', remaining_principal = 0, accrued_interest = 0,
-                   defaulted_at = ?, closed_at = ?
+               SET status = 'repaid', remaining_principal = 0, accrued_interest = 0, interest_carry = 0,
+                   defaulted_at = ?, closed_at = ?, last_interest_at = ?
                WHERE id = ?`,
             )
-            .run(nowIso, nowIso, loan.id);
+            .run(nowIso, nowIso, nowIso, loan.id);
         } else {
           this.sqlite
             .prepare(
               `UPDATE loans
                SET status = 'defaulted', remaining_principal = ?, accrued_interest = ?,
-                   defaulted_at = ?
+                   defaulted_at = ?, last_interest_at = ?
                WHERE id = ?`,
             )
-            .run(newRemPrincipal, newAccInterest, nowIso, loan.id);
+            .run(newRemPrincipal, newAccInterest, nowIso, nowIso, loan.id);
         }
 
         if (seizedUnits > 0) {
@@ -1722,20 +1773,105 @@ export class GoonBankDB {
   }
 
   /**
-   * Compounds daily loan interest idempotently per (run_date, loan_id):
-   *  - Active loans (<= 7d): 12% daily compounding
-   *  - Defaulted loans (> 7d): 100% daily compounding until paid off
+   * Accrues continuous compounding interest on a single open loan up to `targetTime` inside an
+   * active SQLite transaction. Uses exact continuous compounding calibrated to the effective daily
+   * rate: B(t) = B(t0) * (1 + r)^((t - t0) / 1 day), preserving sub-cent precision via interest_carry
+   * so accrual is invariant to tick frequency with zero rounding drift.
    */
-  public executeDailyLoanInterest(
-    runDate: string,
+  private accrueSingleLoanInternal(
+    loan: RawLoanRow,
+    targetTime: Date,
+    runDate?: string,
+  ): {
+    ticked: boolean;
+    accruedUnits: number;
+    updatedLoan: RawLoanRow;
+  } {
+    if (loan.status !== 'active' && loan.status !== 'defaulted') {
+      return { ticked: false, accruedUnits: 0, updatedLoan: loan };
+    }
+
+    const baseUnits = Number(loan.remaining_principal) + Number(loan.accrued_interest);
+    if (baseUnits <= 0) {
+      return { ticked: false, accruedUnits: 0, updatedLoan: loan };
+    }
+
+    const anchorIso = loan.last_interest_at ?? loan.disbursed_at ?? loan.created_at;
+    const anchorMs = new Date(anchorIso).getTime();
+    const targetMs = targetTime.getTime();
+    const elapsedMs = targetMs - anchorMs;
+
+    if (!Number.isFinite(elapsedMs) || elapsedMs <= 0) {
+      return { ticked: false, accruedUnits: 0, updatedLoan: loan };
+    }
+
+    const carry = Number(loan.interest_carry) || 0;
+    const exactBase = baseUnits + carry;
+    const rateBps =
+      loan.status === 'defaulted'
+        ? Number(loan.default_daily_rate_bps)
+        : Number(loan.daily_rate_bps);
+
+    // expm1((elapsed / DAY_MS) * log1p(r)) avoids catastrophic cancellation for short ticks.
+    const growthFactorMinusOne = Math.expm1((elapsedMs / DAY_MS) * Math.log1p(rateBps / 10_000));
+    const deltaUnits = exactBase * growthFactorMinusOne;
+    const totalWithCarry = carry + deltaUnits;
+
+    // 1e-9 epsilon corrects IEEE-754 under-representation of exact integer boundaries (e.g. 24h jump).
+    const wholeUnits = Math.floor(totalWithCarry + 1e-9);
+    const newCarry = Math.max(0, totalWithCarry - wholeUnits);
+    const newAccrued = Number(loan.accrued_interest) + wholeUnits;
+    const targetIso = targetTime.toISOString();
+
+    this.sqlite
+      .prepare(
+        `UPDATE loans
+         SET accrued_interest = ?, interest_carry = ?, last_interest_at = ?
+         WHERE id = ?`,
+      )
+      .run(newAccrued, newCarry, targetIso, loan.id);
+
+    if (wholeUnits > 0) {
+      const effectiveRunDate = runDate ?? getNewYorkDateString(targetTime);
+      this.sqlite
+        .prepare(
+          `INSERT INTO loan_interest_runs (run_date, loan_id, rate_bps, interest_added, executed_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(run_date, loan_id) DO UPDATE SET
+             rate_bps = excluded.rate_bps,
+             interest_added = loan_interest_runs.interest_added + excluded.interest_added,
+             executed_at = excluded.executed_at`,
+        )
+        .run(effectiveRunDate, loan.id, rateBps, wholeUnits, targetIso);
+    }
+
+    return {
+      ticked: true,
+      accruedUnits: wholeUnits,
+      updatedLoan: {
+        ...loan,
+        accrued_interest: newAccrued,
+        interest_carry: newCarry,
+        last_interest_at: targetIso,
+      },
+    };
+  }
+
+  /**
+   * Accrues continuous compounding loan interest on all open loans up to `now`:
+   *  - Active loans (<= 7d): 12%/day effective continuous compounding
+   *  - Defaulted loans (> 7d): 100%/day effective continuous compounding until paid off
+   * Aggregates added interest per (America/New_York run_date, loan_id) in loan_interest_runs.
+   */
+  public accrueContinuousLoanInterest(
     now: Date = new Date(),
+    runDate: string = getNewYorkDateString(now),
   ): {
     runDate: string;
+    loansTicked: number;
     loansAccrued: number;
     totalInterestAdded: number;
   } {
-    const executedAtIso = now.toISOString();
-
     return this.transaction(() => {
       const openLoans = this.sqlite
         .prepare(
@@ -1746,41 +1882,22 @@ export class GoonBankDB {
         )
         .all() as unknown as RawLoanRow[];
 
-      const alreadyRunStmt = this.sqlite.prepare(
-        `SELECT 1 AS found FROM loan_interest_runs WHERE run_date = ? AND loan_id = ?`,
-      );
-      const updateLoanStmt = this.sqlite.prepare(
-        `UPDATE loans SET accrued_interest = accrued_interest + ? WHERE id = ?`,
-      );
-      const insertRunStmt = this.sqlite.prepare(
-        `INSERT INTO loan_interest_runs (run_date, loan_id, rate_bps, interest_added, executed_at)
-         VALUES (?, ?, ?, ?, ?)`,
-      );
-
+      let loansTicked = 0;
       let loansAccrued = 0;
       let totalInterestAddedUnits = 0;
 
       for (const loan of openLoans) {
-        if (alreadyRunStmt.get(runDate, loan.id)) continue;
-
-        const baseUnits = Number(loan.remaining_principal) + Number(loan.accrued_interest);
-        if (baseUnits <= 0) continue;
-
-        const rateBps =
-          loan.status === 'defaulted'
-            ? Number(loan.default_daily_rate_bps)
-            : Number(loan.daily_rate_bps);
-        const interestUnits = Math.max(1, Math.round((baseUnits * rateBps) / 10_000));
-
-        updateLoanStmt.run(interestUnits, loan.id);
-        insertRunStmt.run(runDate, loan.id, rateBps, interestUnits, executedAtIso);
-
-        loansAccrued += 1;
-        totalInterestAddedUnits += interestUnits;
+        const res = this.accrueSingleLoanInternal(loan, now, runDate);
+        if (res.ticked) loansTicked += 1;
+        if (res.accruedUnits > 0) {
+          loansAccrued += 1;
+          totalInterestAddedUnits += res.accruedUnits;
+        }
       }
 
       return {
         runDate,
+        loansTicked,
         loansAccrued,
         totalInterestAdded: fromUnits(totalInterestAddedUnits),
       };

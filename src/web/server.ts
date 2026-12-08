@@ -460,6 +460,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               withdrawalOrder: config.withdrawalOrder,
               withdrawalRequestDirection: config.withdrawalRequestDirection,
               pollIntervalMs: config.pollIntervalMs,
+              loanInterestTickMs: config.loanInterestTickMs,
               clodApiBaseUrl: config.clodApiBaseUrl,
               loans: config.loans,
             },
@@ -478,6 +479,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             workers: {
               deposits: getDepositWorker()?.getStatus() ?? PAUSED_WORKER,
               withdrawals: getWithdrawalWorker()?.getStatus() ?? PAUSED_WORKER,
+              loanInterest: getInterestScheduler()?.getLoanTickerStatus() ?? PAUSED_WORKER,
             },
           },
           isHead,
@@ -922,19 +924,39 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         if (url.pathname === '/api/actions/deposit' || url.pathname === '/api/actions/repay') {
           const isRepay = url.pathname === '/api/actions/repay';
           const body = await readJsonBody(req);
-          const amount = Number(body.amount);
-          if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
-            sendJson(res, 400, { error: 'Enter a valid amount' });
-            return;
-          }
-          const normalizedAmount = toUnits(amount) / 100;
+          const payFull = isRepay && body.payFull === true;
+          const actionNow = new Date();
+          let normalizedAmount: number;
 
           if (isRepay) {
+            // Bring continuous loan interest up to the exact moment of repayment.
+            db.accrueContinuousLoanInterest(actionNow);
             const openLoan = db.getOpenLoanByOwner(session.discordId);
             if (!openLoan || (openLoan.status !== 'active' && openLoan.status !== 'defaulted')) {
               sendJson(res, 400, { error: 'You do not have an active or defaulted loan to repay' });
               return;
             }
+            if (payFull) {
+              normalizedAmount = openLoan.totalOwed;
+              if (toUnits(normalizedAmount) <= 0) {
+                sendJson(res, 400, { error: 'Your loan balance is already zero' });
+                return;
+              }
+            } else {
+              const amount = Number(body.amount);
+              if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+                sendJson(res, 400, { error: 'Enter a valid amount' });
+                return;
+              }
+              normalizedAmount = toUnits(amount) / 100;
+            }
+          } else {
+            const amount = Number(body.amount);
+            if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+              sendJson(res, 400, { error: 'Enter a valid amount' });
+              return;
+            }
+            normalizedAmount = toUnits(amount) / 100;
           }
 
           const stored = db.getEncryptedClodToken(session.discordId);
@@ -991,13 +1013,13 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               clodEntryId: entryId,
               amount: normalizedAmount,
               isRepaymentMemo: isRepay,
-              createdAt: new Date(),
+              createdAt: actionNow,
             });
             triggerBackgroundRefresh();
             logger.info(
               `[actions] UI ${isRepay ? 'repay' : 'deposit'} user=${session.discordId} amount=${normalizedAmount} entry=${entryId} action=${outcome.action}`,
             );
-            sendJson(res, 200, { ok: true, queued: false, entryId, outcome });
+            sendJson(res, 200, { ok: true, queued: false, entryId, amount: normalizedAmount, outcome });
             return;
           } catch (error) {
             if (isTransientClodError(error)) {

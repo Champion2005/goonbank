@@ -32,6 +32,7 @@ export interface AppConfig {
   withdrawalOrder: WithdrawalOrder;
   withdrawalRequestDirection: WithdrawalRequestDirection;
   pollIntervalMs: number;
+  loanInterestTickMs: number;
   defaultOutageGraceMs: number;
   loans: LoanConfig;
   discord: DiscordOAuthConfig;
@@ -82,8 +83,8 @@ function parseNumberInRange(
 }
 
 export const DEFAULT_LOAN_CONFIG: LoanConfig = {
-  dailyRateBps: 1200, // 12% daily compounding during 7-day term
-  defaultDailyRateBps: 10000, // 100% daily compounding after 7-day term if unpaid
+  dailyRateBps: 1200, // 12% effective daily rate, compounded continuously during 7-day term
+  defaultDailyRateBps: 10000, // 100% effective daily rate, compounded continuously after 7-day term if unpaid
   termDays: 7,
   uncollateralizedCap: 50_000,
   collateralMultiplier: 10,
@@ -141,6 +142,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const pollIntervalMs = parsePositiveInt(env.POLL_INTERVAL_MS, 'POLL_INTERVAL_MS', 10_000, 1_000);
+  const loanInterestTickMs = parsePositiveInt(
+    env.LOAN_INTEREST_TICK_MS,
+    'LOAN_INTEREST_TICK_MS',
+    pollIntervalMs,
+    1_000,
+  );
   const defaultOutageGraceMs = parsePositiveInt(
     env.DEFAULT_OUTAGE_GRACE_MS,
     'DEFAULT_OUTAGE_GRACE_MS',
@@ -230,6 +237,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     withdrawalOrder: rawOrder,
     withdrawalRequestDirection: rawDir,
     pollIntervalMs,
+    loanInterestTickMs,
     defaultOutageGraceMs,
     loans,
     discord: {
