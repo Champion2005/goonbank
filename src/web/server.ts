@@ -172,15 +172,21 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
       if (url.pathname === '/api/overview') {
         const now = new Date();
-        const [vaultState, liabilities, accounts, interestRuns, recentActivity, counters] =
+        const [vaultState, liabilities, accounts, interestRuns, recentActivity, counters, loans] =
           await Promise.all([
             getLiveVaultState(),
             Promise.resolve(db.getTotalLiabilities(now)),
             Promise.resolve(db.getAllAccountBalances(now)),
             Promise.resolve(db.getInterestRuns(30)),
-            Promise.resolve(db.getRecentActivity(50)),
+            Promise.resolve(db.getRecentActivity(60)),
             Promise.resolve(db.getSummaryCounters()),
+            Promise.resolve(db.getAllLoans(50)),
           ]);
+
+        const loanPool = db.getLoanPoolMetrics(
+          vaultState.vaultBalance,
+          config.loans.poolUtilizationCap,
+        );
 
         const enrichedAccounts = accounts.map((a) => ({
           ...a,
@@ -189,6 +195,10 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         const enrichedActivity = recentActivity.map((item) => ({
           ...item,
           displayName: ownerDisplayMap.get(item.clodOwner) ?? item.clodOwner,
+        }));
+        const enrichedLoans = loans.map((l) => ({
+          ...l,
+          displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
         }));
 
         const payload = {
@@ -200,11 +210,14 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             withdrawalRequestDirection: config.withdrawalRequestDirection,
             pollIntervalMs: config.pollIntervalMs,
             clodApiBaseUrl: config.clodApiBaseUrl,
+            loans: config.loans,
           },
           clod: vaultState,
           liabilities,
+          loanPool,
           counters,
           accounts: enrichedAccounts,
+          loans: enrichedLoans,
           interestRuns,
           recentActivity: enrichedActivity,
           nextInterestRunIso: getInterestScheduler()?.getNextRunIso() ?? null,
@@ -222,6 +235,34 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         return;
       }
 
+      if (url.pathname === '/api/loans') {
+        const now = new Date();
+        const vaultState = await getLiveVaultState();
+        const loanPool = db.getLoanPoolMetrics(
+          vaultState.vaultBalance,
+          config.loans.poolUtilizationCap,
+        );
+        const loans = db.getAllLoans(100).map((l) => ({
+          ...l,
+          displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
+        }));
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        res.end(
+          method === 'HEAD'
+            ? undefined
+            : JSON.stringify({
+                generatedAt: now.toISOString(),
+                terms: config.loans,
+                loanPool,
+                loans,
+              }),
+        );
+        return;
+      }
+
       if (url.pathname.startsWith('/api/accounts/')) {
         const rawOwner = url.pathname.slice('/api/accounts/'.length);
         const clodOwner = decodeURIComponent(rawOwner).trim();
@@ -232,6 +273,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         }
         const now = new Date();
         const breakdown = db.getBalanceBreakdown(clodOwner, now);
+        const openLoan = db.getOpenLoanByOwner(clodOwner);
         const history = db.getUserHistory(clodOwner, 25);
         res.writeHead(200, {
           'Content-Type': 'application/json; charset=utf-8',
@@ -242,14 +284,24 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             ? undefined
             : JSON.stringify({
                 generatedAt: now.toISOString(),
-                account: breakdown,
+                account: {
+                  ...breakdown,
+                  displayName: ownerDisplayMap.get(clodOwner) ?? clodOwner,
+                },
+                openLoan,
                 history,
               }),
         );
         return;
       }
 
-      if (url.pathname === '/' || url.pathname === '/index.html') {
+      if (
+        url.pathname === '/' ||
+        url.pathname === '/index.html' ||
+        url.pathname === '/loans' ||
+        url.pathname === '/activity' ||
+        url.pathname === '/docs'
+      ) {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-cache',

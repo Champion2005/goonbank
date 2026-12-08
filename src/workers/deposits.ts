@@ -8,6 +8,10 @@ export interface DepositPollResult {
   ingestedAmount: number;
   seeded: number;
   seededAmount: number;
+  repayments: number;
+  repaymentsAmount: number;
+  garnishments: number;
+  garnishmentsAmount: number;
 }
 
 export interface WorkerStatus {
@@ -25,6 +29,7 @@ export interface PollerHandle {
 }
 
 const SEED_MEMO_REGEX = /^\[?\s*seed\s*\]?(\b|:|-|$)/i;
+const REPAY_MEMO_REGEX = /^\[?\s*(repay|loan[\s_-]*repay|payback)\s*\]?(\b|:|-|$)/i;
 
 export function isTreasurySeedEntry(params: {
   fromOwner: string;
@@ -39,29 +44,52 @@ export function isTreasurySeedEntry(params: {
   return owners.some((owner) => owner.toLowerCase() === params.fromOwner.toLowerCase());
 }
 
+export function isRepaymentMemo(memo?: string | null): boolean {
+  const trimmed = (memo ?? '').trim();
+  return Boolean(trimmed && REPAY_MEMO_REGEX.test(trimmed));
+}
+
 export async function pollDepositsOnce(deps: {
   db: GoonBankDB;
   clod: ClodClientLike;
   config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'> & { treasuryOwners?: string[] };
+  now?: Date;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }): Promise<DepositPollResult> {
-  const { db, clod, config, logger = console } = deps;
+  const { db, clod, config, now = new Date(), logger = console } = deps;
+
+  // Ensure any overdue loans flip to 'defaulted' before routing incoming deposits (so auto-garnishment triggers immediately).
+  const defaulted = db.processOverdueLoans(now);
+  for (const d of defaulted) {
+    logger.warn(
+      `[loans] Loan #${d.loanId} (${d.clodOwner}) defaulted past 7d deadline: seized=${d.seizedCollateral}, remainingOwed=${d.remainingOwed}`,
+    );
+  }
+
   const entries = await clod.getEntries();
 
   let ingested = 0;
   let ingestedAmount = 0;
   let seeded = 0;
   let seededAmount = 0;
+  let repayments = 0;
+  let repaymentsAmount = 0;
+  let garnishments = 0;
+  let garnishmentsAmount = 0;
+
   const bankOwnerLower = config.bankClodOwner.toLowerCase();
   const bankWalletLower = config.bankWalletName.toLowerCase();
 
-  for (const entry of entries) {
+  // Process chronologically (oldest first) so repayments/deposits apply in exact ledger order.
+  const orderedEntries = [...entries].sort((a, b) => Number(a.ts) - Number(b.ts));
+
+  for (const entry of orderedEntries) {
     const to = normalizeWalletRef(entry.to);
     const from = normalizeWalletRef(entry.from);
 
     if (to.owner.toLowerCase() !== bankOwnerLower) continue;
     if (to.name.toLowerCase() !== bankWalletLower) continue;
-    // Only ignore exact same-wallet self-transfers; allow the owner's other wallets (e.g., personal wallet) to seed or deposit.
+    // Only ignore exact same-wallet self-transfers; allow the owner's other wallets to seed or deposit.
     if (
       from.owner.toLowerCase() === bankOwnerLower &&
       from.name.toLowerCase() === bankWalletLower
@@ -95,18 +123,41 @@ export async function pollDepositsOnce(deps: {
       continue;
     }
 
-    const inserted = db.insertDepositIfNew({
+    const outcome = db.ingestIncomingTransfer({
       clodOwner: from.owner,
       clodEntryId: entryId,
       amount: entry.amount,
+      isRepaymentMemo: isRepaymentMemo(entry.memo),
       createdAt: entry.ts,
     });
 
-    if (inserted) {
+    if (outcome.action === 'skip') continue;
+
+    if (outcome.action === 'deposited') {
       ingested += 1;
-      ingestedAmount += entry.amount;
+      ingestedAmount += outcome.amount;
       logger.info(
-        `[deposits] Ingested deposit entry=${entryId} from=${from.owner} amount=${entry.amount}`,
+        `[deposits] Ingested deposit entry=${entryId} from=${from.owner} amount=${outcome.amount}`,
+      );
+    } else if (outcome.action === 'repaid') {
+      repayments += 1;
+      repaymentsAmount += outcome.applied;
+      if (outcome.excessDeposited > 0) {
+        ingested += 1;
+        ingestedAmount += outcome.excessDeposited;
+      }
+      logger.info(
+        `[loans] Repayment entry=${entryId} loan=#${outcome.loanId} from=${from.owner} applied=${outcome.applied} closed=${outcome.loanClosed} excessDeposited=${outcome.excessDeposited}`,
+      );
+    } else if (outcome.action === 'garnished') {
+      garnishments += 1;
+      garnishmentsAmount += outcome.applied;
+      if (outcome.excessDeposited > 0) {
+        ingested += 1;
+        ingestedAmount += outcome.excessDeposited;
+      }
+      logger.warn(
+        `[loans] Auto-garnished entry=${entryId} defaulted loan=#${outcome.loanId} from=${from.owner} applied=${outcome.applied} closed=${outcome.loanClosed} excessDeposited=${outcome.excessDeposited}`,
       );
     }
   }
@@ -117,6 +168,10 @@ export async function pollDepositsOnce(deps: {
     ingestedAmount,
     seeded,
     seededAmount,
+    repayments,
+    repaymentsAmount,
+    garnishments,
+    garnishmentsAmount,
   };
 }
 
@@ -146,7 +201,7 @@ export function startDepositPoller(deps: {
       const result = await pollDepositsOnce({ db, clod, config, logger });
       status.lastSuccessAt = new Date().toISOString();
       status.lastError = null;
-      status.processedTotal += result.ingested;
+      status.processedTotal += result.ingested + result.repayments + result.garnishments;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       status.lastError = message;

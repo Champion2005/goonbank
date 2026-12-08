@@ -87,11 +87,11 @@ describe('GoonBank Daily Interest (24h lockup & compounding)', () => {
         amount: 50_000,
         createdAt: hoursAgo(23),
       });
-      // Bob has only 99 (older than 24h) => Math.floor(99 * 0.01) = 0 => skipped
+      // Bob has only 0.50 (older than 24h) => Math.floor(50 cents * 0.01) = 0 cents => skipped
       db.insertDepositIfNew({
         clodOwner: 'bob',
         clodEntryId: 'dep-bob-small',
-        amount: 99,
+        amount: 0.5,
         createdAt: hoursAgo(48),
       });
 
@@ -111,18 +111,18 @@ describe('GoonBank Daily Interest (24h lockup & compounding)', () => {
 
       assert.equal(day1Result.executed, true);
       assert.equal(day1Result.runDate, '2026-06-15');
-      assert.equal(day1Result.totalPaid, 105);
+      assert.equal(day1Result.totalPaid, 105.5);
       assert.equal(day1Result.accountsPaid, 1);
       assert.equal(day1Result.underfundedWarning, true);
 
       // Verify Alice's breakdown right after day 1 interest:
-      // Eligible = 10,000 + 550 + 105 (interest created_at = now - 24h) = 10,655; Locked = 50,000
+      // Eligible = 10,000 + 550 + 105.50 (interest created_at = now - 24h) = 10,655.50; Locked = 50,000
       const aliceAfterDay1 = db.getBalanceBreakdown('alice', day1Midnight);
-      assert.equal(aliceAfterDay1.eligible, 10_655);
+      assert.equal(aliceAfterDay1.eligible, 10_655.5);
       assert.equal(aliceAfterDay1.locked, 50_000);
-      assert.equal(aliceAfterDay1.total, 60_655);
+      assert.equal(aliceAfterDay1.total, 60_655.5);
 
-      // Day 2 midnight (24h later): ALL of Alice's 60,655 (including day 1 interest & unlocked 50,000) compounds!
+      // Day 2 midnight (24h later): ALL of Alice's 60,655.50 (including day 1 interest & unlocked 50,000) compounds!
       const day2Midnight = new Date('2026-06-16T04:00:00.000Z');
       const day2Result = await runDailyInterestOnce({
         db,
@@ -134,8 +134,8 @@ describe('GoonBank Daily Interest (24h lockup & compounding)', () => {
 
       assert.equal(day2Result.executed, true);
       assert.equal(day2Result.runDate, '2026-06-16');
-      assert.equal(day2Result.totalPaid, Math.floor(60_655 * 0.01)); // 606
-      assert.equal(db.getBalanceBreakdown('alice', day2Midnight).total, 60_655 + 606);
+      assert.equal(day2Result.totalPaid, 606.55);
+      assert.equal(db.getBalanceBreakdown('alice', day2Midnight).total, 61_262.05);
     } finally {
       db.close();
     }
@@ -643,6 +643,313 @@ describe('GoonBank Withdrawals (LIFO/FIFO, Insufficient Funds, Timeout Reconcili
       assert.deepEqual(cancelledIds, []);
       assert.equal(db.hasWithdrawal('req-personal-champion'), false);
       assert.equal(db.getBalanceBreakdown('alice').total, 300);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('GoonBank Decimal Precision & Loan Facility', () => {
+  it('handles fractional Clod amounts (e.g., 1000.63 + 0.13) with zero floating-point drift', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const entries: ClodEntry[] = [
+        {
+          id: 101,
+          ts: '2026-06-10T10:00:00.000Z',
+          from: { name: 'wallet', owner: 'b4' },
+          to: { name: 'goonbank', owner: 'champion' },
+          amount: 1000.63,
+        },
+        {
+          id: 102,
+          ts: '2026-06-10T10:01:00.000Z',
+          from: { name: 'wallet', owner: 'b4' },
+          to: { name: 'goonbank', owner: 'champion' },
+          amount: 0.13,
+        },
+      ];
+      const clod = createMockClod({ async getEntries() { return entries; } });
+      await pollDepositsOnce({
+        db,
+        clod,
+        config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
+        logger: silentLogger,
+      });
+
+      assert.equal(db.getBalanceBreakdown('b4', new Date('2026-06-12T00:00:00.000Z')).total, 1000.76);
+      const interest = await runDailyInterestOnce({
+        db,
+        clod: null,
+        config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
+        now: new Date('2026-06-12T04:00:00.000Z'),
+        logger: silentLogger,
+      });
+      assert.equal(interest.totalPaid, 10); // floor(100076 * 0.01) = 1000 cents = 10.00
+      assert.equal(db.getBalanceBreakdown('b4', new Date('2026-06-12T04:00:00.000Z')).total, 1010.76);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('enforces 50k uncollateralized cap, 10x collateralized cap, withdrawal lock, and 75% global loan pool cap', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const now = new Date('2026-06-15T12:00:00.000Z');
+      // Deposit 20,000 for whale (collateralized cap = 200,000); 0 for bob (uncollateralized cap = 50,000).
+      db.insertDepositIfNew({
+        clodOwner: 'whale',
+        clodEntryId: 'dep-whale',
+        amount: 20_000,
+        createdAt: '2026-06-10T00:00:00.000Z',
+      });
+
+      // Live vault = 2,020,000 (2,000,000 treasury pool + 20,000 customer liability) => 75% cap = 1,500,000.
+      let vaultBalance = 2_020_000;
+      const paid: Array<string | number> = [];
+      const cancelled: Array<string | number> = [];
+
+      let requests: ClodRequest[] = [
+        // 1. Bob with 0 deposits asks for 50,001 -> REJECTED (> 50k uncollateralized)
+        {
+          id: 'loan-bob-over',
+          ts: now.toISOString(),
+          from: { name: 'goonbank', owner: 'champion' },
+          to: { name: 'wallet', owner: 'bob' },
+          amount: 50_001,
+          memo: 'LOAN',
+        },
+        // 2. Bob asks for 50,000 -> APPROVED (uncollateralized)
+        {
+          id: 'loan-bob-ok',
+          ts: now.toISOString(),
+          from: { name: 'goonbank', owner: 'champion' },
+          to: { name: 'wallet', owner: 'bob' },
+          amount: 50_000,
+          memo: 'LOAN',
+        },
+        // 3. Whale (20k deposit -> 200k max) asks for 150,000 -> APPROVED (15,000 locked as collateral)
+        {
+          id: 'loan-whale-ok',
+          ts: now.toISOString(),
+          from: { name: 'goonbank', owner: 'champion' },
+          to: { name: 'wallet', owner: 'whale' },
+          amount: 150_000,
+          memo: 'LOAN please',
+        },
+      ];
+
+      const clod = createMockClod({
+        async getWallets() {
+          return [{ name: 'goonbank', owner: 'champion', balance: vaultBalance }];
+        },
+        async getBankWallet() {
+          return { name: 'goonbank', owner: 'champion', balance: vaultBalance };
+        },
+        async getRequests() {
+          return requests;
+        },
+        async payRequest(id) {
+          paid.push(id);
+          const req = requests.find((r) => r.id === id);
+          if (req) vaultBalance -= req.amount;
+          return {
+            entry: {
+              id: `e-${id}`,
+              ts: now.toISOString(),
+              from: { name: 'goonbank', owner: 'champion' },
+              to: { name: 'wallet', owner: 'user' },
+              amount: req?.amount ?? 0,
+            },
+            from_balance: vaultBalance,
+            to_balance: req?.amount ?? 0,
+          };
+        },
+        async cancelRequest(id) {
+          cancelled.push(id);
+          return { cancelled: true };
+        },
+      });
+
+      const config = {
+        bankClodOwner: 'champion',
+        bankWalletName: 'goonbank',
+        withdrawalOrder: 'LIFO' as const,
+        withdrawalRequestDirection: 'auto' as const,
+      };
+
+      const pass1 = await pollWithdrawalsOnce({ db, clod, config, now, logger: silentLogger });
+      assert.equal(pass1.loansApproved, 2);
+      assert.equal(pass1.loansRejected, 1);
+      assert.deepEqual(cancelled, ['loan-bob-over']);
+      assert.deepEqual(paid, ['loan-bob-ok', 'loan-whale-ok']);
+
+      // Whale has 20,000 deposited with 15,000 locked as collateral => only 5,000 withdrawable!
+      const whaleBal = db.getBalanceBreakdown('whale', now);
+      assert.equal(whaleBal.collateralLocked, 15_000);
+      assert.equal(whaleBal.withdrawable, 5_000);
+
+      // Whale tries withdrawing 6,000 (breaches 15k collateral lock) -> REJECTED; 5,000 -> PAID!
+      requests = [
+        {
+          id: 'wdr-whale-blocked',
+          ts: now.toISOString(),
+          from: { name: 'goonbank', owner: 'champion' },
+          to: { name: 'wallet', owner: 'whale' },
+          amount: 6_000,
+        },
+        {
+          id: 'wdr-whale-ok',
+          ts: now.toISOString(),
+          from: { name: 'goonbank', owner: 'champion' },
+          to: { name: 'wallet', owner: 'whale' },
+          amount: 5_000,
+        },
+      ];
+      const pass2 = await pollWithdrawalsOnce({ db, clod, config, now, logger: silentLogger });
+      assert.equal(pass2.rejected, 1);
+      assert.equal(pass2.completed, 1);
+
+      // Global 75% pool cap test: 2,000,000 pool => 1,500,000 cap; 200,000 already lent => 1,300,000 remaining.
+      // Mega-depositor with 200,000 deposit (2,000,000 personal cap) requests 1,300,001 -> REJECTED by 75% global cap!
+      db.insertDepositIfNew({
+        clodOwner: 'mega',
+        clodEntryId: 'dep-mega',
+        amount: 200_000,
+        createdAt: '2026-06-10T00:00:00.000Z',
+      });
+      vaultBalance += 200_000;
+      requests = [
+        {
+          id: 'loan-mega-over-pool',
+          ts: now.toISOString(),
+          from: { name: 'goonbank', owner: 'champion' },
+          to: { name: 'wallet', owner: 'mega' },
+          amount: 1_300_001,
+          memo: 'LOAN',
+        },
+      ];
+      const pass3 = await pollWithdrawalsOnce({ db, clod, config, now, logger: silentLogger });
+      assert.equal(pass3.loansRejected, 1);
+      assert.equal(pass3.loansApproved, 0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('compounds 12%/day during 7d, defaults & seizes collateral after 7d, compounds 100%/day, and auto-garnishes new deposits until paid off', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const start = new Date('2026-06-01T12:00:00.000Z');
+      // Borrower deposits 10,000 and borrows 100,000 (10x collateralized)
+      db.insertDepositIfNew({
+        clodOwner: 'degen',
+        clodEntryId: 'dep-degen-1',
+        amount: 10_000,
+        createdAt: '2026-05-28T00:00:00.000Z',
+      });
+
+      const res = db.underwriteAndReserveLoan({
+        clodRequestId: 'loan-degen-1',
+        clodOwner: 'degen',
+        amount: 100_000,
+        liveVaultBalance: 2_010_000,
+        loanConfig: {
+          dailyRateBps: 1200,
+          defaultDailyRateBps: 10000,
+          termDays: 7,
+          uncollateralizedCap: 50_000,
+          collateralMultiplier: 10,
+          poolUtilizationCap: 0.75,
+          minAmount: 1,
+        },
+        createdAt: start,
+        now: start,
+      });
+      assert.equal(res.action, 'reserved');
+      db.activatePendingLoan('loan-degen-1', start);
+
+      // Day 1 midnight (within 7d): 12% daily interest on 100,000 = +12,000 => 112,000 owed.
+      const day1 = await runDailyInterestOnce({
+        db,
+        clod: null,
+        config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
+        now: new Date('2026-06-02T04:00:00.000Z'),
+        logger: silentLogger,
+      });
+      assert.equal(day1.loansAccrued, 1);
+      assert.equal(day1.loanInterestAdded, 12_000);
+      assert.equal(db.getOpenLoanByOwner('degen')?.totalOwed, 112_000);
+
+      // Jump past 7-day deadline (2026-06-09 00:00 ET = 2026-06-09T04:00:00Z):
+      // 1. Loan defaults & seizes degen's entire GoonBank balance (10,000 + 100 savings interest from day 1 = 10,100)
+      //    leaving 112,000 - 10,100 = 101,900 owed (interest 1,900 + principal 100,000).
+      // 2. Defaulted rate (100%/day) immediately doubles 101,900 -> +101,900 interest => 203,800 owed!
+      const day8 = await runDailyInterestOnce({
+        db,
+        clod: null,
+        config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
+        now: new Date('2026-06-09T04:00:00.000Z'),
+        logger: silentLogger,
+      });
+      assert.equal(day8.loansDefaulted, 1);
+      assert.equal(db.getBalanceBreakdown('degen').total, 0); // Collateral fully seized!
+      const defaultedLoan = db.getOpenLoanByOwner('degen');
+      assert.equal(defaultedLoan?.status, 'defaulted');
+      assert.equal(defaultedLoan?.totalOwed, 203_800);
+
+      // Now degen tries to make a "normal deposit" of 50,000 -> 100% auto-garnished!
+      const clodGarnish1 = createMockClod({
+        async getEntries() {
+          return [
+            {
+              id: 'dep-garnish-1',
+              ts: '2026-06-09T12:00:00.000Z',
+              from: { name: 'wallet', owner: 'degen' },
+              to: { name: 'goonbank', owner: 'champion' },
+              amount: 50_000,
+              memo: 'please just deposit',
+            },
+          ];
+        },
+      });
+      const g1 = await pollDepositsOnce({
+        db,
+        clod: clodGarnish1,
+        config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
+        now: new Date('2026-06-09T12:05:00.000Z'),
+        logger: silentLogger,
+      });
+      assert.equal(g1.garnishments, 1);
+      assert.equal(g1.garnishmentsAmount, 50_000);
+      assert.equal(db.getBalanceBreakdown('degen').total, 0);
+      assert.equal(db.getOpenLoanByOwner('degen')?.totalOwed, 153_800);
+
+      // Degen sends 160,000 -> 153,800 finishes paying off the defaulted loan, and 6,200 excess credits to savings!
+      const clodGarnish2 = createMockClod({
+        async getEntries() {
+          return [
+            {
+              id: 'dep-garnish-2',
+              ts: '2026-06-09T13:00:00.000Z',
+              from: { name: 'wallet', owner: 'degen' },
+              to: { name: 'goonbank', owner: 'champion' },
+              amount: 160_000,
+            },
+          ];
+        },
+      });
+      const g2 = await pollDepositsOnce({
+        db,
+        clod: clodGarnish2,
+        config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
+        now: new Date('2026-06-09T13:05:00.000Z'),
+        logger: silentLogger,
+      });
+      assert.equal(g2.garnishments, 1);
+      assert.equal(g2.garnishmentsAmount, 153_800);
+      assert.equal(db.getOpenLoanByOwner('degen'), null); // Fully repaid!
+      assert.equal(db.getBalanceBreakdown('degen').total, 6_200); // Excess credited to deposit!
     } finally {
       db.close();
     }

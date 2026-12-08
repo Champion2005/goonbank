@@ -20,6 +20,9 @@ export interface InterestJobResult {
   runDate: string;
   totalPaid: number;
   accountsPaid: number;
+  loansDefaulted: number;
+  loansAccrued: number;
+  loanInterestAdded: number;
   underfundedWarning: boolean;
   totalLiabilities: number;
   liveVaultBalance: number | null;
@@ -41,16 +44,36 @@ export async function runDailyInterestOnce(deps: {
   const { db, clod = null, config, now = new Date(), logger = console } = deps;
   const runDate = getNewYorkDateString(now);
 
+  // 1. Flip any overdue active loans (> 7d) to 'defaulted' and seize their GoonBank collateral first.
+  const defaults = db.processOverdueLoans(now);
+  for (const d of defaults) {
+    logger.warn(
+      `[interest] Defaulted overdue loan #${d.loanId} (${d.clodOwner}): seized=${d.seizedCollateral}, remainingOwed=${d.remainingOwed}`,
+    );
+  }
+
+  // 2. Accrue daily loan interest (12% daily while active; 100% daily while defaulted), idempotent per (runDate, loanId).
+  const loanInterest = db.executeDailyLoanInterest(runDate, now);
+  if (loanInterest.loansAccrued > 0) {
+    logger.info(
+      `[interest] Accrued ${loanInterest.totalInterestAdded} loan interest across ${loanInterest.loansAccrued} loan(s) for ${runDate}.`,
+    );
+  }
+
+  // 3. Pay 1% daily compounding savings interest on >= 24h eligible deposits (idempotent per runDate).
   const execution = db.executeDailyInterest(runDate, now);
   const liabilities = db.getTotalLiabilities(now).total;
 
   if (!execution.executed) {
-    logger.info(`[interest] Run for ${runDate} already executed — skipping.`);
+    logger.info(`[interest] Savings interest run for ${runDate} already executed — skipping.`);
     return {
       executed: false,
       runDate,
       totalPaid: 0,
       accountsPaid: 0,
+      loansDefaulted: defaults.length,
+      loansAccrued: loanInterest.loansAccrued,
+      loanInterestAdded: loanInterest.totalInterestAdded,
       underfundedWarning: false,
       totalLiabilities: liabilities,
       liveVaultBalance: null,
@@ -58,7 +81,7 @@ export async function runDailyInterestOnce(deps: {
   }
 
   logger.info(
-    `[interest] Executed ${runDate}: paid ${execution.totalPaid} across ${execution.accountsPaid} account(s). Total liabilities: ${liabilities}.`,
+    `[interest] Executed ${runDate}: paid ${execution.totalPaid} savings interest across ${execution.accountsPaid} account(s). Total liabilities: ${liabilities}.`,
   );
 
   let liveVaultBalance: number | null = null;
@@ -92,6 +115,9 @@ export async function runDailyInterestOnce(deps: {
     runDate,
     totalPaid: execution.totalPaid,
     accountsPaid: execution.accountsPaid,
+    loansDefaulted: defaults.length,
+    loansAccrued: loanInterest.loansAccrued,
+    loanInterestAdded: loanInterest.totalInterestAdded,
     underfundedWarning,
     totalLiabilities: liabilities,
     liveVaultBalance,
@@ -120,7 +146,9 @@ export function startInterestScheduler(deps: {
   });
 
   const nextIso = job.nextDate().toISO();
-  logger.info(`[interest] Scheduled daily 1% compounding job at 00:00 ${INTEREST_TIMEZONE} (next: ${nextIso})`);
+  logger.info(
+    `[interest] Scheduled daily savings (1%) & loan (12% / 100% default) interest job at 00:00 ${INTEREST_TIMEZONE} (next: ${nextIso})`,
+  );
 
   return {
     stop() {

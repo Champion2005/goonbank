@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { WithdrawalOrder } from './config.js';
+import type { LoanConfig, WithdrawalOrder } from './config.js';
+import { fromUnits, MONEY_SCALE, toUnits } from './money.js';
 
 export const LOCKUP_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface UserRow {
   discord_id: string;
@@ -35,27 +37,95 @@ export interface InterestRunRow {
   executed_at: string;
 }
 
+export type LoanStatus = 'pending' | 'active' | 'repaid' | 'defaulted' | 'rejected';
+
+export interface LoanRecord {
+  id: number;
+  clodRequestId: string;
+  clodOwner: string;
+  principal: number;
+  remainingPrincipal: number;
+  accruedInterest: number;
+  totalOwed: number;
+  collateralRequired: number;
+  dailyRateBps: number;
+  defaultDailyRateBps: number;
+  termDays: number;
+  status: LoanStatus;
+  rejectionReason: string | null;
+  createdAt: string;
+  disbursedAt: string | null;
+  dueAt: string;
+  defaultedAt: string | null;
+  closedAt: string | null;
+}
+
 export interface BalanceBreakdown {
   clodOwner: string;
   total: number;
   eligible: number;
   locked: number;
+  collateralLocked: number;
+  withdrawable: number;
   estimatedDailyInterest: number;
+  activeLoanOwed: number;
+  activeLoanStatus: LoanStatus | null;
 }
 
 export interface HistoryItem {
-  type: 'deposit' | 'interest' | 'withdrawal' | 'seed';
+  type: 'deposit' | 'interest' | 'withdrawal' | 'seed' | 'loan' | 'loan_repayment' | 'collateral_seizure';
   id: string;
   clodOwner: string;
   amount: number;
-  status: 'credited' | 'seeded' | 'pending' | 'completed' | 'rejected';
+  status: 'credited' | 'seeded' | 'pending' | 'completed' | 'rejected' | 'active' | 'repaid' | 'defaulted';
   createdAt: string;
+  detail?: string | null;
 }
 
 export type ReserveWithdrawalResult =
   | { action: 'skip' }
-  | { action: 'rejected'; available: number }
-  | { action: 'reserved'; deductedLots: Array<{ depositId: number; amount: number }> };
+  | { action: 'rejected'; available: number; reason: string }
+  | { action: 'reserved'; deductedLots: Array<{ depositId: number; amountUnits: number }> };
+
+export type ReserveLoanResult =
+  | { action: 'skip' }
+  | { action: 'rejected'; reason: string }
+  | { action: 'reserved'; loanId: number; collateralRequired: number };
+
+export type IncomingTransferResult =
+  | { action: 'skip' }
+  | { action: 'deposited'; amount: number }
+  | {
+      action: 'repaid' | 'garnished';
+      loanId: number;
+      applied: number;
+      appliedInterest: number;
+      appliedPrincipal: number;
+      excessDeposited: number;
+      loanClosed: boolean;
+    };
+
+export interface OverdueDefaultResult {
+  loanId: number;
+  clodOwner: string;
+  seizedCollateral: number;
+  remainingOwed: number;
+  closedByCollateral: boolean;
+}
+
+export interface LoanPoolMetrics {
+  totalLoanPool: number;
+  globalLoanCap: number;
+  outstandingPrincipal: number;
+  outstandingInterest: number;
+  totalOutstanding: number;
+  availableLoanPool: number;
+  utilizationPct: number;
+  activeLoansCount: number;
+  defaultedLoansCount: number;
+  repaidLoansCount: number;
+  rejectedLoansCount: number;
+}
 
 export function toIsoUtc(input: string | number | Date): string {
   if (input instanceof Date) {
@@ -89,6 +159,51 @@ export function toIsoUtc(input: string | number | Date): string {
   return d.toISOString();
 }
 
+interface RawLoanRow {
+  id: number;
+  clod_request_id: string;
+  clod_owner: string;
+  principal: number;
+  remaining_principal: number;
+  accrued_interest: number;
+  collateral_required: number;
+  daily_rate_bps: number;
+  default_daily_rate_bps: number;
+  term_days: number;
+  status: LoanStatus;
+  rejection_reason: string | null;
+  created_at: string;
+  disbursed_at: string | null;
+  due_at: string;
+  defaulted_at: string | null;
+  closed_at: string | null;
+}
+
+function mapLoanRow(r: RawLoanRow): LoanRecord {
+  const remainingPrincipalUnits = Number(r.remaining_principal);
+  const accruedInterestUnits = Number(r.accrued_interest);
+  return {
+    id: Number(r.id),
+    clodRequestId: r.clod_request_id,
+    clodOwner: r.clod_owner,
+    principal: fromUnits(Number(r.principal)),
+    remainingPrincipal: fromUnits(remainingPrincipalUnits),
+    accruedInterest: fromUnits(accruedInterestUnits),
+    totalOwed: fromUnits(remainingPrincipalUnits + accruedInterestUnits),
+    collateralRequired: fromUnits(Number(r.collateral_required)),
+    dailyRateBps: Number(r.daily_rate_bps),
+    defaultDailyRateBps: Number(r.default_daily_rate_bps),
+    termDays: Number(r.term_days),
+    status: r.status,
+    rejectionReason: r.rejection_reason,
+    createdAt: r.created_at,
+    disbursedAt: r.disbursed_at,
+    dueAt: r.due_at,
+    defaultedAt: r.defaulted_at,
+    closedAt: r.closed_at,
+  };
+}
+
 export class GoonBankDB {
   public readonly sqlite: DatabaseSync;
   public readonly dbPath: string;
@@ -107,6 +222,11 @@ export class GoonBankDB {
 
   private migrate(): void {
     this.sqlite.exec(`
+      CREATE TABLE IF NOT EXISTS meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS users (
         discord_id TEXT PRIMARY KEY,
         clod_owner TEXT UNIQUE NOT NULL,
@@ -156,7 +276,83 @@ export class GoonBankDB {
         memo TEXT,
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS loans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        clod_request_id TEXT UNIQUE NOT NULL,
+        clod_owner TEXT NOT NULL,
+        principal INTEGER NOT NULL,
+        remaining_principal INTEGER NOT NULL,
+        accrued_interest INTEGER NOT NULL DEFAULT 0,
+        collateral_required INTEGER NOT NULL DEFAULT 0,
+        daily_rate_bps INTEGER NOT NULL,
+        default_daily_rate_bps INTEGER NOT NULL,
+        term_days INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'active', 'repaid', 'defaulted', 'rejected')),
+        rejection_reason TEXT,
+        created_at TEXT NOT NULL,
+        disbursed_at TEXT,
+        due_at TEXT NOT NULL,
+        defaulted_at TEXT,
+        closed_at TEXT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_loans_owner_status
+        ON loans (clod_owner, status);
+
+      CREATE INDEX IF NOT EXISTS idx_loans_status_due
+        ON loans (status, due_at);
+
+      CREATE TABLE IF NOT EXISTS loan_repayments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        loan_id INTEGER NOT NULL REFERENCES loans(id),
+        clod_entry_id TEXT UNIQUE,
+        clod_owner TEXT NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('repayment', 'garnishment', 'collateral_seizure')),
+        amount INTEGER NOT NULL,
+        applied_interest INTEGER NOT NULL,
+        applied_principal INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_loan_repayments_loan
+        ON loan_repayments (loan_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS loan_interest_runs (
+        run_date TEXT NOT NULL,
+        loan_id INTEGER NOT NULL REFERENCES loans(id),
+        rate_bps INTEGER NOT NULL,
+        interest_added INTEGER NOT NULL,
+        executed_at TEXT NOT NULL,
+        PRIMARY KEY (run_date, loan_id)
+      );
     `);
+
+    // Schema v2 migration: convert any legacy v1 whole-Clod rows to fixed-point cent units (x100) once.
+    const verRow = this.sqlite
+      .prepare(`SELECT value FROM meta WHERE key = 'schema_version'`)
+      .get() as { value: string } | undefined;
+
+    if (!verRow) {
+      this.transaction(() => {
+        const again = this.sqlite
+          .prepare(`SELECT value FROM meta WHERE key = 'schema_version'`)
+          .get() as { value: string } | undefined;
+        if (again) return;
+
+        // If any pre-existing v1 rows exist (e.g. a 2M seed ingested before upgrade), scale them cleanly.
+        this.sqlite.exec(`
+          UPDATE deposits SET original_amount = original_amount * ${MONEY_SCALE}, remaining_amount = remaining_amount * ${MONEY_SCALE};
+          UPDATE withdrawals SET amount = amount * ${MONEY_SCALE};
+          UPDATE interest_runs SET total_paid = total_paid * ${MONEY_SCALE};
+          UPDATE treasury_seeds SET amount = amount * ${MONEY_SCALE};
+        `);
+
+        this.sqlite
+          .prepare(`INSERT INTO meta (key, value) VALUES ('schema_version', '2')`)
+          .run();
+      });
+    }
   }
 
   public transaction<T>(fn: () => T): T {
@@ -179,55 +375,24 @@ export class GoonBankDB {
     this.sqlite.close();
   }
 
-  // ---- Users ----
+  // ---- Incoming Entries (Deposits, Treasury Seeds, Loan Repayments & Garnishments) ----
 
-  public linkUser(
-    discordId: string,
-    clodOwner: string,
-    now: Date = new Date(),
-  ): { ok: true; user: UserRow } | { ok: false; reason: 'discord_already_linked' | 'clod_already_linked'; existing: string } {
-    return this.transaction(() => {
-      const existingDiscord = this.sqlite
-        .prepare('SELECT discord_id, clod_owner, linked_at FROM users WHERE discord_id = ?')
-        .get(discordId) as UserRow | undefined;
-      if (existingDiscord) {
-        return {
-          ok: false,
-          reason: 'discord_already_linked',
-          existing: existingDiscord.clod_owner,
-        };
-      }
+  private hasProcessedEntryInternal(clodEntryId: string): boolean {
+    const inDeposits = this.sqlite
+      .prepare('SELECT 1 AS found FROM deposits WHERE clod_entry_id = ?')
+      .get(clodEntryId);
+    if (inDeposits) return true;
 
-      const existingOwner = this.sqlite
-        .prepare('SELECT discord_id, clod_owner, linked_at FROM users WHERE LOWER(clod_owner) = LOWER(?)')
-        .get(clodOwner) as UserRow | undefined;
-      if (existingOwner) {
-        return {
-          ok: false,
-          reason: 'clod_already_linked',
-          existing: existingOwner.clod_owner,
-        };
-      }
+    const inSeeds = this.sqlite
+      .prepare('SELECT 1 AS found FROM treasury_seeds WHERE clod_entry_id = ?')
+      .get(clodEntryId);
+    if (inSeeds) return true;
 
-      const linkedAt = now.toISOString();
-      this.sqlite
-        .prepare('INSERT INTO users (discord_id, clod_owner, linked_at) VALUES (?, ?, ?)')
-        .run(discordId, clodOwner, linkedAt);
-
-      return {
-        ok: true,
-        user: { discord_id: discordId, clod_owner: clodOwner, linked_at: linkedAt },
-      };
-    });
+    const inRepayments = this.sqlite
+      .prepare('SELECT 1 AS found FROM loan_repayments WHERE clod_entry_id = ?')
+      .get(clodEntryId);
+    return Boolean(inRepayments);
   }
-
-  public getUserByDiscordId(discordId: string): UserRow | undefined {
-    return this.sqlite
-      .prepare('SELECT discord_id, clod_owner, linked_at FROM users WHERE discord_id = ?')
-      .get(discordId) as UserRow | undefined;
-  }
-
-  // ---- Deposits ----
 
   public insertDepositIfNew(params: {
     clodOwner: string;
@@ -235,18 +400,23 @@ export class GoonBankDB {
     amount: number;
     createdAt: string | number | Date;
   }): boolean {
-    if (!Number.isInteger(params.amount) || params.amount <= 0) {
-      return false;
-    }
+    const units = toUnits(params.amount);
+    if (units <= 0) return false;
     const createdAtIso = toIsoUtc(params.createdAt);
-    const result = this.sqlite
-      .prepare(
-        `INSERT OR IGNORE INTO deposits (
-          clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at
-        ) VALUES (?, ?, ?, ?, 'deposit', ?)`,
-      )
-      .run(params.clodOwner, params.clodEntryId, params.amount, params.amount, createdAtIso);
-    return Number(result.changes) > 0;
+
+    return this.transaction(() => {
+      if (this.hasProcessedEntryInternal(params.clodEntryId)) {
+        return false;
+      }
+      const result = this.sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO deposits (
+            clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at
+          ) VALUES (?, ?, ?, ?, 'deposit', ?)`,
+        )
+        .run(params.clodOwner, params.clodEntryId, units, units, createdAtIso);
+      return Number(result.changes) > 0;
+    });
   }
 
   public insertTreasurySeedIfNew(params: {
@@ -256,22 +426,146 @@ export class GoonBankDB {
     memo?: string | null;
     createdAt: string | number | Date;
   }): boolean {
-    if (!Number.isInteger(params.amount) || params.amount <= 0) {
-      return false;
-    }
+    const units = toUnits(params.amount);
+    if (units <= 0) return false;
     const createdAtIso = toIsoUtc(params.createdAt);
-    const result = this.sqlite
-      .prepare(
-        `INSERT OR IGNORE INTO treasury_seeds (
-          clod_entry_id, clod_owner, amount, memo, created_at
-        ) VALUES (?, ?, ?, ?, ?)`,
-      )
-      .run(params.clodEntryId, params.clodOwner, params.amount, params.memo ?? null, createdAtIso);
-    return Number(result.changes) > 0;
+
+    return this.transaction(() => {
+      if (this.hasProcessedEntryInternal(params.clodEntryId)) {
+        return false;
+      }
+      const result = this.sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO treasury_seeds (
+            clod_entry_id, clod_owner, amount, memo, created_at
+          ) VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(params.clodEntryId, params.clodOwner, units, params.memo ?? null, createdAtIso);
+      return Number(result.changes) > 0;
+    });
+  }
+
+  /**
+   * Atomically routes an incoming non-seed transfer to either:
+   *  - 100% auto-garnishment if the sender has a DEFAULTED loan
+   *  - Loan repayment if the sender has an ACTIVE loan and used a REPAY/LOAN memo
+   *  - Normal savings deposit otherwise (or for any excess after paying off the loan in full)
+   */
+  public ingestIncomingTransfer(params: {
+    clodOwner: string;
+    clodEntryId: string;
+    amount: number;
+    isRepaymentMemo: boolean;
+    createdAt: string | number | Date;
+  }): IncomingTransferResult {
+    const amountUnits = toUnits(params.amount);
+    if (amountUnits <= 0) return { action: 'skip' };
+    const createdAtIso = toIsoUtc(params.createdAt);
+
+    return this.transaction(() => {
+      if (this.hasProcessedEntryInternal(params.clodEntryId)) {
+        return { action: 'skip' };
+      }
+
+      const openLoan = this.sqlite
+        .prepare(
+          `SELECT * FROM loans
+           WHERE clod_owner = ? AND status IN ('defaulted', 'active')
+           ORDER BY CASE status WHEN 'defaulted' THEN 0 ELSE 1 END, id ASC
+           LIMIT 1`,
+        )
+        .get(params.clodOwner) as RawLoanRow | undefined;
+
+      const shouldApplyToLoan =
+        openLoan && (openLoan.status === 'defaulted' || params.isRepaymentMemo);
+
+      if (openLoan && shouldApplyToLoan) {
+        const remPrincipal = Number(openLoan.remaining_principal);
+        const accInterest = Number(openLoan.accrued_interest);
+        const totalOwed = remPrincipal + accInterest;
+
+        if (totalOwed > 0) {
+          const applyUnits = Math.min(amountUnits, totalOwed);
+          const appliedInterestUnits = Math.min(applyUnits, accInterest);
+          const appliedPrincipalUnits = applyUnits - appliedInterestUnits;
+          const newAccInterest = accInterest - appliedInterestUnits;
+          const newRemPrincipal = remPrincipal - appliedPrincipalUnits;
+          const loanClosed = newAccInterest + newRemPrincipal === 0;
+
+          if (loanClosed) {
+            this.sqlite
+              .prepare(
+                `UPDATE loans
+                 SET accrued_interest = 0, remaining_principal = 0, status = 'repaid', closed_at = ?
+                 WHERE id = ?`,
+              )
+              .run(createdAtIso, openLoan.id);
+          } else {
+            this.sqlite
+              .prepare(
+                `UPDATE loans
+                 SET accrued_interest = ?, remaining_principal = ?
+                 WHERE id = ?`,
+              )
+              .run(newAccInterest, newRemPrincipal, openLoan.id);
+          }
+
+          const source = openLoan.status === 'defaulted' ? 'garnishment' : 'repayment';
+          this.sqlite
+            .prepare(
+              `INSERT INTO loan_repayments (
+                loan_id, clod_entry_id, clod_owner, source, amount, applied_interest, applied_principal, created_at
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            )
+            .run(
+              openLoan.id,
+              params.clodEntryId,
+              params.clodOwner,
+              source,
+              applyUnits,
+              appliedInterestUnits,
+              appliedPrincipalUnits,
+              createdAtIso,
+            );
+
+          const excessUnits = amountUnits - applyUnits;
+          if (excessUnits > 0) {
+            // Credit any overpayment above total owed as a normal deposit (clod_entry_id already tracked on loan_repayments).
+            this.sqlite
+              .prepare(
+                `INSERT INTO deposits (
+                  clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at
+                ) VALUES (?, NULL, ?, ?, 'deposit', ?)`,
+              )
+              .run(params.clodOwner, excessUnits, excessUnits, createdAtIso);
+          }
+
+          return {
+            action: openLoan.status === 'defaulted' ? 'garnished' : 'repaid',
+            loanId: Number(openLoan.id),
+            applied: fromUnits(applyUnits),
+            appliedInterest: fromUnits(appliedInterestUnits),
+            appliedPrincipal: fromUnits(appliedPrincipalUnits),
+            excessDeposited: fromUnits(excessUnits),
+            loanClosed,
+          };
+        }
+      }
+
+      this.sqlite
+        .prepare(
+          `INSERT INTO deposits (
+            clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at
+          ) VALUES (?, ?, ?, ?, 'deposit', ?)`,
+        )
+        .run(params.clodOwner, params.clodEntryId, amountUnits, amountUnits, createdAtIso);
+
+      return { action: 'deposited', amount: fromUnits(amountUnits) };
+    });
   }
 
   public getDepositsByOwner(clodOwner: string): DepositRow[] {
-    return this.sqlite
+    const rows = this.sqlite
       .prepare(
         `SELECT id, clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at
          FROM deposits
@@ -279,6 +573,13 @@ export class GoonBankDB {
          ORDER BY created_at ASC, id ASC`,
       )
       .all(clodOwner) as unknown as DepositRow[];
+
+    return rows.map((r) => ({
+      ...r,
+      id: Number(r.id),
+      original_amount: fromUnits(Number(r.original_amount)),
+      remaining_amount: fromUnits(Number(r.remaining_amount)),
+    }));
   }
 
   // ---- Withdrawals ----
@@ -291,7 +592,7 @@ export class GoonBankDB {
   }
 
   public getPendingWithdrawals(): WithdrawalRow[] {
-    return this.sqlite
+    const rows = this.sqlite
       .prepare(
         `SELECT clod_request_id, clod_owner, amount, status, created_at
          FROM withdrawals
@@ -299,6 +600,11 @@ export class GoonBankDB {
          ORDER BY created_at ASC`,
       )
       .all() as unknown as WithdrawalRow[];
+
+    return rows.map((r) => ({
+      ...r,
+      amount: fromUnits(Number(r.amount)),
+    }));
   }
 
   public reserveWithdrawal(params: {
@@ -308,12 +614,13 @@ export class GoonBankDB {
     order: WithdrawalOrder;
     createdAt: string | number | Date;
   }): ReserveWithdrawalResult {
+    const amountUnits = toUnits(params.amount);
     const createdAtIso = toIsoUtc(params.createdAt);
 
     return this.transaction(() => {
       const existing = this.sqlite
         .prepare('SELECT clod_request_id FROM withdrawals WHERE clod_request_id = ?')
-        .get(params.clodRequestId) as { clod_request_id: string } | undefined;
+        .get(params.clodRequestId);
       if (existing) {
         return { action: 'skip' };
       }
@@ -325,16 +632,48 @@ export class GoonBankDB {
            WHERE clod_owner = ? AND remaining_amount > 0`,
         )
         .get(params.clodOwner) as { total: number };
-      const total = Number(sumRow.total);
+      const totalUnits = Number(sumRow.total);
 
-      if (!Number.isInteger(params.amount) || params.amount <= 0 || total < params.amount) {
+      // Enforce collateral locks and default freezes on withdrawals.
+      const openLoan = this.sqlite
+        .prepare(
+          `SELECT status, collateral_required
+           FROM loans
+           WHERE clod_owner = ? AND status IN ('defaulted', 'active', 'pending')
+           ORDER BY CASE status WHEN 'defaulted' THEN 0 ELSE 1 END
+           LIMIT 1`,
+        )
+        .get(params.clodOwner) as { status: LoanStatus; collateral_required: number } | undefined;
+
+      if (openLoan?.status === 'defaulted') {
         this.sqlite
           .prepare(
             `INSERT INTO withdrawals (clod_request_id, clod_owner, amount, status, created_at)
              VALUES (?, ?, ?, 'rejected', ?)`,
           )
-          .run(params.clodRequestId, params.clodOwner, params.amount, createdAtIso);
-        return { action: 'rejected', available: total };
+          .run(params.clodRequestId, params.clodOwner, amountUnits, createdAtIso);
+        return {
+          action: 'rejected',
+          available: 0,
+          reason: 'Withdrawals frozen due to unpaid defaulted loan',
+        };
+      }
+
+      const collateralLockUnits = openLoan ? Number(openLoan.collateral_required) : 0;
+      const withdrawableUnits = Math.max(0, totalUnits - collateralLockUnits);
+
+      if (amountUnits <= 0 || withdrawableUnits < amountUnits) {
+        this.sqlite
+          .prepare(
+            `INSERT INTO withdrawals (clod_request_id, clod_owner, amount, status, created_at)
+             VALUES (?, ?, ?, 'rejected', ?)`,
+          )
+          .run(params.clodRequestId, params.clodOwner, amountUnits, createdAtIso);
+        const reason =
+          collateralLockUnits > 0 && totalUnits >= amountUnits
+            ? `Insufficient unlocked balance (${fromUnits(collateralLockUnits)} locked as loan collateral)`
+            : 'Insufficient funds';
+        return { action: 'rejected', available: fromUnits(withdrawableUnits), reason };
       }
 
       const orderClause = params.order === 'LIFO' ? 'created_at DESC, id DESC' : 'created_at ASC, id ASC';
@@ -347,8 +686,8 @@ export class GoonBankDB {
         )
         .all(params.clodOwner) as Array<{ id: number; remaining_amount: number }>;
 
-      let remainingToDeduct = params.amount;
-      const deductedLots: Array<{ depositId: number; amount: number }> = [];
+      let remainingToDeduct = amountUnits;
+      const deductedLots: Array<{ depositId: number; amountUnits: number }> = [];
       const updateStmt = this.sqlite.prepare(
         'UPDATE deposits SET remaining_amount = remaining_amount - ? WHERE id = ?',
       );
@@ -359,7 +698,7 @@ export class GoonBankDB {
         const take = Math.min(availableInLot, remainingToDeduct);
         if (take > 0) {
           updateStmt.run(take, lot.id);
-          deductedLots.push({ depositId: Number(lot.id), amount: take });
+          deductedLots.push({ depositId: Number(lot.id), amountUnits: take });
           remainingToDeduct -= take;
         }
       }
@@ -375,7 +714,7 @@ export class GoonBankDB {
           `INSERT INTO withdrawals (clod_request_id, clod_owner, amount, status, created_at)
            VALUES (?, ?, ?, 'pending', ?)`,
         )
-        .run(params.clodRequestId, params.clodOwner, params.amount, createdAtIso);
+        .run(params.clodRequestId, params.clodOwner, amountUnits, createdAtIso);
 
       return { action: 'reserved', deductedLots };
     });
@@ -392,13 +731,9 @@ export class GoonBankDB {
     return Number(res.changes) > 0;
   }
 
-  /**
-   * Transitions a pending withdrawal to rejected and restores the reserved funds atomically.
-   * Only call this when confirmed that Clod did NOT execute the payout.
-   */
   public refundPendingWithdrawal(
     clodRequestId: string,
-    deductedLots?: Array<{ depositId: number; amount: number }>,
+    deductedLots?: Array<{ depositId: number; amountUnits: number }>,
   ): boolean {
     return this.transaction(() => {
       const row = this.sqlite
@@ -422,12 +757,9 @@ export class GoonBankDB {
           'UPDATE deposits SET remaining_amount = remaining_amount + ? WHERE id = ?',
         );
         for (const lot of deductedLots) {
-          restoreStmt.run(lot.amount, lot.depositId);
+          restoreStmt.run(lot.amountUnits, lot.depositId);
         }
       } else {
-        // Fallback after process restart when in-memory lot map is unavailable:
-        // restore to the user's most recently deducted lots up to original_amount,
-        // preserving lockup timestamps as faithfully as possible.
         let toRestore = Number(row.amount);
         const candidates = this.sqlite
           .prepare(
@@ -467,12 +799,422 @@ export class GoonBankDB {
     });
   }
 
-  // ---- Interest Runs ----
+  // ---- Loans ----
+
+  public hasLoanRequest(clodRequestId: string): boolean {
+    const row = this.sqlite
+      .prepare('SELECT 1 AS found FROM loans WHERE clod_request_id = ?')
+      .get(clodRequestId);
+    return Boolean(row);
+  }
+
+  public getPendingLoans(): LoanRecord[] {
+    const rows = this.sqlite
+      .prepare(`SELECT * FROM loans WHERE status = 'pending' ORDER BY created_at ASC`)
+      .all() as unknown as RawLoanRow[];
+    return rows.map(mapLoanRow);
+  }
+
+  public getOpenLoanByOwner(clodOwner: string): LoanRecord | null {
+    const row = this.sqlite
+      .prepare(
+        `SELECT * FROM loans
+         WHERE clod_owner = ? AND status IN ('defaulted', 'active', 'pending')
+         ORDER BY CASE status WHEN 'defaulted' THEN 0 WHEN 'active' THEN 1 ELSE 2 END, id ASC
+         LIMIT 1`,
+      )
+      .get(clodOwner) as RawLoanRow | undefined;
+    return row ? mapLoanRow(row) : null;
+  }
+
+  public getAllLoans(limit = 50): LoanRecord[] {
+    const rows = this.sqlite
+      .prepare(
+        `SELECT * FROM loans
+         ORDER BY
+           CASE status
+             WHEN 'defaulted' THEN 0
+             WHEN 'active' THEN 1
+             WHEN 'pending' THEN 2
+             WHEN 'repaid' THEN 3
+             ELSE 4
+           END,
+           created_at DESC, id DESC
+         LIMIT ?`,
+      )
+      .all(limit) as unknown as RawLoanRow[];
+    return rows.map(mapLoanRow);
+  }
+
+  public underwriteAndReserveLoan(params: {
+    clodRequestId: string;
+    clodOwner: string;
+    amount: number;
+    liveVaultBalance: number | null;
+    loanConfig: LoanConfig;
+    createdAt: string | number | Date;
+    now?: Date;
+  }): ReserveLoanResult {
+    const amountUnits = toUnits(params.amount);
+    const createdAtIso = toIsoUtc(params.createdAt);
+    const now = params.now ?? new Date();
+    const dueAtIso = new Date(now.getTime() + params.loanConfig.termDays * DAY_MS).toISOString();
+
+    return this.transaction(() => {
+      const existing = this.sqlite
+        .prepare('SELECT id FROM loans WHERE clod_request_id = ?')
+        .get(params.clodRequestId);
+      if (existing) {
+        return { action: 'skip' };
+      }
+
+      const reject = (reason: string): ReserveLoanResult => {
+        this.sqlite
+          .prepare(
+            `INSERT INTO loans (
+              clod_request_id, clod_owner, principal, remaining_principal, accrued_interest,
+              collateral_required, daily_rate_bps, default_daily_rate_bps, term_days,
+              status, rejection_reason, created_at, disbursed_at, due_at, defaulted_at, closed_at
+            ) VALUES (?, ?, ?, 0, 0, 0, ?, ?, ?, 'rejected', ?, ?, NULL, ?, NULL, ?)`,
+          )
+          .run(
+            params.clodRequestId,
+            params.clodOwner,
+            amountUnits,
+            params.loanConfig.dailyRateBps,
+            params.loanConfig.defaultDailyRateBps,
+            params.loanConfig.termDays,
+            reason,
+            createdAtIso,
+            dueAtIso,
+            now.toISOString(),
+          );
+        return { action: 'rejected', reason };
+      };
+
+      const minUnits = toUnits(params.loanConfig.minAmount);
+      if (amountUnits < minUnits) {
+        return reject(`Below minimum loan amount (${params.loanConfig.minAmount})`);
+      }
+
+      const existingOpen = this.sqlite
+        .prepare(
+          `SELECT id, status FROM loans
+           WHERE clod_owner = ? AND status IN ('pending', 'active', 'defaulted')
+           LIMIT 1`,
+        )
+        .get(params.clodOwner) as { id: number; status: LoanStatus } | undefined;
+      if (existingOpen) {
+        return reject(`Borrower already has an open (${existingOpen.status}) loan`);
+      }
+
+      const depRow = this.sqlite
+        .prepare(
+          `SELECT COALESCE(SUM(remaining_amount), 0) AS total
+           FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0`,
+        )
+        .get(params.clodOwner) as { total: number };
+      const userDepositUnits = Number(depRow.total);
+
+      const uncollateralizedUnits = toUnits(params.loanConfig.uncollateralizedCap);
+      const collateralizedCapUnits = Math.floor(
+        userDepositUnits * params.loanConfig.collateralMultiplier,
+      );
+      const maxUserLoanUnits = Math.max(uncollateralizedUnits, collateralizedCapUnits);
+
+      if (amountUnits > maxUserLoanUnits) {
+        return reject(
+          `Exceeds personal cap of ${fromUnits(maxUserLoanUnits)} (${params.loanConfig.uncollateralizedCap.toLocaleString('en-US')} uncollateralized or ${params.loanConfig.collateralMultiplier}x GoonBank deposits)`,
+        );
+      }
+
+      const collateralRequiredUnits =
+        amountUnits <= uncollateralizedUnits
+          ? 0
+          : Math.ceil(amountUnits / params.loanConfig.collateralMultiplier);
+
+      if (params.liveVaultBalance === null) {
+        return reject('Live vault balance unavailable for loan underwriting');
+      }
+
+      const liveVaultUnits = toUnits(params.liveVaultBalance);
+      const liabRow = this.sqlite
+        .prepare(
+          `SELECT COALESCE(SUM(remaining_amount), 0) AS total
+           FROM deposits
+           WHERE remaining_amount > 0`,
+        )
+        .get() as { total: number };
+      const totalLiabilitiesUnits = Number(liabRow.total);
+
+      const outRow = this.sqlite
+        .prepare(
+          `SELECT COALESCE(SUM(remaining_principal), 0) AS total
+           FROM loans
+           WHERE status IN ('pending', 'active', 'defaulted')`,
+        )
+        .get() as { total: number };
+      const outstandingPrincipalUnits = Number(outRow.total);
+
+      const totalLoanPoolUnits = Math.max(
+        0,
+        liveVaultUnits + outstandingPrincipalUnits - totalLiabilitiesUnits,
+      );
+      const globalCapUnits = Math.floor(totalLoanPoolUnits * params.loanConfig.poolUtilizationCap);
+      const remainingCapUnits = Math.max(0, globalCapUnits - outstandingPrincipalUnits);
+      const freeVaultLiquidityUnits = Math.max(0, liveVaultUnits - totalLiabilitiesUnits);
+      const availableLoanPoolUnits = Math.min(remainingCapUnits, freeVaultLiquidityUnits);
+
+      if (amountUnits > availableLoanPoolUnits) {
+        return reject(
+          `Exceeds global ${Math.round(params.loanConfig.poolUtilizationCap * 100)}% loan pool capacity (available: ${fromUnits(availableLoanPoolUnits)})`,
+        );
+      }
+
+      const insertRes = this.sqlite
+        .prepare(
+          `INSERT INTO loans (
+            clod_request_id, clod_owner, principal, remaining_principal, accrued_interest,
+            collateral_required, daily_rate_bps, default_daily_rate_bps, term_days,
+            status, rejection_reason, created_at, disbursed_at, due_at, defaulted_at, closed_at
+          ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 'pending', NULL, ?, NULL, ?, NULL, NULL)`,
+        )
+        .run(
+          params.clodRequestId,
+          params.clodOwner,
+          amountUnits,
+          amountUnits,
+          collateralRequiredUnits,
+          params.loanConfig.dailyRateBps,
+          params.loanConfig.defaultDailyRateBps,
+          params.loanConfig.termDays,
+          createdAtIso,
+          dueAtIso,
+        );
+
+      return {
+        action: 'reserved',
+        loanId: Number(insertRes.lastInsertRowid),
+        collateralRequired: fromUnits(collateralRequiredUnits),
+      };
+    });
+  }
+
+  public activatePendingLoan(clodRequestId: string, disbursedAt: Date = new Date()): boolean {
+    return this.transaction(() => {
+      const row = this.sqlite
+        .prepare(`SELECT id, term_days, status FROM loans WHERE clod_request_id = ?`)
+        .get(clodRequestId) as { id: number; term_days: number; status: LoanStatus } | undefined;
+      if (!row || row.status !== 'pending') return false;
+
+      const disbursedIso = disbursedAt.toISOString();
+      const dueIso = new Date(disbursedAt.getTime() + Number(row.term_days) * DAY_MS).toISOString();
+      this.sqlite
+        .prepare(
+          `UPDATE loans
+           SET status = 'active', disbursed_at = ?, due_at = ?
+           WHERE id = ?`,
+        )
+        .run(disbursedIso, dueIso, row.id);
+      return true;
+    });
+  }
+
+  public rejectPendingLoan(clodRequestId: string, reason: string, now: Date = new Date()): boolean {
+    const res = this.sqlite
+      .prepare(
+        `UPDATE loans
+         SET status = 'rejected', remaining_principal = 0, accrued_interest = 0,
+             collateral_required = 0, rejection_reason = ?, closed_at = ?
+         WHERE clod_request_id = ? AND status = 'pending'`,
+      )
+      .run(reason, now.toISOString(), clodRequestId);
+    return Number(res.changes) > 0;
+  }
+
+  /**
+   * Transitions any active loan past its 7-day due_at to 'defaulted' and seizes
+   * up to the full owed amount from the borrower's GoonBank deposits atomically.
+   */
+  public processOverdueLoans(now: Date = new Date()): OverdueDefaultResult[] {
+    const nowIso = now.toISOString();
+    return this.transaction(() => {
+      const overdue = this.sqlite
+        .prepare(
+          `SELECT * FROM loans
+           WHERE status = 'active' AND due_at <= ?
+           ORDER BY due_at ASC, id ASC`,
+        )
+        .all(nowIso) as unknown as RawLoanRow[];
+
+      const results: OverdueDefaultResult[] = [];
+
+      for (const loan of overdue) {
+        const remPrincipal = Number(loan.remaining_principal);
+        const accInterest = Number(loan.accrued_interest);
+        const totalOwed = remPrincipal + accInterest;
+
+        // Drain borrower's GoonBank deposits up to totalOwed as collateral seizure.
+        const lots = this.sqlite
+          .prepare(
+            `SELECT id, remaining_amount
+             FROM deposits
+             WHERE clod_owner = ? AND remaining_amount > 0
+             ORDER BY created_at DESC, id DESC`,
+          )
+          .all(loan.clod_owner) as Array<{ id: number; remaining_amount: number }>;
+
+        let needed = totalOwed;
+        let seizedUnits = 0;
+        const updateDepStmt = this.sqlite.prepare(
+          'UPDATE deposits SET remaining_amount = remaining_amount - ? WHERE id = ?',
+        );
+
+        for (const lot of lots) {
+          if (needed <= 0) break;
+          const avail = Number(lot.remaining_amount);
+          const take = Math.min(avail, needed);
+          if (take > 0) {
+            updateDepStmt.run(take, lot.id);
+            seizedUnits += take;
+            needed -= take;
+          }
+        }
+
+        const appliedInterest = Math.min(seizedUnits, accInterest);
+        const appliedPrincipal = seizedUnits - appliedInterest;
+        const newAccInterest = accInterest - appliedInterest;
+        const newRemPrincipal = remPrincipal - appliedPrincipal;
+        const closedByCollateral = newAccInterest + newRemPrincipal === 0;
+
+        if (closedByCollateral) {
+          this.sqlite
+            .prepare(
+              `UPDATE loans
+               SET status = 'repaid', remaining_principal = 0, accrued_interest = 0,
+                   defaulted_at = ?, closed_at = ?
+               WHERE id = ?`,
+            )
+            .run(nowIso, nowIso, loan.id);
+        } else {
+          this.sqlite
+            .prepare(
+              `UPDATE loans
+               SET status = 'defaulted', remaining_principal = ?, accrued_interest = ?,
+                   defaulted_at = ?
+               WHERE id = ?`,
+            )
+            .run(newRemPrincipal, newAccInterest, nowIso, loan.id);
+        }
+
+        if (seizedUnits > 0) {
+          this.sqlite
+            .prepare(
+              `INSERT INTO loan_repayments (
+                loan_id, clod_entry_id, clod_owner, source, amount, applied_interest, applied_principal, created_at
+              ) VALUES (?, NULL, ?, 'collateral_seizure', ?, ?, ?, ?)`,
+            )
+            .run(
+              loan.id,
+              loan.clod_owner,
+              seizedUnits,
+              appliedInterest,
+              appliedPrincipal,
+              nowIso,
+            );
+        }
+
+        results.push({
+          loanId: Number(loan.id),
+          clodOwner: loan.clod_owner,
+          seizedCollateral: fromUnits(seizedUnits),
+          remainingOwed: fromUnits(newAccInterest + newRemPrincipal),
+          closedByCollateral,
+        });
+      }
+
+      return results;
+    });
+  }
+
+  /**
+   * Compounds daily loan interest idempotently per (run_date, loan_id):
+   *  - Active loans (<= 7d): 12% daily compounding
+   *  - Defaulted loans (> 7d): 100% daily compounding until paid off
+   */
+  public executeDailyLoanInterest(
+    runDate: string,
+    now: Date = new Date(),
+  ): {
+    runDate: string;
+    loansAccrued: number;
+    totalInterestAdded: number;
+  } {
+    const executedAtIso = now.toISOString();
+
+    return this.transaction(() => {
+      const openLoans = this.sqlite
+        .prepare(
+          `SELECT * FROM loans
+           WHERE status IN ('active', 'defaulted')
+             AND (remaining_principal + accrued_interest) > 0
+           ORDER BY id ASC`,
+        )
+        .all() as unknown as RawLoanRow[];
+
+      const alreadyRunStmt = this.sqlite.prepare(
+        `SELECT 1 AS found FROM loan_interest_runs WHERE run_date = ? AND loan_id = ?`,
+      );
+      const updateLoanStmt = this.sqlite.prepare(
+        `UPDATE loans SET accrued_interest = accrued_interest + ? WHERE id = ?`,
+      );
+      const insertRunStmt = this.sqlite.prepare(
+        `INSERT INTO loan_interest_runs (run_date, loan_id, rate_bps, interest_added, executed_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      );
+
+      let loansAccrued = 0;
+      let totalInterestAddedUnits = 0;
+
+      for (const loan of openLoans) {
+        if (alreadyRunStmt.get(runDate, loan.id)) continue;
+
+        const baseUnits = Number(loan.remaining_principal) + Number(loan.accrued_interest);
+        if (baseUnits <= 0) continue;
+
+        const rateBps =
+          loan.status === 'defaulted'
+            ? Number(loan.default_daily_rate_bps)
+            : Number(loan.daily_rate_bps);
+        const interestUnits = Math.max(1, Math.round((baseUnits * rateBps) / 10_000));
+
+        updateLoanStmt.run(interestUnits, loan.id);
+        insertRunStmt.run(runDate, loan.id, rateBps, interestUnits, executedAtIso);
+
+        loansAccrued += 1;
+        totalInterestAddedUnits += interestUnits;
+      }
+
+      return {
+        runDate,
+        loansAccrued,
+        totalInterestAdded: fromUnits(totalInterestAddedUnits),
+      };
+    });
+  }
+
+  // ---- Savings Interest Runs ----
 
   public getInterestRun(runDate: string): InterestRunRow | undefined {
-    return this.sqlite
+    const row = this.sqlite
       .prepare('SELECT run_date, total_paid, executed_at FROM interest_runs WHERE run_date = ?')
       .get(runDate) as InterestRunRow | undefined;
+    if (!row) return undefined;
+    return {
+      ...row,
+      total_paid: fromUnits(Number(row.total_paid)),
+    };
   }
 
   public executeDailyInterest(
@@ -505,10 +1247,15 @@ export class GoonBankDB {
 
       const eligibleRows = this.sqlite
         .prepare(
-          `SELECT clod_owner, SUM(remaining_amount) AS eligible_balance
-           FROM deposits
-           WHERE remaining_amount > 0 AND created_at <= ?
-           GROUP BY clod_owner`,
+          `SELECT d.clod_owner, SUM(d.remaining_amount) AS eligible_balance
+           FROM deposits d
+           WHERE d.remaining_amount > 0
+             AND d.created_at <= ?
+             AND NOT EXISTS (
+               SELECT 1 FROM loans l
+               WHERE l.clod_owner = d.clod_owner AND l.status = 'defaulted'
+             )
+           GROUP BY d.clod_owner`,
         )
         .all(cutoffIso) as Array<{ clod_owner: string; eligible_balance: number }>;
 
@@ -518,38 +1265,38 @@ export class GoonBankDB {
         ) VALUES (?, NULL, ?, ?, 'interest', ?)`,
       );
 
-      let totalPaid = 0;
+      let totalPaidUnits = 0;
       const payouts: Array<{ clodOwner: string; eligibleBalance: number; payout: number }> = [];
 
       for (const row of eligibleRows) {
-        const eligibleBalance = Number(row.eligible_balance);
-        const payout = Math.floor(eligibleBalance * 0.01);
-        if (payout <= 0) continue;
+        const eligibleUnits = Number(row.eligible_balance);
+        const payoutUnits = Math.floor(eligibleUnits * 0.01);
+        if (payoutUnits <= 0) continue;
 
-        insertInterestStmt.run(row.clod_owner, payout, payout, cutoffIso);
-        totalPaid += payout;
+        insertInterestStmt.run(row.clod_owner, payoutUnits, payoutUnits, cutoffIso);
+        totalPaidUnits += payoutUnits;
         payouts.push({
           clodOwner: row.clod_owner,
-          eligibleBalance,
-          payout,
+          eligibleBalance: fromUnits(eligibleUnits),
+          payout: fromUnits(payoutUnits),
         });
       }
 
       this.sqlite
         .prepare('INSERT INTO interest_runs (run_date, total_paid, executed_at) VALUES (?, ?, ?)')
-        .run(runDate, totalPaid, executedAtIso);
+        .run(runDate, totalPaidUnits, executedAtIso);
 
       return {
         executed: true,
         runDate,
-        totalPaid,
+        totalPaid: fromUnits(totalPaidUnits),
         accountsPaid: payouts.length,
         payouts,
       };
     });
   }
 
-  // ---- Queries (Bot & Dashboard) ----
+  // ---- Queries (Dashboard & Read-Only API) ----
 
   public getBalanceBreakdown(clodOwner: string, now: Date = new Date()): BalanceBreakdown {
     const cutoffIso = new Date(now.getTime() - LOCKUP_MS).toISOString();
@@ -568,16 +1315,29 @@ export class GoonBankDB {
       locked: number;
     };
 
-    const total = Number(row.total);
-    const eligible = Number(row.eligible);
-    const locked = Number(row.locked);
+    const openLoan = this.getOpenLoanByOwner(clodOwner);
+    const totalUnits = Number(row.total);
+    const eligibleUnits = Number(row.eligible);
+    const lockedUnits = Number(row.locked);
+    const collateralLockedUnits =
+      openLoan?.status === 'defaulted'
+        ? totalUnits
+        : openLoan
+          ? Math.min(totalUnits, toUnits(openLoan.collateralRequired))
+          : 0;
+    const withdrawableUnits = Math.max(0, totalUnits - collateralLockedUnits);
 
     return {
       clodOwner,
-      total,
-      eligible,
-      locked,
-      estimatedDailyInterest: Math.floor(eligible * 0.01),
+      total: fromUnits(totalUnits),
+      eligible: fromUnits(eligibleUnits),
+      locked: fromUnits(lockedUnits),
+      collateralLocked: fromUnits(collateralLockedUnits),
+      withdrawable: fromUnits(withdrawableUnits),
+      estimatedDailyInterest:
+        openLoan?.status === 'defaulted' ? 0 : fromUnits(Math.floor(eligibleUnits * 0.01)),
+      activeLoanOwed: openLoan ? openLoan.totalOwed : 0,
+      activeLoanStatus: openLoan ? openLoan.status : null,
     };
   }
 
@@ -603,13 +1363,27 @@ export class GoonBankDB {
     }>;
 
     return rows.map((row) => {
-      const eligible = Number(row.eligible);
+      const openLoan = this.getOpenLoanByOwner(row.clod_owner);
+      const totalUnits = Number(row.total);
+      const eligibleUnits = Number(row.eligible);
+      const lockedUnits = Number(row.locked);
+      const collateralLockedUnits =
+        openLoan?.status === 'defaulted'
+          ? totalUnits
+          : openLoan
+            ? Math.min(totalUnits, toUnits(openLoan.collateralRequired))
+            : 0;
       return {
         clodOwner: row.clod_owner,
-        total: Number(row.total),
-        eligible,
-        locked: Number(row.locked),
-        estimatedDailyInterest: Math.floor(eligible * 0.01),
+        total: fromUnits(totalUnits),
+        eligible: fromUnits(eligibleUnits),
+        locked: fromUnits(lockedUnits),
+        collateralLocked: fromUnits(collateralLockedUnits),
+        withdrawable: fromUnits(Math.max(0, totalUnits - collateralLockedUnits)),
+        estimatedDailyInterest:
+          openLoan?.status === 'defaulted' ? 0 : fromUnits(Math.floor(eligibleUnits * 0.01)),
+        activeLoanOwed: openLoan ? openLoan.totalOwed : 0,
+        activeLoanStatus: openLoan ? openLoan.status : null,
       };
     });
   }
@@ -639,24 +1413,86 @@ export class GoonBankDB {
     };
 
     return {
-      total: Number(row.total),
-      eligible: Number(row.eligible),
-      locked: Number(row.locked),
+      total: fromUnits(Number(row.total)),
+      eligible: fromUnits(Number(row.eligible)),
+      locked: fromUnits(Number(row.locked)),
       activeAccounts: Number(row.active_accounts),
     };
   }
 
-  public getUserHistory(clodOwner: string, limit = 10): HistoryItem[] {
+  public getLoanPoolMetrics(
+    liveVaultBalance: number | null,
+    poolUtilizationCap: number,
+  ): LoanPoolMetrics {
+    const stats = this.sqlite
+      .prepare(
+        `SELECT
+           COALESCE(SUM(CASE WHEN status IN ('pending', 'active', 'defaulted') THEN remaining_principal ELSE 0 END), 0) AS out_principal,
+           COALESCE(SUM(CASE WHEN status IN ('pending', 'active', 'defaulted') THEN accrued_interest ELSE 0 END), 0) AS out_interest,
+           SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_cnt,
+           SUM(CASE WHEN status = 'defaulted' THEN 1 ELSE 0 END) AS defaulted_cnt,
+           SUM(CASE WHEN status = 'repaid' THEN 1 ELSE 0 END) AS repaid_cnt,
+           SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected_cnt
+         FROM loans`,
+      )
+      .get() as {
+      out_principal: number;
+      out_interest: number;
+      active_cnt: number | null;
+      defaulted_cnt: number | null;
+      repaid_cnt: number | null;
+      rejected_cnt: number | null;
+    };
+
+    const liabRow = this.sqlite
+      .prepare(`SELECT COALESCE(SUM(remaining_amount), 0) AS total FROM deposits WHERE remaining_amount > 0`)
+      .get() as { total: number };
+
+    const outPrincipalUnits = Number(stats.out_principal);
+    const outInterestUnits = Number(stats.out_interest);
+    const liabilitiesUnits = Number(liabRow.total);
+    const liveVaultUnits = liveVaultBalance !== null ? toUnits(liveVaultBalance) : 0;
+
+    const totalLoanPoolUnits =
+      liveVaultBalance !== null
+        ? Math.max(0, liveVaultUnits + outPrincipalUnits - liabilitiesUnits)
+        : 0;
+    const globalCapUnits = Math.floor(totalLoanPoolUnits * poolUtilizationCap);
+    const remainingCapUnits = Math.max(0, globalCapUnits - outPrincipalUnits);
+    const freeLiquidityUnits =
+      liveVaultBalance !== null ? Math.max(0, liveVaultUnits - liabilitiesUnits) : 0;
+    const availableLoanPoolUnits = Math.min(remainingCapUnits, freeLiquidityUnits);
+
+    const utilizationPct =
+      totalLoanPoolUnits > 0 ? Number(((outPrincipalUnits / totalLoanPoolUnits) * 100).toFixed(2)) : 0;
+
+    return {
+      totalLoanPool: fromUnits(totalLoanPoolUnits),
+      globalLoanCap: fromUnits(globalCapUnits),
+      outstandingPrincipal: fromUnits(outPrincipalUnits),
+      outstandingInterest: fromUnits(outInterestUnits),
+      totalOutstanding: fromUnits(outPrincipalUnits + outInterestUnits),
+      availableLoanPool: fromUnits(availableLoanPoolUnits),
+      utilizationPct,
+      activeLoansCount: Number(stats.active_cnt ?? 0),
+      defaultedLoansCount: Number(stats.defaulted_cnt ?? 0),
+      repaidLoansCount: Number(stats.repaid_cnt ?? 0),
+      rejectedLoansCount: Number(stats.rejected_cnt ?? 0),
+    };
+  }
+
+  public getUserHistory(clodOwner: string, limit = 25): HistoryItem[] {
     const rows = this.sqlite
       .prepare(
-        `SELECT type, id, clod_owner, amount, status, created_at FROM (
+        `SELECT type, id, clod_owner, amount, status, created_at, detail FROM (
            SELECT
              source AS type,
              COALESCE(clod_entry_id, 'INT-' || id) AS id,
              clod_owner,
              original_amount AS amount,
              'credited' AS status,
-             created_at
+             created_at,
+             NULL AS detail
            FROM deposits
            WHERE clod_owner = ?
            UNION ALL
@@ -666,43 +1502,69 @@ export class GoonBankDB {
              clod_owner,
              amount,
              status,
-             created_at
+             created_at,
+             NULL AS detail
            FROM withdrawals
+           WHERE clod_owner = ?
+           UNION ALL
+           SELECT
+             'loan' AS type,
+             'LOAN-' || id AS id,
+             clod_owner,
+             principal AS amount,
+             status,
+             created_at,
+             rejection_reason AS detail
+           FROM loans
+           WHERE clod_owner = ?
+           UNION ALL
+           SELECT
+             CASE source WHEN 'collateral_seizure' THEN 'collateral_seizure' ELSE 'loan_repayment' END AS type,
+             COALESCE(clod_entry_id, 'REPAY-' || id) AS id,
+             clod_owner,
+             amount,
+             'completed' AS status,
+             created_at,
+             source AS detail
+           FROM loan_repayments
            WHERE clod_owner = ?
          )
          ORDER BY created_at DESC
          LIMIT ?`,
       )
-      .all(clodOwner, clodOwner, limit) as Array<{
-      type: 'deposit' | 'interest' | 'withdrawal';
+      .all(clodOwner, clodOwner, clodOwner, clodOwner, limit) as Array<{
+      type: HistoryItem['type'];
       id: string;
       clod_owner: string;
       amount: number;
-      status: 'credited' | 'pending' | 'completed' | 'rejected';
+      status: HistoryItem['status'];
       created_at: string;
+      detail: string | null;
     }>;
 
     return rows.map((r) => ({
       type: r.type,
       id: r.id,
       clodOwner: r.clod_owner,
-      amount: Number(r.amount),
+      amount: fromUnits(Number(r.amount)),
       status: r.status,
       createdAt: r.created_at,
+      detail: r.detail,
     }));
   }
 
-  public getRecentActivity(limit = 50): HistoryItem[] {
+  public getRecentActivity(limit = 60): HistoryItem[] {
     const rows = this.sqlite
       .prepare(
-        `SELECT type, id, clod_owner, amount, status, created_at FROM (
+        `SELECT type, id, clod_owner, amount, status, created_at, detail FROM (
            SELECT
              source AS type,
              COALESCE(clod_entry_id, 'INT-' || id) AS id,
              clod_owner,
              original_amount AS amount,
              'credited' AS status,
-             created_at
+             created_at,
+             NULL AS detail
            FROM deposits
            UNION ALL
            SELECT
@@ -711,7 +1573,8 @@ export class GoonBankDB {
              clod_owner,
              amount,
              status,
-             created_at
+             created_at,
+             NULL AS detail
            FROM withdrawals
            UNION ALL
            SELECT
@@ -720,33 +1583,56 @@ export class GoonBankDB {
              clod_owner,
              amount,
              'seeded' AS status,
-             created_at
+             created_at,
+             memo AS detail
            FROM treasury_seeds
+           UNION ALL
+           SELECT
+             'loan' AS type,
+             'LOAN-' || id AS id,
+             clod_owner,
+             principal AS amount,
+             status,
+             created_at,
+             rejection_reason AS detail
+           FROM loans
+           UNION ALL
+           SELECT
+             CASE source WHEN 'collateral_seizure' THEN 'collateral_seizure' ELSE 'loan_repayment' END AS type,
+             COALESCE(clod_entry_id, 'REPAY-' || id) AS id,
+             clod_owner,
+             amount,
+             'completed' AS status,
+             created_at,
+             source AS detail
+           FROM loan_repayments
          )
          ORDER BY created_at DESC
          LIMIT ?`,
       )
       .all(limit) as Array<{
-      type: 'deposit' | 'interest' | 'withdrawal' | 'seed';
+      type: HistoryItem['type'];
       id: string;
       clod_owner: string;
       amount: number;
-      status: 'credited' | 'seeded' | 'pending' | 'completed' | 'rejected';
+      status: HistoryItem['status'];
       created_at: string;
+      detail: string | null;
     }>;
 
     return rows.map((r) => ({
       type: r.type,
       id: r.id,
       clodOwner: r.clod_owner,
-      amount: Number(r.amount),
+      amount: fromUnits(Number(r.amount)),
       status: r.status,
       createdAt: r.created_at,
+      detail: r.detail,
     }));
   }
 
   public getInterestRuns(limit = 30): InterestRunRow[] {
-    return this.sqlite
+    const rows = this.sqlite
       .prepare(
         `SELECT run_date, total_paid, executed_at
          FROM interest_runs
@@ -754,6 +1640,11 @@ export class GoonBankDB {
          LIMIT ?`,
       )
       .all(limit) as unknown as InterestRunRow[];
+
+    return rows.map((r) => ({
+      ...r,
+      total_paid: fromUnits(Number(r.total_paid)),
+    }));
   }
 
   public getSummaryCounters(): {
@@ -792,8 +1683,8 @@ export class GoonBankDB {
       totalWithdrawalsCompleted: Number(wComp.cnt),
       totalWithdrawalsPending: Number(wPend.cnt),
       totalWithdrawalsRejected: Number(wRej.cnt),
-      cumulativeInterestPaid: Number(interest.total),
-      treasurySeededTotal: Number(seeded.total),
+      cumulativeInterestPaid: fromUnits(Number(interest.total)),
+      treasurySeededTotal: fromUnits(Number(seeded.total)),
       linkedUsersCount: Number(users.cnt),
     };
   }

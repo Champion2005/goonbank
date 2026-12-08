@@ -4,6 +4,16 @@ import path from 'node:path';
 export type WithdrawalOrder = 'LIFO' | 'FIFO';
 export type WithdrawalRequestDirection = 'auto' | 'from_bank' | 'to_bank';
 
+export interface LoanConfig {
+  dailyRateBps: number;
+  defaultDailyRateBps: number;
+  termDays: number;
+  uncollateralizedCap: number;
+  collateralMultiplier: number;
+  poolUtilizationCap: number;
+  minAmount: number;
+}
+
 export interface AppConfig {
   clodApiBaseUrl: string;
   clodApiToken: string;
@@ -13,6 +23,7 @@ export interface AppConfig {
   withdrawalOrder: WithdrawalOrder;
   withdrawalRequestDirection: WithdrawalRequestDirection;
   pollIntervalMs: number;
+  loans: LoanConfig;
   dbPath: string;
   port: number;
   host: string;
@@ -44,6 +55,31 @@ function parsePositiveInt(
   return parsed;
 }
 
+function parseNumberInRange(
+  raw: string | undefined,
+  name: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed < min || parsed > max) {
+    throw new Error(`Invalid ${name}: expected number in [${min}, ${max}], got "${raw}"`);
+  }
+  return parsed;
+}
+
+export const DEFAULT_LOAN_CONFIG: LoanConfig = {
+  dailyRateBps: 1200, // 12% daily compounding during 7-day term
+  defaultDailyRateBps: 10000, // 100% daily compounding after 7-day term if unpaid
+  termDays: 7,
+  uncollateralizedCap: 50_000,
+  collateralMultiplier: 10,
+  poolUtilizationCap: 0.75,
+  minAmount: 1,
+};
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (env === process.env) {
     loadDotEnvIfPresent();
@@ -66,7 +102,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('CLOD_API_TOKEN is required when STRICT_CONFIG=true');
   }
 
-  const bankClodOwner = (env.BANK_CLOD_OWNER ?? 'champion').trim();
+  const bankClodOwner = (env.BANK_CLOD_OWNER ?? '673358575506292746').trim();
   if (!bankClodOwner) {
     throw new Error('BANK_CLOD_OWNER must not be empty');
   }
@@ -98,6 +134,58 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const host = (env.HOST ?? '0.0.0.0').trim() || '0.0.0.0';
   const dbPath = (env.DB_PATH ?? '/data/goonbank.db').trim() || '/data/goonbank.db';
 
+  const loans: LoanConfig = {
+    dailyRateBps: parsePositiveInt(
+      env.LOAN_DAILY_RATE_BPS,
+      'LOAN_DAILY_RATE_BPS',
+      DEFAULT_LOAN_CONFIG.dailyRateBps,
+      1,
+      100_000,
+    ),
+    defaultDailyRateBps: parsePositiveInt(
+      env.LOAN_DEFAULT_DAILY_RATE_BPS,
+      'LOAN_DEFAULT_DAILY_RATE_BPS',
+      DEFAULT_LOAN_CONFIG.defaultDailyRateBps,
+      1,
+      100_000,
+    ),
+    termDays: parsePositiveInt(
+      env.LOAN_TERM_DAYS,
+      'LOAN_TERM_DAYS',
+      DEFAULT_LOAN_CONFIG.termDays,
+      1,
+      365,
+    ),
+    uncollateralizedCap: parseNumberInRange(
+      env.LOAN_UNCOLLATERALIZED_CAP,
+      'LOAN_UNCOLLATERALIZED_CAP',
+      DEFAULT_LOAN_CONFIG.uncollateralizedCap,
+      0,
+      1e12,
+    ),
+    collateralMultiplier: parseNumberInRange(
+      env.LOAN_COLLATERAL_MULTIPLIER,
+      'LOAN_COLLATERAL_MULTIPLIER',
+      DEFAULT_LOAN_CONFIG.collateralMultiplier,
+      1,
+      1000,
+    ),
+    poolUtilizationCap: parseNumberInRange(
+      env.LOAN_POOL_UTILIZATION_CAP,
+      'LOAN_POOL_UTILIZATION_CAP',
+      DEFAULT_LOAN_CONFIG.poolUtilizationCap,
+      0.01,
+      1,
+    ),
+    minAmount: parseNumberInRange(
+      env.LOAN_MIN_AMOUNT,
+      'LOAN_MIN_AMOUNT',
+      DEFAULT_LOAN_CONFIG.minAmount,
+      0.01,
+      1e12,
+    ),
+  };
+
   return {
     clodApiBaseUrl,
     clodApiToken,
@@ -107,6 +195,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     withdrawalOrder: rawOrder,
     withdrawalRequestDirection: rawDir,
     pollIntervalMs,
+    loans,
     dbPath,
     port,
     host,
