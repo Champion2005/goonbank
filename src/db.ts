@@ -87,6 +87,32 @@ export interface LoanDetailRecord extends LoanRecord {
   interestHistory: LoanInterestRunRecord[];
 }
 
+export type QueuedActionType = 'withdraw' | 'deposit' | 'repay';
+export type QueuedActionStatus = 'queued' | 'completed' | 'failed' | 'cancelled';
+
+export interface QueuedActionRecord {
+  id: string;
+  clodOwner: string;
+  actionType: QueuedActionType;
+  amount: number;
+  correlationTag: string;
+  withdrawalRequestId: string | null;
+  status: QueuedActionStatus;
+  attempts: number;
+  lastError: string | null;
+  clodEntryId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PersistedVaultSnapshot {
+  vaultBalance: number | null;
+  walletFound: boolean;
+  walletDisplay: string | null;
+  accountUsername: string | null;
+  syncedAt: string | null;
+}
+
 export interface BalanceBreakdown {
   clodOwner: string;
   total: number;
@@ -360,6 +386,33 @@ export class GoonBankDB {
         clod_username TEXT,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS known_owners (
+        clod_owner TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS action_queue (
+        id TEXT PRIMARY KEY,
+        clod_owner TEXT NOT NULL,
+        action_type TEXT NOT NULL CHECK (action_type IN ('withdraw', 'deposit', 'repay')),
+        amount INTEGER NOT NULL,
+        correlation_tag TEXT UNIQUE NOT NULL,
+        withdrawal_request_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('queued', 'completed', 'failed', 'cancelled')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        clod_entry_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_action_queue_status_created
+        ON action_queue (status, created_at ASC);
+
+      CREATE INDEX IF NOT EXISTS idx_action_queue_owner_created
+        ON action_queue (clod_owner, created_at DESC);
     `);
 
     // Schema v2 migration: convert any legacy v1 whole-Clod rows to fixed-point cent units (x100) once.
@@ -466,6 +519,323 @@ export class GoonBankDB {
       .prepare('DELETE FROM user_clod_tokens WHERE discord_id = ?')
       .run(discordId);
     return Number(res.changes) > 0;
+  }
+
+  // ---- Clod Cache Snapshots, Known Owners & Genesis Reset Guard ----
+
+  private setMeta(key: string, value: string): void {
+    this.sqlite
+      .prepare(
+        `INSERT INTO meta (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(key, value);
+  }
+
+  private getMeta(key: string): string | null {
+    const row = this.sqlite
+      .prepare('SELECT value FROM meta WHERE key = ?')
+      .get(key) as { value: string } | undefined;
+    return row ? row.value : null;
+  }
+
+  public saveVaultSnapshot(snapshot: PersistedVaultSnapshot): void {
+    this.transaction(() => {
+      if (snapshot.vaultBalance !== null) {
+        this.setMeta('last_vault_balance_units', String(toUnits(snapshot.vaultBalance)));
+      }
+      this.setMeta('last_vault_found', snapshot.walletFound ? '1' : '0');
+      if (snapshot.walletDisplay) {
+        this.setMeta('last_vault_display', snapshot.walletDisplay);
+      }
+      if (snapshot.accountUsername) {
+        this.setMeta('last_account_username', snapshot.accountUsername);
+      }
+      if (snapshot.syncedAt) {
+        this.setMeta('last_vault_synced_at', snapshot.syncedAt);
+      }
+    });
+  }
+
+  public getVaultSnapshot(): PersistedVaultSnapshot {
+    const rawUnits = this.getMeta('last_vault_balance_units');
+    const walletFound = this.getMeta('last_vault_found') === '1';
+    return {
+      vaultBalance: rawUnits !== null ? fromUnits(Number(rawUnits)) : null,
+      walletFound,
+      walletDisplay: this.getMeta('last_vault_display'),
+      accountUsername: this.getMeta('last_account_username'),
+      syncedAt: this.getMeta('last_vault_synced_at'),
+    };
+  }
+
+  public upsertKnownOwners(
+    entries: Array<{ clodOwner: string; displayName: string }>,
+    now: Date = new Date(),
+  ): void {
+    if (entries.length === 0) return;
+    const nowIso = now.toISOString();
+    this.transaction(() => {
+      const stmt = this.sqlite.prepare(
+        `INSERT INTO known_owners (clod_owner, display_name, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT(clod_owner) DO UPDATE SET
+           display_name = excluded.display_name,
+           updated_at = excluded.updated_at`,
+      );
+      for (const item of entries) {
+        if (item.clodOwner && item.displayName) {
+          stmt.run(item.clodOwner, item.displayName, nowIso);
+        }
+      }
+    });
+  }
+
+  public getKnownOwnersMap(): Map<string, string> {
+    const rows = this.sqlite
+      .prepare('SELECT clod_owner, display_name FROM known_owners')
+      .all() as Array<{ clod_owner: string; display_name: string }>;
+    const map = new Map<string, string>();
+    for (const r of rows) {
+      map.set(r.clod_owner, r.display_name);
+    }
+    return map;
+  }
+
+  /**
+   * Detects if Clod Ledger underwent a genesis reset (max numeric entry ID dropped noticeably below
+   * our previously observed high-water mark).
+   */
+  public checkAndAdvanceMaxEntryId(observedMaxNumericId: number): {
+    genesisResetDetected: boolean;
+    previousMaxId: number;
+  } {
+    if (!Number.isInteger(observedMaxNumericId) || observedMaxNumericId <= 0) {
+      return { genesisResetDetected: false, previousMaxId: 0 };
+    }
+    return this.transaction(() => {
+      const prevRaw = this.getMeta('max_numeric_entry_id');
+      const prev = prevRaw ? Number(prevRaw) : 0;
+      if (prev > 5 && observedMaxNumericId < prev - 2) {
+        return { genesisResetDetected: true, previousMaxId: prev };
+      }
+      if (observedMaxNumericId > prev) {
+        this.setMeta('max_numeric_entry_id', String(observedMaxNumericId));
+      }
+      return { genesisResetDetected: false, previousMaxId: prev };
+    });
+  }
+
+  // ---- Durable Action Outbox Queue ----
+
+  private mapQueuedActionRow(r: {
+    id: string;
+    clod_owner: string;
+    action_type: QueuedActionType;
+    amount: number;
+    correlation_tag: string;
+    withdrawal_request_id: string | null;
+    status: QueuedActionStatus;
+    attempts: number;
+    last_error: string | null;
+    clod_entry_id: string | null;
+    created_at: string;
+    updated_at: string;
+  }): QueuedActionRecord {
+    return {
+      id: r.id,
+      clodOwner: r.clod_owner,
+      actionType: r.action_type,
+      amount: fromUnits(Number(r.amount)),
+      correlationTag: r.correlation_tag,
+      withdrawalRequestId: r.withdrawal_request_id,
+      status: r.status,
+      attempts: Number(r.attempts),
+      lastError: r.last_error,
+      clodEntryId: r.clod_entry_id,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    };
+  }
+
+  public enqueueAction(params: {
+    id: string;
+    clodOwner: string;
+    actionType: QueuedActionType;
+    amount: number;
+    correlationTag: string;
+    withdrawalRequestId?: string | null;
+    lastError?: string | null;
+    now?: Date;
+  }): QueuedActionRecord {
+    const amountUnits = toUnits(params.amount);
+    const nowIso = (params.now ?? new Date()).toISOString();
+    this.sqlite
+      .prepare(
+        `INSERT INTO action_queue (
+          id, clod_owner, action_type, amount, correlation_tag, withdrawal_request_id,
+          status, attempts, last_error, clod_entry_id, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, NULL, ?, ?)`,
+      )
+      .run(
+        params.id,
+        params.clodOwner,
+        params.actionType,
+        amountUnits,
+        params.correlationTag,
+        params.withdrawalRequestId ?? null,
+        params.lastError ?? null,
+        nowIso,
+        nowIso,
+      );
+
+    return {
+      id: params.id,
+      clodOwner: params.clodOwner,
+      actionType: params.actionType,
+      amount: fromUnits(amountUnits),
+      correlationTag: params.correlationTag,
+      withdrawalRequestId: params.withdrawalRequestId ?? null,
+      status: 'queued',
+      attempts: 0,
+      lastError: params.lastError ?? null,
+      clodEntryId: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  public getPendingQueuedActions(): QueuedActionRecord[] {
+    const rows = this.sqlite
+      .prepare(
+        `SELECT * FROM action_queue
+         WHERE status = 'queued'
+         ORDER BY created_at ASC`,
+      )
+      .all() as Array<Parameters<GoonBankDB['mapQueuedActionRow']>[0]>;
+    return rows.map((r) => this.mapQueuedActionRow(r));
+  }
+
+  public getQueuedActions(clodOwner?: string, limit = 25): QueuedActionRecord[] {
+    const rows = clodOwner
+      ? (this.sqlite
+          .prepare(
+            `SELECT * FROM action_queue
+             WHERE clod_owner = ?
+             ORDER BY CASE status WHEN 'queued' THEN 0 ELSE 1 END, created_at DESC
+             LIMIT ?`,
+          )
+          .all(clodOwner, limit) as Array<Parameters<GoonBankDB['mapQueuedActionRow']>[0]>)
+      : (this.sqlite
+          .prepare(
+            `SELECT * FROM action_queue
+             ORDER BY CASE status WHEN 'queued' THEN 0 ELSE 1 END, created_at DESC
+             LIMIT ?`,
+          )
+          .all(limit) as Array<Parameters<GoonBankDB['mapQueuedActionRow']>[0]>);
+    return rows.map((r) => this.mapQueuedActionRow(r));
+  }
+
+  public recordQueuedActionRetry(id: string, lastError: string, now: Date = new Date()): void {
+    this.sqlite
+      .prepare(
+        `UPDATE action_queue
+         SET attempts = attempts + 1, last_error = ?, updated_at = ?
+         WHERE id = ? AND status = 'queued'`,
+      )
+      .run(lastError, now.toISOString(), id);
+  }
+
+  public markQueuedActionCompleted(
+    id: string,
+    clodEntryId: string,
+    now: Date = new Date(),
+  ): boolean {
+    const res = this.sqlite
+      .prepare(
+        `UPDATE action_queue
+         SET status = 'completed', clod_entry_id = ?, last_error = NULL, updated_at = ?
+         WHERE id = ? AND status = 'queued'`,
+      )
+      .run(clodEntryId, now.toISOString(), id);
+    return Number(res.changes) > 0;
+  }
+
+  public markQueuedActionFailed(
+    id: string,
+    reason: string,
+    now: Date = new Date(),
+  ): boolean {
+    const row = this.sqlite
+      .prepare('SELECT id, action_type, withdrawal_request_id, status FROM action_queue WHERE id = ?')
+      .get(id) as
+      | {
+          id: string;
+          action_type: QueuedActionType;
+          withdrawal_request_id: string | null;
+          status: QueuedActionStatus;
+        }
+      | undefined;
+
+    if (!row || row.status !== 'queued') return false;
+
+    this.sqlite
+      .prepare(
+        `UPDATE action_queue
+         SET status = 'failed', last_error = ?, updated_at = ?
+         WHERE id = ? AND status = 'queued'`,
+      )
+      .run(reason, now.toISOString(), id);
+
+    if (row.action_type === 'withdraw' && row.withdrawal_request_id) {
+      this.refundPendingWithdrawal(row.withdrawal_request_id);
+    }
+    return true;
+  }
+
+  public cancelQueuedAction(
+    id: string,
+    clodOwner: string,
+    isAdmin: boolean,
+    now: Date = new Date(),
+  ): { ok: true } | { ok: false; status: number; error: string } {
+    const row = this.sqlite
+      .prepare(
+        'SELECT id, clod_owner, action_type, withdrawal_request_id, status FROM action_queue WHERE id = ?',
+      )
+      .get(id) as
+      | {
+          id: string;
+          clod_owner: string;
+          action_type: QueuedActionType;
+          withdrawal_request_id: string | null;
+          status: QueuedActionStatus;
+        }
+      | undefined;
+
+    if (!row) {
+      return { ok: false, status: 404, error: 'Queued action not found' };
+    }
+    if (!isAdmin && row.clod_owner !== clodOwner) {
+      return { ok: false, status: 403, error: 'Forbidden: cannot cancel another user action' };
+    }
+    if (row.status !== 'queued') {
+      return { ok: false, status: 409, error: `Action is already ${row.status}` };
+    }
+
+    this.sqlite
+      .prepare(
+        `UPDATE action_queue
+         SET status = 'cancelled', updated_at = ?
+         WHERE id = ? AND status = 'queued'`,
+      )
+      .run(now.toISOString(), id);
+
+    if (row.action_type === 'withdraw' && row.withdrawal_request_id) {
+      this.refundPendingWithdrawal(row.withdrawal_request_id);
+    }
+
+    return { ok: true };
   }
 
   // ---- Incoming Entries (Deposits, Treasury Seeds, Loan Repayments & Garnishments) ----

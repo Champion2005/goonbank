@@ -12,6 +12,7 @@ import {
 import { pollDepositsOnce } from '../src/workers/deposits.js';
 import { pollWithdrawalsOnce } from '../src/workers/withdrawals.js';
 import { runDailyInterestOnce } from '../src/workers/interest.js';
+import { drainActionQueueOnce } from '../src/workers/outbox.js';
 
 const silentLogger = {
   info: () => {},
@@ -992,6 +993,173 @@ describe('GoonBank Auth Crypto & Encrypted Clod Token Storage', () => {
 
       assert.equal(db.deleteEncryptedClodToken('12345'), true);
       assert.equal(db.getEncryptedClodToken('12345'), null);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('GoonBank Clod Outage Failsafes (Outbox Queue, Reconciliation, Default Grace Guard)', () => {
+  it('drains queued withdrawals & deposits, reconciles existing correlation tags without double-paying, and supports cancellation refund', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const authCrypto = new AuthCrypto('test-outbox-secret-key-32-bytes');
+      db.insertDepositIfNew({
+        clodOwner: 'alice',
+        clodEntryId: 'dep-init',
+        amount: 1_000,
+        createdAt: '2026-06-10T00:00:00.000Z',
+      });
+      db.saveEncryptedClodToken('alice', authCrypto.encryptSecret('alice-token'), 'alice');
+
+      // 1. Reserve & queue withdrawal A (will be reconciled as ALREADY settled in /entries -> no second send!)
+      const resA = db.reserveWithdrawal({
+        clodRequestId: 'ui-wdr-a',
+        clodOwner: 'alice',
+        amount: 200,
+        order: 'LIFO',
+        createdAt: '2026-06-15T10:00:00.000Z',
+      });
+      assert.equal(resA.action, 'reserved');
+      db.enqueueAction({
+        id: 'act-a',
+        clodOwner: 'alice',
+        actionType: 'withdraw',
+        amount: 200,
+        correlationTag: 'gb:aaaa1111',
+        withdrawalRequestId: 'ui-wdr-a',
+      });
+
+      // 2. Reserve & queue withdrawal B (will be cancelled by user before drain -> balance restored!)
+      const resB = db.reserveWithdrawal({
+        clodRequestId: 'ui-wdr-b',
+        clodOwner: 'alice',
+        amount: 300,
+        order: 'LIFO',
+        createdAt: '2026-06-15T10:01:00.000Z',
+      });
+      assert.equal(resB.action, 'reserved');
+      db.enqueueAction({
+        id: 'act-b',
+        clodOwner: 'alice',
+        actionType: 'withdraw',
+        amount: 300,
+        correlationTag: 'gb:bbbb2222',
+        withdrawalRequestId: 'ui-wdr-b',
+      });
+      assert.equal(db.getBalanceBreakdown('alice').total, 500);
+      const cancelRes = db.cancelQueuedAction('act-b', 'alice', false);
+      assert.equal(cancelRes.ok, true);
+      assert.equal(db.getBalanceBreakdown('alice').total, 800); // 300 refunded!
+
+      // 3. Queue deposit C (will be executed via user's encrypted token on drain)
+      db.enqueueAction({
+        id: 'act-c',
+        clodOwner: 'alice',
+        actionType: 'deposit',
+        amount: 250,
+        correlationTag: 'gb:cccc3333',
+      });
+
+      let bankSendCalls = 0;
+      let userSendCalls = 0;
+
+      const bankClod = createMockClod({
+        async getEntries() {
+          // Entry for act-a ALREADY landed on Clod prior to timeout!
+          return [
+            {
+              id: 500,
+              ts: '2026-06-15T10:00:05.000Z',
+              from: { name: 'goonbank', owner: 'champion' },
+              to: { name: 'wallet', owner: 'alice' },
+              amount: 200,
+              memo: 'GoonBank withdrawal [gb:aaaa1111]',
+            },
+          ];
+        },
+        async send() {
+          bankSendCalls += 1;
+          throw new Error('bank send must not fire for already-reconciled act-a');
+        },
+      });
+
+      const userClod = createMockClod({
+        async send(params) {
+          userSendCalls += 1;
+          assert.equal(params.amount, 250);
+          return { entry: 501, from_balance: 500, to_balance: 1_250 };
+        },
+      });
+
+      const drain = await drainActionQueueOnce({
+        db,
+        clod: bankClod,
+        authCrypto,
+        config: {
+          clodApiBaseUrl: 'https://clod.boratto.ca',
+          bankClodOwner: 'champion',
+          bankWalletName: 'goonbank',
+        },
+        createUserClod: () => userClod,
+        logger: silentLogger,
+      });
+
+      assert.equal(drain.reconciled, 1);
+      assert.equal(drain.completed, 1);
+      assert.equal(bankSendCalls, 0);
+      assert.equal(userSendCalls, 1);
+      assert.equal(db.getPendingQueuedActions().length, 0);
+      // 1000 - 200 (act-a) + 250 (act-c) = 1050!
+      assert.equal(db.getBalanceBreakdown('alice').total, 1_050);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('defers 7-day loan default transitions while Clod outage grace window is active', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const start = new Date('2026-06-01T12:00:00.000Z');
+      db.insertDepositIfNew({
+        clodOwner: 'alice',
+        clodEntryId: 'dep-1',
+        amount: 10_000,
+        createdAt: '2026-05-25T00:00:00.000Z',
+      });
+      db.underwriteAndReserveLoan({
+        clodRequestId: 'loan-grace-1',
+        clodOwner: 'alice',
+        amount: 50_000,
+        liveVaultBalance: 2_010_000,
+        loanConfig: {
+          dailyRateBps: 1200,
+          defaultDailyRateBps: 10000,
+          termDays: 7,
+          uncollateralizedCap: 50_000,
+          collateralMultiplier: 10,
+          poolUtilizationCap: 0.75,
+          minAmount: 1,
+        },
+        createdAt: start,
+        now: start,
+      });
+      db.activatePendingLoan('loan-grace-1', start);
+
+      // Day 8 (past 7d deadline), but Clod is in an outage grace window -> MUST NOT default yet!
+      const clodDown = createMockClod({
+        isOutageGraceActive: () => true,
+      });
+      const resGrace = await runDailyInterestOnce({
+        db,
+        clod: clodDown,
+        config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
+        now: new Date('2026-06-09T04:00:00.000Z'),
+        logger: silentLogger,
+      });
+      assert.equal(resGrace.loansDefaulted, 0);
+      assert.equal(db.getOpenLoanByOwner('alice')?.status, 'active');
+      assert.equal(db.getBalanceBreakdown('alice').total, 10_100); // Deposits untouched!
     } finally {
       db.close();
     }

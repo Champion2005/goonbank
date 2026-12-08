@@ -1,0 +1,286 @@
+import type { AppConfig } from '../config.js';
+import {
+  ClodClient,
+  isTransientClodError,
+  type ClodClientLike,
+} from '../clod.js';
+import type { GoonBankDB, PersistedVaultSnapshot } from '../db.js';
+import type { AuthCrypto } from '../web/auth.js';
+import type { PollerHandle, WorkerStatus } from './deposits.js';
+
+export function extractClodEntryId(entryField: unknown): string {
+  if (typeof entryField === 'object' && entryField !== null && 'id' in entryField) {
+    return String((entryField as { id: unknown }).id);
+  }
+  return String(entryField);
+}
+
+export interface OutboxDrainResult {
+  checked: number;
+  completed: number;
+  reconciled: number;
+  failed: number;
+  stillQueued: number;
+}
+
+export async function syncVaultSnapshotOnce(deps: {
+  db: GoonBankDB;
+  clod: ClodClientLike;
+  config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'>;
+  accountUsername?: string | null;
+}): Promise<PersistedVaultSnapshot> {
+  const { db, clod, config, accountUsername = null } = deps;
+  const wallets = await clod.getWallets();
+  const now = new Date();
+
+  const ownersToSave: Array<{ clodOwner: string; displayName: string }> = [];
+  const primaryDisplay = new Map<string, string>();
+  for (const w of wallets) {
+    if (w.owner && w.display) {
+      if (w.name.toLowerCase() === 'wallet' || !primaryDisplay.has(w.owner)) {
+        primaryDisplay.set(w.owner, w.display);
+      }
+    }
+  }
+  for (const [clodOwner, displayName] of primaryDisplay.entries()) {
+    ownersToSave.push({ clodOwner, displayName });
+  }
+  db.upsertKnownOwners(ownersToSave, now);
+
+  const ownerLower = config.bankClodOwner.toLowerCase();
+  const nameLower = config.bankWalletName.toLowerCase();
+  const displayTarget = `${nameLower}@${ownerLower}`;
+  const bankWallet =
+    wallets.find(
+      (w) =>
+        (w.owner.toLowerCase() === ownerLower && w.name.toLowerCase() === nameLower) ||
+        (typeof w.display === 'string' && w.display.toLowerCase() === displayTarget),
+    ) ?? null;
+
+  const resolvedUser = accountUsername ?? primaryDisplay.get(config.bankClodOwner) ?? null;
+  const snapshot: PersistedVaultSnapshot = {
+    vaultBalance: bankWallet ? bankWallet.balance : null,
+    walletFound: Boolean(bankWallet),
+    walletDisplay: `${config.bankWalletName}@${resolvedUser ?? bankWallet?.display ?? config.bankClodOwner}`,
+    accountUsername: resolvedUser,
+    syncedAt: now.toISOString(),
+  };
+
+  db.saveVaultSnapshot(snapshot);
+  return snapshot;
+}
+
+export async function drainActionQueueOnce(deps: {
+  db: GoonBankDB;
+  clod: ClodClientLike;
+  authCrypto: AuthCrypto;
+  config: Pick<AppConfig, 'clodApiBaseUrl' | 'bankClodOwner' | 'bankWalletName'>;
+  createUserClod?: (token: string) => ClodClientLike;
+  now?: Date;
+  logger?: Pick<Console, 'info' | 'warn' | 'error'>;
+}): Promise<OutboxDrainResult> {
+  const {
+    db,
+    clod,
+    authCrypto,
+    config,
+    createUserClod = (token) => new ClodClient({ baseUrl: config.clodApiBaseUrl, token }),
+    now = new Date(),
+    logger = console,
+  } = deps;
+
+  const pending = db.getPendingQueuedActions();
+  if (pending.length === 0) {
+    return { checked: 0, completed: 0, reconciled: 0, failed: 0, stillQueued: 0 };
+  }
+
+  // Reconcile against live /entries FIRST so a previous timeout never causes a double transfer.
+  const entries = await clod.getEntries();
+
+  let completed = 0;
+  let reconciled = 0;
+  let failed = 0;
+  let stillQueued = 0;
+
+  for (let i = 0; i < pending.length; i++) {
+    const action = pending[i]!;
+    const tagMarker = `[${action.correlationTag}]`;
+
+    const existingEntry = entries.find(
+      (e) => typeof e.memo === 'string' && e.memo.includes(tagMarker),
+    );
+    if (existingEntry) {
+      const entryId = String(existingEntry.id);
+      if (action.actionType === 'withdraw' && action.withdrawalRequestId) {
+        db.markWithdrawalCompleted(action.withdrawalRequestId);
+      } else {
+        db.ingestIncomingTransfer({
+          clodOwner: action.clodOwner,
+          clodEntryId: entryId,
+          amount: action.amount,
+          isRepaymentMemo: action.actionType === 'repay',
+          createdAt: existingEntry.ts,
+        });
+      }
+      db.markQueuedActionCompleted(action.id, entryId, now);
+      reconciled += 1;
+      logger.info(
+        `[outbox] Reconciled queued ${action.actionType} id=${action.id} via existing entry=${entryId}`,
+      );
+      continue;
+    }
+
+    try {
+      if (action.actionType === 'withdraw') {
+        const transfer = await clod.send({
+          from: { name: config.bankWalletName, owner: config.bankClodOwner },
+          to: { name: 'wallet', owner: action.clodOwner },
+          amount: action.amount,
+          memo: `GoonBank withdrawal ${tagMarker}`,
+        });
+        const entryId = extractClodEntryId(transfer.entry);
+        if (action.withdrawalRequestId) {
+          db.markWithdrawalCompleted(action.withdrawalRequestId);
+        }
+        db.markQueuedActionCompleted(action.id, entryId, now);
+        completed += 1;
+        logger.info(
+          `[outbox] Completed queued withdrawal id=${action.id} user=${action.clodOwner} amount=${action.amount} entry=${entryId}`,
+        );
+      } else {
+        const stored = db.getEncryptedClodToken(action.clodOwner);
+        if (!stored) {
+          db.markQueuedActionFailed(
+            action.id,
+            'Personal Clod token was removed before queued action ran',
+            now,
+          );
+          failed += 1;
+          continue;
+        }
+        const rawToken = authCrypto.decryptSecret(stored.encryptedToken);
+        if (!rawToken) {
+          db.markQueuedActionFailed(action.id, 'Saved Clod token could not be decrypted', now);
+          failed += 1;
+          continue;
+        }
+        const userClod = createUserClod(rawToken);
+        const transfer = await userClod.send({
+          from: { name: 'wallet', owner: action.clodOwner },
+          to: { name: config.bankWalletName, owner: config.bankClodOwner },
+          amount: action.amount,
+          memo: `${action.actionType === 'repay' ? 'REPAY' : 'deposit'} ${tagMarker}`,
+        });
+        const entryId = extractClodEntryId(transfer.entry);
+        db.ingestIncomingTransfer({
+          clodOwner: action.clodOwner,
+          clodEntryId: entryId,
+          amount: action.amount,
+          isRepaymentMemo: action.actionType === 'repay',
+          createdAt: now,
+        });
+        db.markQueuedActionCompleted(action.id, entryId, now);
+        completed += 1;
+        logger.info(
+          `[outbox] Completed queued ${action.actionType} id=${action.id} user=${action.clodOwner} amount=${action.amount} entry=${entryId}`,
+        );
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (isTransientClodError(error)) {
+        db.recordQueuedActionRetry(action.id, msg, now);
+        stillQueued += pending.length - i;
+        logger.warn(`[outbox] Transient Clod error on id=${action.id} (will retry): ${msg}`);
+        break;
+      } else {
+        db.markQueuedActionFailed(action.id, msg, now);
+        failed += 1;
+        logger.warn(`[outbox] Definitive failure on queued ${action.actionType} id=${action.id}: ${msg}`);
+      }
+    }
+  }
+
+  return {
+    checked: pending.length,
+    completed,
+    reconciled,
+    failed,
+    stillQueued,
+  };
+}
+
+export function startOutboxAndVaultSyncWorker(deps: {
+  db: GoonBankDB;
+  clod: ClodClientLike;
+  authCrypto: AuthCrypto;
+  config: AppConfig;
+  getAccountUsername: () => string | null;
+  logger?: Pick<Console, 'info' | 'warn' | 'error'>;
+}): PollerHandle {
+  const { db, clod, authCrypto, config, getAccountUsername, logger = console } = deps;
+  let inFlight = false;
+  let stopped = false;
+
+  const status: WorkerStatus = {
+    running: true,
+    lastRunAt: null,
+    lastSuccessAt: null,
+    lastError: null,
+    processedTotal: 0,
+  };
+
+  const tick = async (): Promise<void> => {
+    if (inFlight || stopped) return;
+    inFlight = true;
+    status.lastRunAt = new Date().toISOString();
+    try {
+      await syncVaultSnapshotOnce({
+        db,
+        clod,
+        config,
+        accountUsername: getAccountUsername(),
+      });
+      const drain = await drainActionQueueOnce({ db, clod, authCrypto, config, logger });
+      if (drain.completed > 0 || drain.reconciled > 0) {
+        await syncVaultSnapshotOnce({
+          db,
+          clod,
+          config,
+          accountUsername: getAccountUsername(),
+        }).catch(() => {});
+      }
+      status.lastSuccessAt = new Date().toISOString();
+      status.lastError = null;
+      status.processedTotal += drain.completed + drain.reconciled;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      status.lastError = msg;
+      // Avoid noisy repeated logs while circuit is already open.
+      if (!msg.includes('circuit open')) {
+        logger.error(`[sync] Background vault/outbox sync failed: ${msg}`);
+      }
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  void tick();
+  const timer = setInterval(() => {
+    void tick();
+  }, config.pollIntervalMs);
+  timer.unref?.();
+
+  return {
+    stop() {
+      stopped = true;
+      status.running = false;
+      clearInterval(timer);
+    },
+    getStatus() {
+      return { ...status };
+    },
+    async triggerNow() {
+      await tick();
+    },
+  };
+}

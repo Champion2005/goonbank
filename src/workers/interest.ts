@@ -37,15 +37,20 @@ export interface InterestSchedulerHandle {
 export async function runDailyInterestOnce(deps: {
   db: GoonBankDB;
   clod?: ClodClientLike | null;
-  config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'>;
+  config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'> & { defaultOutageGraceMs?: number };
   now?: Date;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }): Promise<InterestJobResult> {
   const { db, clod = null, config, now = new Date(), logger = console } = deps;
   const runDate = getNewYorkDateString(now);
+  const graceMs = config.defaultOutageGraceMs ?? 30 * 60 * 1000;
+  const outageGraceActive = clod?.isOutageGraceActive?.(graceMs, now) ?? false;
 
-  // 1. Flip any overdue active loans (> 7d) to 'defaulted' and seize their GoonBank collateral first.
-  const defaults = db.processOverdueLoans(now);
+  // 1. Flip overdue active loans (> 7d) to 'defaulted' unless Clod is in an outage grace window.
+  const defaults = outageGraceActive ? [] : db.processOverdueLoans(now);
+  if (outageGraceActive) {
+    logger.info('[interest] Outage grace window active — deferring 7d loan default transitions.');
+  }
   for (const d of defaults) {
     logger.warn(
       `[interest] Defaulted overdue loan #${d.loanId} (${d.clodOwner}): seized=${d.seizedCollateral}, remainingOwed=${d.remainingOwed}`,

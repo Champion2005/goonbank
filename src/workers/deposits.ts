@@ -12,6 +12,7 @@ export interface DepositPollResult {
   repaymentsAmount: number;
   garnishments: number;
   garnishmentsAmount: number;
+  genesisResetDetected?: boolean;
 }
 
 export interface WorkerStatus {
@@ -52,21 +53,56 @@ export function isRepaymentMemo(memo?: string | null): boolean {
 export async function pollDepositsOnce(deps: {
   db: GoonBankDB;
   clod: ClodClientLike;
-  config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'> & { treasuryOwners?: string[] };
+  config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'> & {
+    treasuryOwners?: string[];
+    defaultOutageGraceMs?: number;
+  };
   now?: Date;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }): Promise<DepositPollResult> {
   const { db, clod, config, now = new Date(), logger = console } = deps;
+  const graceMs = config.defaultOutageGraceMs ?? 30 * 60 * 1000;
+  const outageGraceActive = clod.isOutageGraceActive?.(graceMs, now) ?? false;
 
-  // Ensure any overdue loans flip to 'defaulted' before routing incoming deposits (so auto-garnishment triggers immediately).
-  const defaulted = db.processOverdueLoans(now);
-  for (const d of defaulted) {
-    logger.warn(
-      `[loans] Loan #${d.loanId} (${d.clodOwner}) defaulted past 7d deadline: seized=${d.seizedCollateral}, remainingOwed=${d.remainingOwed}`,
-    );
+  // Ensure any overdue loans flip to 'defaulted' before routing incoming deposits,
+  // unless Clod is in an outage / post-outage recovery grace window.
+  if (!outageGraceActive) {
+    const defaulted = db.processOverdueLoans(now);
+    for (const d of defaulted) {
+      logger.warn(
+        `[loans] Loan #${d.loanId} (${d.clodOwner}) defaulted past 7d deadline: seized=${d.seizedCollateral}, remainingOwed=${d.remainingOwed}`,
+      );
+    }
   }
 
   const entries = await clod.getEntries();
+
+  // Genesis reset guard: pause ingestion if Clod's max numeric entry ID suddenly dropped.
+  let maxNumericId = 0;
+  for (const e of entries) {
+    const num = typeof e.id === 'number' ? e.id : /^\d+$/.test(String(e.id)) ? Number(e.id) : 0;
+    if (num > maxNumericId) maxNumericId = num;
+  }
+  if (maxNumericId > 0) {
+    const guard = db.checkAndAdvanceMaxEntryId(maxNumericId);
+    if (guard.genesisResetDetected) {
+      logger.warn(
+        `[deposits] GENESIS RESET DETECTED: Clod max entry id (${maxNumericId}) dropped below previous high-water mark (${guard.previousMaxId}) — pausing deposit ingestion until ledger reset.`,
+      );
+      return {
+        checked: entries.length,
+        ingested: 0,
+        ingestedAmount: 0,
+        seeded: 0,
+        seededAmount: 0,
+        repayments: 0,
+        repaymentsAmount: 0,
+        garnishments: 0,
+        garnishmentsAmount: 0,
+        genesisResetDetected: true,
+      };
+    }
+  }
 
   let ingested = 0;
   let ingestedAmount = 0;
@@ -205,7 +241,9 @@ export function startDepositPoller(deps: {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       status.lastError = message;
-      logger.error(`[deposits] Poll failed: ${message}`);
+      if (!message.includes('circuit open')) {
+        logger.error(`[deposits] Poll failed: ${message}`);
+      }
     } finally {
       inFlight = false;
     }

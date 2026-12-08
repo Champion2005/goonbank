@@ -4,6 +4,8 @@ import { GoonBankDB } from './db.js';
 import { startDepositPoller, type PollerHandle } from './workers/deposits.js';
 import { startWithdrawalPoller } from './workers/withdrawals.js';
 import { startInterestScheduler, type InterestSchedulerHandle } from './workers/interest.js';
+import { startOutboxAndVaultSyncWorker } from './workers/outbox.js';
+import { createAuthCrypto } from './web/auth.js';
 import { startWebServer, type WebServerHandle } from './web/server.js';
 
 async function main(): Promise<void> {
@@ -13,6 +15,7 @@ async function main(): Promise<void> {
   );
 
   const db = new GoonBankDB(config.dbPath);
+  const authCrypto = createAuthCrypto(db, config.discord.sessionSecret);
   const clod = config.clodApiToken
     ? new ClodClient({
         baseUrl: config.clodApiBaseUrl,
@@ -20,19 +23,22 @@ async function main(): Promise<void> {
       })
     : null;
 
-  let initialClodAccount: string | null = null;
+  let initialClodAccount: string | null = db.getVaultSnapshot().accountUsername;
   let depositPoller: PollerHandle | null = null;
   let withdrawalPoller: PollerHandle | null = null;
+  let outboxSyncWorker: PollerHandle | null = null;
   let interestScheduler: InterestSchedulerHandle | null = null;
   let webHandle: WebServerHandle | null = null;
 
-  // Start read-only dashboard immediately so health checks pass even while connecting to external APIs.
+  // Start dashboard immediately (non-blocking — reads from SQLite cache even if Clod is down).
   webHandle = await startWebServer({
     db,
     clod,
+    authCrypto,
     config,
     getDepositWorker: () => depositPoller,
     getWithdrawalWorker: () => withdrawalPoller,
+    getOutboxWorker: () => outboxSyncWorker,
     getInterestScheduler: () => interestScheduler,
     getInitialClodAccount: () => initialClodAccount,
   });
@@ -41,7 +47,14 @@ async function main(): Promise<void> {
   interestScheduler = startInterestScheduler({ db, clod, config });
 
   if (clod) {
-    // Startup sanity check: GET /me and GET /wallets on Clod, logging live GoonBank balance.
+    // Immediate catch-up sync whenever Clod recovers from a circuit-open outage.
+    clod.onRecover(() => {
+      void outboxSyncWorker?.triggerNow();
+      void depositPoller?.triggerNow();
+      void withdrawalPoller?.triggerNow();
+    });
+
+    // Startup sanity check (non-fatal if Clod is temporarily down during boot).
     try {
       const me = await clod.getMe();
       initialClodAccount = me.username;
@@ -55,15 +68,14 @@ async function main(): Promise<void> {
       );
       if (bankWallet) {
         console.info(
-          `[clod] Live ${bankWallet.owner}/${bankWallet.name} vault balance: ${bankWallet.balance.toLocaleString('en-US')}`,
+          `[clod] Live ${bankWallet.name}@${bankWallet.owner} vault balance: ${bankWallet.balance.toLocaleString('en-US')}`,
         );
       } else {
         console.warn(
-          `[clod] Wallet ${config.bankClodOwner}/${config.bankWalletName} not found among ${wallets.length} returned wallet(s): ${wallets.map((w) => `${w.owner}/${w.name}`).join(', ') || '(none)'}`,
+          `[clod] Wallet ${config.bankWalletName}@${config.bankClodOwner} not found among ${wallets.length} returned wallet(s).`,
         );
       }
 
-      // Inspect sample pending request direction if any open requests exist on startup.
       try {
         const openRequests = await clod.getRequests();
         if (openRequests.length > 0) {
@@ -71,23 +83,30 @@ async function main(): Promise<void> {
           const from = normalizeWalletRef(sample.from);
           const to = normalizeWalletRef(sample.to);
           console.info(
-            `[clod] Open requests on startup: ${openRequests.length} (sample id=${sample.id} from=${from.owner}/${from.name} to=${to.owner}/${to.name} amount=${sample.amount})`,
+            `[clod] Open requests on startup: ${openRequests.length} (sample id=${sample.id} from=${from.name}@${from.owner} to=${to.name}@${to.owner} amount=${sample.amount})`,
           );
         }
       } catch {
-        // Non-fatal on startup; withdrawal poller will log if /requests fails.
+        // Non-fatal on startup.
       }
     } catch (error) {
-      console.error(
-        `[clod] Startup sanity check failed: ${error instanceof Error ? error.message : String(error)}`,
+      console.warn(
+        `[clod] Startup sanity check failed (will retry automatically via background sync): ${error instanceof Error ? error.message : String(error)}`,
       );
     }
 
+    outboxSyncWorker = startOutboxAndVaultSyncWorker({
+      db,
+      clod,
+      authCrypto,
+      config,
+      getAccountUsername: () => initialClodAccount,
+    });
     depositPoller = startDepositPoller({ db, clod, config });
     withdrawalPoller = startWithdrawalPoller({ db, clod, config });
   } else {
     console.warn(
-      '[goonbank] CLOD_API_TOKEN is not set — deposit and withdrawal pollers are paused until configured.',
+      '[goonbank] CLOD_API_TOKEN is not set — deposit, withdrawal, and outbox workers are paused until configured.',
     );
   }
 
@@ -97,6 +116,7 @@ async function main(): Promise<void> {
     shuttingDown = true;
     console.info(`[goonbank] Received ${signal} — shutting down gracefully...`);
 
+    outboxSyncWorker?.stop();
     depositPoller?.stop();
     withdrawalPoller?.stop();
     interestScheduler?.stop();

@@ -86,7 +86,7 @@ export function createAuthCrypto(db: GoonBankDB, configuredSecret: string | null
 }
 
 export function isDiscordOAuthEnabled(discord: DiscordOAuthConfig): boolean {
-  return Boolean(discord.clientId && discord.clientSecret && discord.requiredGuildId);
+  return Boolean(discord.clientId && discord.clientSecret && discord.requiredGuildIds.length > 0);
 }
 
 export function parseCookies(req: http.IncomingMessage): Record<string, string> {
@@ -250,7 +250,8 @@ export async function exchangeDiscordCodeAndVerifyGuild(
   };
   const guilds = (await guildsRes.json()) as Array<{ id: string }>;
 
-  const isMember = Array.isArray(guilds) && guilds.some((g) => g.id === discord.requiredGuildId);
+  const isMember =
+    Array.isArray(guilds) && guilds.some((g) => discord.requiredGuildIds.includes(g.id));
   if (!isMember) {
     return { ok: false, reason: 'not_in_server' };
   }

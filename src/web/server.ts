@@ -1,11 +1,17 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AppConfig } from '../config.js';
-import { ClodApiError, ClodClient, type ClodClientLike } from '../clod.js';
+import {
+  ClodClient,
+  isTransientClodError,
+  type ClodCircuitState,
+  type ClodClientLike,
+} from '../clod.js';
 import type { GoonBankDB } from '../db.js';
 import { toUnits } from '../money.js';
 import type { PollerHandle, WorkerStatus } from '../workers/deposits.js';
 import type { InterestSchedulerHandle } from '../workers/interest.js';
+import { extractClodEntryId, syncVaultSnapshotOnce } from '../workers/outbox.js';
 import {
   buildCookie,
   buildDiscordAuthorizeUrl,
@@ -18,6 +24,7 @@ import {
   readSessionFromRequest,
   SESSION_COOKIE_NAME,
   verifyOAuthState,
+  type AuthCrypto,
   type AuthSession,
 } from './auth.js';
 import { renderDashboardHtml } from './dashboard.js';
@@ -25,6 +32,8 @@ import { renderDashboardHtml } from './dashboard.js';
 export interface VaultStateSnapshot {
   configured: boolean;
   connected: boolean;
+  circuitState: ClodCircuitState;
+  outageGraceActive: boolean;
   walletFound: boolean;
   walletDisplay: string | null;
   accountUsername: string | null;
@@ -36,9 +45,11 @@ export interface VaultStateSnapshot {
 export interface WebServerDeps {
   db: GoonBankDB;
   clod: ClodClientLike | null;
+  authCrypto?: AuthCrypto;
   config: AppConfig;
   getDepositWorker: () => PollerHandle | null;
   getWithdrawalWorker: () => PollerHandle | null;
+  getOutboxWorker?: () => PollerHandle | null;
   getInterestScheduler: () => InterestSchedulerHandle | null;
   getInitialClodAccount: () => string | null;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
@@ -108,17 +119,8 @@ async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, u
   return parsed as Record<string, unknown>;
 }
 
-function extractEntryId(entryField: unknown): string {
-  if (typeof entryField === 'object' && entryField !== null && 'id' in entryField) {
-    return String((entryField as { id: unknown }).id);
-  }
-  return String(entryField);
-}
-
-function isDefinitiveClientFailure(error: unknown): boolean {
-  if (!(error instanceof ClodApiError)) return false;
-  if (error.isNetworkError || error.isTimeout) return false;
-  return error.status >= 400 && error.status < 500;
+function makeCorrelationTag(): string {
+  return `gb:${crypto.randomBytes(4).toString('hex')}`;
 }
 
 export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
@@ -128,6 +130,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     config,
     getDepositWorker,
     getWithdrawalWorker,
+    getOutboxWorker = () => null,
     getInterestScheduler,
     getInitialClodAccount,
     logger = console,
@@ -135,28 +138,20 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
   const dashboardHtml = renderDashboardHtml();
   const startedAtMs = Date.now();
-  const authCrypto = createAuthCrypto(db, config.discord.sessionSecret);
+  const authCrypto = deps.authCrypto ?? createAuthCrypto(db, config.discord.sessionSecret);
   const oauthEnabled = isDiscordOAuthEnabled(config.discord);
 
-  const VAULT_CACHE_TTL_MS = 5_000;
-  let cachedVault: VaultStateSnapshot = {
-    configured: Boolean(clod),
-    connected: false,
-    walletFound: false,
-    walletDisplay: null,
-    accountUsername: getInitialClodAccount(),
-    vaultBalance: null,
-    lastFetchedAt: null,
-    lastError: null,
-  };
-  let ownerDisplayMap = new Map<string, string>();
-  let lastVaultFetchMs = 0;
-
-  async function getLiveVaultState(forceRefresh = false): Promise<VaultStateSnapshot> {
+  /**
+   * Non-blocking snapshot reader: reads persisted SQLite vault snapshot + live circuit health
+   * in <1ms so HTTP requests NEVER hang when clod.boratto.ca is throwing 502s or timing out.
+   */
+  function getNonBlockingVaultState(now: Date = new Date()): VaultStateSnapshot {
     if (!clod) {
       return {
         configured: false,
         connected: false,
+        circuitState: 'closed',
+        outageGraceActive: false,
         walletFound: false,
         walletDisplay: null,
         accountUsername: null,
@@ -166,62 +161,54 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
       };
     }
 
-    const nowMs = Date.now();
-    if (!forceRefresh && nowMs - lastVaultFetchMs < VAULT_CACHE_TTL_MS && cachedVault.lastFetchedAt) {
-      return cachedVault;
+    const persisted = db.getVaultSnapshot();
+    const health = clod.getHealth?.() ?? {
+      circuitState: 'closed' as ClodCircuitState,
+      consecutiveFailures: 0,
+      lastSuccessAt: persisted.syncedAt,
+      lastFailureAt: null,
+      lastError: null,
+      nextProbeAt: null,
+      recoveredAt: null,
+    };
+    const outageGraceActive =
+      clod.isOutageGraceActive?.(config.defaultOutageGraceMs, now) ?? false;
+    const isConnected = health.circuitState === 'closed' && health.consecutiveFailures === 0 && Boolean(persisted.syncedAt || health.lastSuccessAt);
+
+    return {
+      configured: true,
+      connected: isConnected,
+      circuitState: health.circuitState,
+      outageGraceActive,
+      walletFound: persisted.walletFound,
+      walletDisplay:
+        persisted.walletDisplay ??
+        `${config.bankWalletName}@${getInitialClodAccount() ?? persisted.accountUsername ?? config.bankClodOwner}`,
+      accountUsername: getInitialClodAccount() ?? persisted.accountUsername,
+      vaultBalance: persisted.vaultBalance,
+      lastFetchedAt: persisted.syncedAt ?? health.lastSuccessAt,
+      lastError: health.lastError,
+    };
+  }
+
+  function triggerBackgroundRefresh(): void {
+    const outbox = getOutboxWorker();
+    if (outbox) {
+      void outbox.triggerNow();
+    } else if (clod) {
+      void syncVaultSnapshotOnce({
+        db,
+        clod,
+        config,
+        accountUsername: getInitialClodAccount(),
+      }).catch(() => {});
     }
-
-    lastVaultFetchMs = nowMs;
-    try {
-      const wallets = await clod.getWallets();
-      const nextMap = new Map<string, string>();
-      for (const w of wallets) {
-        if (w.owner && w.display && w.name.toLowerCase() === 'wallet') {
-          nextMap.set(w.owner, w.display);
-        } else if (w.owner && w.display && !nextMap.has(w.owner)) {
-          nextMap.set(w.owner, w.display);
-        }
-      }
-      ownerDisplayMap = nextMap;
-
-      const ownerLower = config.bankClodOwner.toLowerCase();
-      const nameLower = config.bankWalletName.toLowerCase();
-      const displayTarget = `${nameLower}@${ownerLower}`;
-      const wallet =
-        wallets.find(
-          (w) =>
-            (w.owner.toLowerCase() === ownerLower && w.name.toLowerCase() === nameLower) ||
-            (typeof w.display === 'string' && w.display.toLowerCase() === displayTarget),
-        ) ?? null;
-
-      const accountUsername = getInitialClodAccount() ?? nextMap.get(config.bankClodOwner) ?? null;
-      cachedVault = {
-        configured: true,
-        connected: true,
-        walletFound: Boolean(wallet),
-        walletDisplay: `${config.bankWalletName}@${accountUsername ?? wallet?.display ?? config.bankClodOwner}`,
-        accountUsername,
-        vaultBalance: wallet ? wallet.balance : null,
-        lastFetchedAt: new Date(nowMs).toISOString(),
-        lastError: wallet
-          ? null
-          : `Wallet "${config.bankWalletName}" for owner "${accountUsername ?? config.bankClodOwner}" not found yet on Clod`,
-      };
-    } catch (error) {
-      cachedVault = {
-        ...cachedVault,
-        configured: true,
-        connected: false,
-        lastFetchedAt: new Date(nowMs).toISOString(),
-        lastError: error instanceof Error ? error.message : String(error),
-      };
-    }
-    return cachedVault;
   }
 
   function buildPersonalSnapshot(
     session: AuthSession,
     vaultState: VaultStateSnapshot,
+    ownerDisplayMap: Map<string, string>,
     now: Date,
   ) {
     const breakdown = db.getBalanceBreakdown(session.discordId, now);
@@ -236,7 +223,10 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
       config.loans.uncollateralizedCap,
       Math.floor(breakdown.total * config.loans.collateralMultiplier * 100) / 100,
     );
-    const maxBorrowable = openLoan ? 0 : Math.min(personalCap, loanPool.availableLoanPool);
+    const maxBorrowable =
+      openLoan || vaultState.circuitState !== 'closed'
+        ? 0
+        : Math.min(personalCap, loanPool.availableLoanPool);
 
     return {
       account: {
@@ -342,6 +332,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
       // ---- Health ----
       if (url.pathname === '/health' && (method === 'GET' || isHead)) {
+        const vault = getNonBlockingVaultState();
         sendJson(
           res,
           200,
@@ -349,7 +340,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             status: 'ok',
             service: 'goonbank',
             clodConfigured: Boolean(clod),
-            clodConnected: cachedVault.connected,
+            clodConnected: vault.connected,
+            clodCircuitState: vault.circuitState,
+            queuedActionsCount: db.getPendingQueuedActions().length,
             oauthEnabled,
             uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
             timestamp: new Date().toISOString(),
@@ -359,19 +352,16 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         return;
       }
 
-      // Read authenticated session (null if logged out or invalid).
       const session = readSessionFromRequest(req, authCrypto, config.discord.adminIds);
 
-      // ---- Read-Only / Scoped GET APIs ----
+      // ---- Read-Only / Scoped GET APIs (100% Non-Blocking!) ----
       if (url.pathname === '/api/overview' && (method === 'GET' || isHead)) {
         const now = new Date();
-        const [vaultState, liabilities, interestRuns, counters] = await Promise.all([
-          getLiveVaultState(),
-          Promise.resolve(db.getTotalLiabilities(now)),
-          Promise.resolve(db.getInterestRuns(30)),
-          Promise.resolve(db.getSummaryCounters()),
-        ]);
-
+        const vaultState = getNonBlockingVaultState(now);
+        const ownerDisplayMap = db.getKnownOwnersMap();
+        const liabilities = db.getTotalLiabilities(now);
+        const interestRuns = db.getInterestRuns(30);
+        const counters = db.getSummaryCounters();
         const loanPool = db.getLoanPoolMetrics(
           vaultState.vaultBalance,
           config.loans.poolUtilizationCap,
@@ -384,11 +374,13 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         let recentActivity: Array<
           ReturnType<GoonBankDB['getRecentActivity']>[number] & { displayName: string }
         > = [];
+        let queuedActions: Array<
+          ReturnType<GoonBankDB['getQueuedActions']>[number] & { displayName: string }
+        > = [];
         let me: ReturnType<typeof buildPersonalSnapshot> | null = null;
 
-        // Enforce privacy: when OAuth is enabled, unauthenticated visitors see aggregate bank metrics ONLY.
         if (session) {
-          me = buildPersonalSnapshot(session, vaultState, now);
+          me = buildPersonalSnapshot(session, vaultState, ownerDisplayMap, now);
           if (session.isAdmin) {
             accounts = db.getAllAccountBalances(now).map((a) => ({
               ...a,
@@ -402,6 +394,10 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               ...item,
               displayName: ownerDisplayMap.get(item.clodOwner) ?? item.clodOwner,
             }));
+            queuedActions = db.getQueuedActions(undefined, 30).map((q) => ({
+              ...q,
+              displayName: ownerDisplayMap.get(q.clodOwner) ?? q.clodOwner,
+            }));
           } else {
             accounts = [me.account];
             loans = db.getLoansByOwner(session.discordId, 25).map((l) => ({
@@ -412,9 +408,12 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               ...item,
               displayName: ownerDisplayMap.get(item.clodOwner) ?? session.username,
             }));
+            queuedActions = db.getQueuedActions(session.discordId, 20).map((q) => ({
+              ...q,
+              displayName: ownerDisplayMap.get(q.clodOwner) ?? session.username,
+            }));
           }
         } else if (!oauthEnabled) {
-          // If OAuth is not configured (e.g. local dev without Discord creds), keep read-only overview working.
           accounts = db.getAllAccountBalances(now).map((a) => ({
             ...a,
             displayName: ownerDisplayMap.get(a.clodOwner) ?? a.clodOwner,
@@ -427,10 +426,13 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             ...item,
             displayName: ownerDisplayMap.get(item.clodOwner) ?? item.clodOwner,
           }));
+          queuedActions = db.getQueuedActions(undefined, 30).map((q) => ({
+            ...q,
+            displayName: ownerDisplayMap.get(q.clodOwner) ?? q.clodOwner,
+          }));
         }
 
-        const estNextTotalInterest =
-          Math.floor(liabilities.eligible * 100 * 0.01) / 100;
+        const estNextTotalInterest = Math.floor(liabilities.eligible * 100 * 0.01) / 100;
 
         sendJson(
           res,
@@ -466,6 +468,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             me,
             accounts,
             loans,
+            queuedActions,
             interestRuns,
             recentActivity,
             nextInterestRunIso: getInterestScheduler()?.getNextRunIso() ?? null,
@@ -481,7 +484,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
       if (url.pathname === '/api/loans' && (method === 'GET' || isHead)) {
         const now = new Date();
-        const vaultState = await getLiveVaultState();
+        const vaultState = getNonBlockingVaultState(now);
+        const ownerDisplayMap = db.getKnownOwnersMap();
         const loanPool = db.getLoanPoolMetrics(
           vaultState.vaultBalance,
           config.loans.poolUtilizationCap,
@@ -526,7 +530,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           sendJson(res, 400, { error: 'Invalid loan ID' }, isHead);
           return;
         }
-        await getLiveVaultState();
+        const ownerDisplayMap = db.getKnownOwnersMap();
         const detail = db.getLoanDetail(loanId);
         if (!detail) {
           sendJson(res, 404, { error: 'Loan not found' }, isHead);
@@ -564,7 +568,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           sendJson(res, 400, { error: 'Invalid account identifier' }, isHead);
           return;
         }
-        const vaultState = await getLiveVaultState();
+        const now = new Date();
+        const vaultState = getNonBlockingVaultState(now);
+        const ownerDisplayMap = db.getKnownOwnersMap();
         let resolvedOwner = query;
         if (!ownerDisplayMap.has(query)) {
           const qLower = query.toLowerCase();
@@ -581,7 +587,6 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           return;
         }
 
-        const now = new Date();
         const breakdown = db.getBalanceBreakdown(resolvedOwner, now);
         const openLoan = db.getOpenLoanByOwner(resolvedOwner);
         const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
@@ -595,7 +600,10 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           config.loans.uncollateralizedCap,
           Math.floor(breakdown.total * config.loans.collateralMultiplier * 100) / 100,
         );
-        const maxBorrowable = openLoan ? 0 : Math.min(personalCap, loanPool.availableLoanPool);
+        const maxBorrowable =
+          openLoan || vaultState.circuitState !== 'closed'
+            ? 0
+            : Math.min(personalCap, loanPool.availableLoanPool);
 
         sendJson(
           res,
@@ -633,6 +641,19 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           return;
         }
 
+        // Cancel a queued outbox action before Clod executes it
+        if (method === 'DELETE' && url.pathname.startsWith('/api/actions/queue/')) {
+          const actionId = decodeURIComponent(url.pathname.slice('/api/actions/queue/'.length)).trim();
+          const cancelled = db.cancelQueuedAction(actionId, session.discordId, session.isAdmin);
+          if (!cancelled.ok) {
+            sendJson(res, cancelled.status, { error: cancelled.error });
+            return;
+          }
+          logger.info(`[actions] Cancelled queued action id=${actionId} by=${session.discordId}`);
+          sendJson(res, 200, { ok: true, id: actionId });
+          return;
+        }
+
         // Save or delete personal encrypted Clod API token
         if (url.pathname === '/api/me/clod-token') {
           if (method === 'DELETE') {
@@ -656,8 +677,11 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           try {
             clodMe = await userClod.getMe();
           } catch (error) {
-            sendJson(res, 400, {
-              error: `Invalid Clod API token: ${error instanceof Error ? error.message : String(error)}`,
+            const status = isTransientClodError(error) ? 503 : 400;
+            sendJson(res, status, {
+              error: isTransientClodError(error)
+                ? 'Clod API is currently offline — try saving your token again in a moment.'
+                : `Invalid Clod API token: ${error instanceof Error ? error.message : String(error)}`,
             });
             return;
           }
@@ -681,7 +705,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           return;
         }
 
-        // Direct 1-click Withdraw (Bank -> User via bank token)
+        // 1-click Withdraw (with automatic outbox queueing if Clod is down/502)
         if (url.pathname === '/api/actions/withdraw') {
           if (!clod) {
             sendJson(res, 503, { error: 'Bank Clod API is not configured' });
@@ -695,6 +719,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }
           const normalizedAmount = toUnits(amount) / 100;
           const reqId = `ui-wdr-${crypto.randomUUID()}`;
+          const correlationTag = makeCorrelationTag();
 
           const reservation = db.reserveWithdrawal({
             clodRequestId: reqId,
@@ -713,41 +738,86 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             return;
           }
 
+          // If Clod circuit is already OPEN, queue immediately without blocking the user!
+          const clodHealth = clod.getHealth?.();
+          if (clodHealth && clodHealth.circuitState !== 'closed') {
+            const queued = db.enqueueAction({
+              id: `act-${crypto.randomUUID()}`,
+              clodOwner: session.discordId,
+              actionType: 'withdraw',
+              amount: normalizedAmount,
+              correlationTag,
+              withdrawalRequestId: reqId,
+              lastError: 'Clod API offline — queued for automatic execution on recovery',
+            });
+            sendJson(res, 202, {
+              ok: true,
+              queued: true,
+              action: queued,
+              message:
+                'Clod API is temporarily offline — your withdrawal is queued and will send automatically when Clod recovers.',
+            });
+            return;
+          }
+
           try {
             const transfer = await clod.send({
               from: { name: config.bankWalletName, owner: config.bankClodOwner },
               to: { name: 'wallet', owner: session.discordId },
               amount: normalizedAmount,
-              memo: `GoonBank withdrawal (${reqId})`,
+              memo: `GoonBank withdrawal [${correlationTag}]`,
             });
+            const entryId = extractClodEntryId(transfer.entry);
             db.markWithdrawalCompleted(reqId);
-            await getLiveVaultState(true);
+            triggerBackgroundRefresh();
             logger.info(
-              `[actions] UI withdrawal user=${session.discordId} amount=${normalizedAmount} entry=${extractEntryId(transfer.entry)}`,
+              `[actions] UI withdrawal user=${session.discordId} amount=${normalizedAmount} entry=${entryId}`,
             );
-            sendJson(res, 200, {
-              ok: true,
-              entryId: extractEntryId(transfer.entry),
-              amount: normalizedAmount,
-            });
+            sendJson(res, 200, { ok: true, queued: false, entryId, amount: normalizedAmount });
             return;
           } catch (error) {
-            if (isDefinitiveClientFailure(error)) {
-              db.refundPendingWithdrawal(reqId, reservation.deductedLots);
+            if (isTransientClodError(error)) {
+              const queued = db.enqueueAction({
+                id: `act-${crypto.randomUUID()}`,
+                clodOwner: session.discordId,
+                actionType: 'withdraw',
+                amount: normalizedAmount,
+                correlationTag,
+                withdrawalRequestId: reqId,
+                lastError: error instanceof Error ? error.message : String(error),
+              });
+              sendJson(res, 202, {
+                ok: true,
+                queued: true,
+                action: queued,
+                message:
+                  'Clod API is temporarily unreachable — your withdrawal was queued safely and will execute automatically on recovery.',
+              });
+              return;
             }
-            sendJson(res, 502, {
+            db.refundPendingWithdrawal(reqId, reservation.deductedLots);
+            sendJson(res, 422, {
               error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}`,
             });
             return;
           }
         }
 
-        // Direct 1-click Borrow (Bank -> User via bank token)
+        // 1-click Borrow (paused while Clod circuit is OPEN so we never over-lend on stale liquidity)
         if (url.pathname === '/api/actions/borrow') {
           if (!clod) {
             sendJson(res, 503, { error: 'Bank Clod API is not configured' });
             return;
           }
+          const health = clod.getHealth?.();
+          if (health && health.circuitState !== 'closed') {
+            sendJson(res, 503, {
+              error:
+                'New loans are temporarily paused while Clod API is offline. Please try again once Clod recovers.',
+            });
+            return;
+          }
+
           const body = await readJsonBody(req);
           const amount = Number(body.amount);
           if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
@@ -756,15 +826,33 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }
           const normalizedAmount = toUnits(amount) / 100;
           const now = new Date();
-          db.processOverdueLoans(now);
+          if (!(clod.isOutageGraceActive?.(config.defaultOutageGraceMs, now) ?? false)) {
+            db.processOverdueLoans(now);
+          }
 
-          const vaultState = await getLiveVaultState(true);
+          let liveVaultBalance: number | null = null;
+          try {
+            const snapshot = await syncVaultSnapshotOnce({
+              db,
+              clod,
+              config,
+              accountUsername: getInitialClodAccount(),
+            });
+            liveVaultBalance = snapshot.vaultBalance;
+          } catch {
+            sendJson(res, 503, {
+              error:
+                'New loans are temporarily paused while Clod API is unreachable. Please try again shortly.',
+            });
+            return;
+          }
+
           const reqId = `ui-loan-${crypto.randomUUID()}`;
           const reservation = db.underwriteAndReserveLoan({
             clodRequestId: reqId,
             clodOwner: session.discordId,
             amount: normalizedAmount,
-            liveVaultBalance: vaultState.vaultBalance,
+            liveVaultBalance,
             loanConfig: config.loans,
             createdAt: now,
             now,
@@ -784,19 +872,20 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: `GoonBank loan #${reservation.loanId}`,
             });
+            const entryId = extractClodEntryId(transfer.entry);
             db.activatePendingLoan(reqId, now);
-            await getLiveVaultState(true);
+            triggerBackgroundRefresh();
             logger.info(
-              `[actions] UI loan disbursed loan=#${reservation.loanId} user=${session.discordId} amount=${normalizedAmount} entry=${extractEntryId(transfer.entry)}`,
+              `[actions] UI loan disbursed loan=#${reservation.loanId} user=${session.discordId} amount=${normalizedAmount} entry=${entryId}`,
             );
             sendJson(res, 200, {
               ok: true,
-              entryId: extractEntryId(transfer.entry),
+              entryId,
               loan: db.getLoanDetail(reservation.loanId),
             });
             return;
           } catch (error) {
-            if (isDefinitiveClientFailure(error)) {
+            if (!isTransientClodError(error)) {
               db.rejectPendingLoan(
                 reqId,
                 error instanceof Error ? error.message : String(error),
@@ -810,7 +899,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }
         }
 
-        // Direct 1-click Deposit or Repay (User -> Bank via user's encrypted personal Clod token)
+        // 1-click Deposit or Repay (with automatic outbox queueing if Clod is down/502)
         if (url.pathname === '/api/actions/deposit' || url.pathname === '/api/actions/repay') {
           const isRepay = url.pathname === '/api/actions/repay';
           const body = await readJsonBody(req);
@@ -832,7 +921,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           const stored = db.getEncryptedClodToken(session.discordId);
           if (!stored) {
             sendJson(res, 400, {
-              error: 'Save your personal Clod API token in My Account first to enable 1-click deposits and repayments',
+              error:
+                'Save your personal Clod API token in My Account first to enable 1-click deposits and repayments',
             });
             return;
           }
@@ -840,6 +930,26 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           if (!decryptedToken) {
             sendJson(res, 500, {
               error: 'Saved Clod token could not be decrypted — please re-save your token',
+            });
+            return;
+          }
+
+          const correlationTag = makeCorrelationTag();
+          const clodHealth = clod?.getHealth?.();
+          if (clodHealth && clodHealth.circuitState !== 'closed') {
+            const queued = db.enqueueAction({
+              id: `act-${crypto.randomUUID()}`,
+              clodOwner: session.discordId,
+              actionType: isRepay ? 'repay' : 'deposit',
+              amount: normalizedAmount,
+              correlationTag,
+              lastError: 'Clod API offline — queued for automatic execution on recovery',
+            });
+            sendJson(res, 202, {
+              ok: true,
+              queued: true,
+              action: queued,
+              message: `Clod API is temporarily offline — your ${isRepay ? 'repayment' : 'deposit'} is queued and will execute automatically when Clod recovers.`,
             });
             return;
           }
@@ -854,9 +964,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               from: { name: 'wallet', owner: session.discordId },
               to: { name: config.bankWalletName, owner: config.bankClodOwner },
               amount: normalizedAmount,
-              memo: isRepay ? 'REPAY' : 'deposit',
+              memo: `${isRepay ? 'REPAY' : 'deposit'} [${correlationTag}]`,
             });
-            const entryId = extractEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer.entry);
             const outcome = db.ingestIncomingTransfer({
               clodOwner: session.discordId,
               clodEntryId: entryId,
@@ -864,13 +974,30 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               isRepaymentMemo: isRepay,
               createdAt: new Date(),
             });
-            await getLiveVaultState(true);
+            triggerBackgroundRefresh();
             logger.info(
               `[actions] UI ${isRepay ? 'repay' : 'deposit'} user=${session.discordId} amount=${normalizedAmount} entry=${entryId} action=${outcome.action}`,
             );
-            sendJson(res, 200, { ok: true, entryId, outcome });
+            sendJson(res, 200, { ok: true, queued: false, entryId, outcome });
             return;
           } catch (error) {
+            if (isTransientClodError(error)) {
+              const queued = db.enqueueAction({
+                id: `act-${crypto.randomUUID()}`,
+                clodOwner: session.discordId,
+                actionType: isRepay ? 'repay' : 'deposit',
+                amount: normalizedAmount,
+                correlationTag,
+                lastError: error instanceof Error ? error.message : String(error),
+              });
+              sendJson(res, 202, {
+                ok: true,
+                queued: true,
+                action: queued,
+                message: `Clod API is temporarily unreachable — your ${isRepay ? 'repayment' : 'deposit'} was queued and will execute automatically on recovery.`,
+              });
+              return;
+            }
             sendJson(res, 422, {
               error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}`,
             });

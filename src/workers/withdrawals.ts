@@ -244,16 +244,18 @@ export async function pollWithdrawalsOnce(deps: {
   config: Pick<
     AppConfig,
     'bankClodOwner' | 'bankWalletName' | 'withdrawalOrder' | 'withdrawalRequestDirection'
-  > & { loans?: LoanConfig };
+  > & { loans?: LoanConfig; defaultOutageGraceMs?: number };
   now?: Date;
   missingCounts?: Map<string, number>;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }): Promise<WithdrawalPollResult> {
   const { db, clod, config, now = new Date(), missingCounts, logger = console } = deps;
   const loanConfig = config.loans ?? DEFAULT_LOAN_CONFIG;
+  const graceMs = config.defaultOutageGraceMs ?? 30 * 60 * 1000;
+  const outageGraceActive = clod.isOutageGraceActive?.(graceMs, now) ?? false;
 
-  // Enforce 7-day loan default deadlines & seize collateral before handling withdrawals/new loans.
-  const defaults = db.processOverdueLoans(now);
+  // Enforce 7-day loan default deadlines & seize collateral unless Clod is in an outage grace window.
+  const defaults = outageGraceActive ? [] : db.processOverdueLoans(now);
   for (const d of defaults) {
     logger.warn(
       `[loans] Loan #${d.loanId} (${d.clodOwner}) defaulted past 7d deadline: seized=${d.seizedCollateral}, remainingOwed=${d.remainingOwed}`,
@@ -460,7 +462,9 @@ export function startWithdrawalPoller(deps: {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       status.lastError = message;
-      logger.error(`[withdrawals] Poll failed: ${message}`);
+      if (!message.includes('circuit open')) {
+        logger.error(`[withdrawals] Poll failed: ${message}`);
+      }
     } finally {
       inFlight = false;
     }

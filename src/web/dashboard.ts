@@ -662,6 +662,26 @@ export function renderDashboardHtml(): string {
             <button type="button" class="btn danger hidden" id="removeTokenBtn">Remove</button>
           </form>
         </div>
+
+        <div id="queuedActionsBox" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+          <div class="section-head" style="margin-bottom:8px;">
+            <span class="section-title" style="font-size:13px;">Queued Actions (Auto-retry on Clod recovery)</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Action</th>
+                  <th class="num">Amount</th>
+                  <th>Status</th>
+                  <th class="num">Created</th>
+                  <th class="num"></th>
+                </tr>
+              </thead>
+              <tbody id="queuedActionsBody"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       <!-- Admin-only: All Depositors Table -->
@@ -1276,7 +1296,7 @@ export function renderDashboardHtml(): string {
           btn.disabled = true;
           try {
             const res = await apiMutate('POST', '/api/actions/repay', { amount: amt });
-            showToast('Repayment of ' + fmtNum(amt) + ' submitted (entry #' + res.entryId + ').');
+            showToast(res.queued ? res.message : ('Repayment of ' + fmtNum(amt) + ' submitted (entry #' + res.entryId + ').'));
             await load();
           } catch (err) {
             showToast(err.message, 'error');
@@ -1285,14 +1305,17 @@ export function renderDashboardHtml(): string {
           }
         });
       } else {
+        const clodOffline = d.clod.circuitState && d.clod.circuitState !== 'closed';
         title.textContent = 'Borrow from Reserve';
-        limitLabel.textContent = 'Max borrowable: ' + fmtNum(d.me.account.maxBorrowable);
+        limitLabel.textContent = clodOffline
+          ? 'Paused during Clod outage'
+          : 'Max borrowable: ' + fmtNum(d.me.account.maxBorrowable);
         body.innerHTML = \`
           <form id="borrowLoanForm" class="action-row" style="flex-wrap:wrap;">
-            <input type="number" id="borrowLoanAmount" class="input" min="1" step="any" max="\${d.me.account.maxBorrowable}" placeholder="Loan amount (max \${fmtNum(d.me.account.maxBorrowable)})" required />
-            <button type="submit" class="btn" id="borrowLoanBtn" \${d.me.account.maxBorrowable > 0 ? '' : 'disabled'}>Borrow Now</button>
+            <input type="number" id="borrowLoanAmount" class="input" min="1" step="any" max="\${d.me.account.maxBorrowable}" placeholder="\${clodOffline ? 'Clod API offline — new loans paused' : 'Loan amount (max ' + fmtNum(d.me.account.maxBorrowable) + ')'}" \${clodOffline ? 'disabled' : 'required'} />
+            <button type="submit" class="btn" id="borrowLoanBtn" \${!clodOffline && d.me.account.maxBorrowable > 0 ? '' : 'disabled'}>Borrow Now</button>
           </form>
-          <p class="muted" style="font-size:12px;margin-top:8px;">Instant disbursement to your Clod wallet · 12%/day compounding (7d term), then 100%/day if unpaid.</p>
+          <p class="muted" style="font-size:12px;margin-top:8px;">\${clodOffline ? 'New loans automatically resume once Clod API recovers. Withdrawals, deposits, and repayments still auto-queue.' : 'Instant disbursement to your Clod wallet · 12%/day compounding (7d term), then 100%/day if unpaid.'}</p>
         \`;
 
         document.getElementById('borrowLoanForm').addEventListener('submit', async (e) => {
@@ -1529,10 +1552,15 @@ export function renderDashboardHtml(): string {
         dot.className = 'dot warn';
         alertBox.textContent = 'CLOD_API_TOKEN is not configured.';
         alertBox.classList.add('show');
-      } else if (!d.clod.connected) {
-        dot.className = 'dot err';
-        alertBox.textContent = 'Unable to reach Clod Ledger API.';
-        alertBox.classList.add('show', 'danger');
+      } else if (d.clod.circuitState && d.clod.circuitState !== 'closed') {
+        dot.className = 'dot warn';
+        const synced = d.clod.lastFetchedAt ? ' · showing cached snapshot from ' + fmtUtc(d.clod.lastFetchedAt) : '';
+        alertBox.textContent = 'Clod API is currently offline (auto-retrying)' + synced + '. Withdrawals, deposits, and repayments auto-queue; loan defaults are paused.';
+        alertBox.classList.add('show');
+      } else if (!d.clod.connected && !d.clod.lastFetchedAt) {
+        dot.className = 'dot warn';
+        alertBox.textContent = 'Connecting to Clod Ledger API...';
+        alertBox.classList.add('show');
       } else if (!d.clod.walletFound) {
         dot.className = 'dot warn';
         alertBox.textContent = 'Connected to Clod — waiting for ' + walletName + ' to receive its first transfer.';
@@ -1547,6 +1575,27 @@ export function renderDashboardHtml(): string {
 
       if (d.clod.connected && d.clod.walletFound && !(d.clod.vaultBalance < d.liabilities.total)) {
         dot.className = 'dot live';
+      }
+
+      // Queued actions list inside My Account
+      const qBox = document.getElementById('queuedActionsBox');
+      const qBody = document.getElementById('queuedActionsBody');
+      const visibleQueue = (d.queuedActions ?? []).filter((q) =>
+        q.status === 'queued' || (Date.now() - new Date(q.updatedAt).getTime() < 3600000)
+      );
+      if (d.me && visibleQueue.length > 0) {
+        qBox.classList.remove('hidden');
+        qBody.innerHTML = visibleQueue.map((q) => \`
+          <tr>
+            <td><span class="tag \${esc(q.actionType === 'withdraw' ? 'withdrawal' : q.actionType === 'repay' ? 'loan_repayment' : 'deposit')}">\${esc(q.actionType)}</span></td>
+            <td class="num">\${fmtNum(q.amount)}</td>
+            <td><span class="tag \${esc(q.status === 'queued' ? 'pending' : q.status === 'failed' || q.status === 'cancelled' ? 'rejected' : 'completed')}" title="\${esc(q.lastError || '')}">\${esc(q.status)}</span></td>
+            <td class="num muted">\${fmtUtc(q.createdAt)}</td>
+            <td class="num">\${q.status === 'queued' ? '<button type="button" class="btn ghost cancel-queue-btn" data-qid="' + esc(q.id) + '" style="padding:3px 8px;font-size:11px;">Cancel</button>' : ''}</td>
+          </tr>
+        \`).join('');
+      } else {
+        qBox.classList.add('hidden');
       }
 
       // Aggregate Bank KPIs
@@ -1698,7 +1747,7 @@ export function renderDashboardHtml(): string {
       try {
         const res = await apiMutate('POST', '/api/actions/deposit', { amount });
         input.value = '';
-        showToast('Deposited ' + fmtNum(amount) + ' to GoonBank (entry #' + res.entryId + ').');
+        showToast(res.queued ? res.message : ('Deposited ' + fmtNum(amount) + ' to GoonBank (entry #' + res.entryId + ').'));
         await load();
       } catch (err) {
         showToast(err.message, 'error');
@@ -1716,11 +1765,25 @@ export function renderDashboardHtml(): string {
       try {
         const res = await apiMutate('POST', '/api/actions/withdraw', { amount });
         input.value = '';
-        showToast('Withdrew ' + fmtNum(amount) + ' to your Clod wallet (entry #' + res.entryId + ').');
+        showToast(res.queued ? res.message : ('Withdrew ' + fmtNum(amount) + ' to your Clod wallet (entry #' + res.entryId + ').'));
         await load();
       } catch (err) {
         showToast(err.message, 'error');
       } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('queuedActionsBox').addEventListener('click', async (e) => {
+      const btn = e.target.closest('.cancel-queue-btn');
+      if (!btn) return;
+      btn.disabled = true;
+      try {
+        await apiMutate('DELETE', '/api/actions/queue/' + encodeURIComponent(btn.dataset.qid));
+        showToast('Queued action cancelled.');
+        await load();
+      } catch (err) {
+        showToast(err.message, 'error');
         btn.disabled = false;
       }
     });

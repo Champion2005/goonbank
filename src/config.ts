@@ -17,7 +17,7 @@ export interface LoanConfig {
 export interface DiscordOAuthConfig {
   clientId: string | null;
   clientSecret: string | null;
-  requiredGuildId: string | null;
+  requiredGuildIds: string[];
   redirectUri: string;
   adminIds: string[];
   sessionSecret: string | null;
@@ -32,6 +32,7 @@ export interface AppConfig {
   withdrawalOrder: WithdrawalOrder;
   withdrawalRequestDirection: WithdrawalRequestDirection;
   pollIntervalMs: number;
+  defaultOutageGraceMs: number;
   loans: LoanConfig;
   discord: DiscordOAuthConfig;
   dbPath: string;
@@ -140,6 +141,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const pollIntervalMs = parsePositiveInt(env.POLL_INTERVAL_MS, 'POLL_INTERVAL_MS', 10_000, 1_000);
+  const defaultOutageGraceMs = parsePositiveInt(
+    env.DEFAULT_OUTAGE_GRACE_MS,
+    'DEFAULT_OUTAGE_GRACE_MS',
+    30 * 60 * 1000,
+    0,
+  );
   const port = parsePositiveInt(env.PORT, 'PORT', 3_000, 1, 65_535);
   const host = (env.HOST ?? '0.0.0.0').trim() || '0.0.0.0';
   const dbPath = (env.DB_PATH ?? '/data/goonbank.db').trim() || '/data/goonbank.db';
@@ -198,7 +205,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
 
   const discordClientId = env.DISCORD_CLIENT_ID?.trim() || null;
   const discordClientSecret = env.DISCORD_CLIENT_SECRET?.trim() || null;
-  const discordRequiredGuildId = env.DISCORD_REQUIRED_GUILD_ID?.trim() || null;
+  const discordRequiredGuildIds = (env.DISCORD_REQUIRED_GUILD_ID ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
   const publicBaseUrl = (env.PUBLIC_BASE_URL ?? 'https://goonbank.apatel.xyz')
     .trim()
     .replace(/\/+$/, '');
@@ -220,11 +230,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     withdrawalOrder: rawOrder,
     withdrawalRequestDirection: rawDir,
     pollIntervalMs,
+    defaultOutageGraceMs,
     loans,
     discord: {
       clientId: discordClientId,
       clientSecret: discordClientSecret,
-      requiredGuildId: discordRequiredGuildId,
+      requiredGuildIds: discordRequiredGuildIds,
       redirectUri: discordRedirectUri,
       adminIds: rawAdmins,
       sessionSecret,
