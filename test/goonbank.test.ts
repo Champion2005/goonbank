@@ -552,4 +552,99 @@ describe('GoonBank Withdrawals (LIFO/FIFO, Insufficient Funds, Timeout Reconcili
       db.close();
     }
   });
+
+  it('scopes goonbank@champion strictly to the bank wallet and ignores champion personal wallet requests', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const config = {
+        bankClodOwner: 'champion',
+        bankWalletName: 'goonbank',
+        withdrawalOrder: 'LIFO' as const,
+        withdrawalRequestDirection: 'auto' as const,
+      };
+
+      // Champion seeds goonbank@champion from their personal wallet (main@champion) with SEED memo,
+      // and alice deposits 500 to goonbank@champion.
+      const entries: ClodEntry[] = [
+        {
+          id: 'seed-champ-1',
+          ts: '2026-06-10T10:00:00.000Z',
+          from: 'main@champion',
+          to: 'goonbank@champion',
+          amount: 100_000,
+          memo: 'SEED initial bankroll',
+        },
+        {
+          id: 'dep-alice-1',
+          ts: '2026-06-10T10:05:00.000Z',
+          from: 'main@alice',
+          to: 'goonbank@champion',
+          amount: 500,
+        },
+      ];
+
+      const paidIds: string[] = [];
+      const cancelledIds: string[] = [];
+
+      const clod = createMockClod({
+        async getEntries() {
+          return entries;
+        },
+        async getRequests() {
+          return [
+            // Personal request to champion's main wallet — MUST be ignored by GoonBank!
+            {
+              id: 'req-personal-champion',
+              ts: '2026-06-15T12:00:00.000Z',
+              from: 'main@champion',
+              to: 'main@bob',
+              amount: 200,
+            },
+            // Legitimate withdrawal request to goonbank@champion — MUST be paid!
+            {
+              id: 'req-goonbank-alice',
+              ts: '2026-06-15T12:01:00.000Z',
+              from: 'goonbank@champion',
+              to: 'main@alice',
+              amount: 200,
+            },
+          ];
+        },
+        async payRequest(id) {
+          paidIds.push(id);
+          return {
+            entry: {
+              id: `paid-${id}`,
+              ts: '2026-06-15T12:01:01.000Z',
+              from: 'goonbank@champion',
+              to: 'main@alice',
+              amount: 200,
+            },
+            from_balance: 100_300,
+            to_balance: 200,
+          };
+        },
+        async cancelRequest(id) {
+          cancelledIds.push(id);
+          return { cancelled: true };
+        },
+      });
+
+      const depRes = await pollDepositsOnce({ db, clod, config, logger: silentLogger });
+      assert.equal(depRes.seeded, 1);
+      assert.equal(depRes.seededAmount, 100_000);
+      assert.equal(depRes.ingested, 1);
+      assert.equal(depRes.ingestedAmount, 500);
+
+      const wdrRes = await pollWithdrawalsOnce({ db, clod, config, logger: silentLogger });
+      assert.equal(wdrRes.completed, 1);
+      assert.equal(wdrRes.rejected, 0);
+      assert.deepEqual(paidIds, ['req-goonbank-alice']);
+      assert.deepEqual(cancelledIds, []);
+      assert.equal(db.hasWithdrawal('req-personal-champion'), false);
+      assert.equal(db.getBalanceBreakdown('alice').total, 300);
+    } finally {
+      db.close();
+    }
+  });
 });

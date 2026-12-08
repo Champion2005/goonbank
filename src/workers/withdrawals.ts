@@ -16,19 +16,30 @@ export interface WithdrawalPollResult {
   reconciled: number;
 }
 
+function isBankWallet(
+  ref: { owner: string; name: string },
+  bankClodOwner: string,
+  bankWalletName: string,
+): boolean {
+  return (
+    ref.owner.toLowerCase() === bankClodOwner.toLowerCase() &&
+    ref.name.toLowerCase() === bankWalletName.toLowerCase()
+  );
+}
+
 export function extractRequesterForBank(
   req: ClodRequest,
   bankClodOwner: string,
+  bankWalletName: string,
   direction: WithdrawalRequestDirection,
 ): string | null {
   const from = normalizeWalletRef(req.from);
   const to = normalizeWalletRef(req.to);
-  const bankLower = bankClodOwner.toLowerCase();
 
-  const fromIsBank = from.owner.toLowerCase() === bankLower;
-  const toIsBank = to.owner.toLowerCase() === bankLower;
+  const fromIsBank = isBankWallet(from, bankClodOwner, bankWalletName);
+  const toIsBank = isBankWallet(to, bankClodOwner, bankWalletName);
 
-  // Ignore self-requests or requests unrelated to the bank.
+  // Ignore exact same-wallet self-requests or requests unrelated to the bank wallet.
   if (fromIsBank && toIsBank) return null;
 
   if (direction === 'from_bank') {
@@ -37,7 +48,7 @@ export function extractRequesterForBank(
   if (direction === 'to_bank') {
     return toIsBank ? from.owner : null;
   }
-  // 'auto': match whichever side targets the bank (preferring from === bank).
+  // 'auto': match whichever side targets the specific bank wallet (preferring from === bank).
   if (fromIsBank) return to.owner;
   if (toIsBank) return from.owner;
   return null;
@@ -64,10 +75,9 @@ export async function reconcilePendingWithdrawals(deps: {
   }
 
   const entries = await clod.getEntries();
-  const bankLower = config.bankClodOwner.toLowerCase();
   const openById = new Map(openRequests.map((r) => [r.id, r]));
 
-  // Candidate outgoing entries sent by the bank.
+  // Candidate outgoing entries sent by the specific bank wallet.
   const outgoingEntries = entries
     .map((entry) => ({
       entry,
@@ -75,7 +85,7 @@ export async function reconcilePendingWithdrawals(deps: {
       to: normalizeWalletRef(entry.to),
       isoTs: toIsoUtc(entry.ts),
     }))
-    .filter((item) => item.from.owner.toLowerCase() === bankLower);
+    .filter((item) => isBankWallet(item.from, config.bankClodOwner, config.bankWalletName));
 
   const claimedEntryIds = new Set<string>();
   let reconciled = 0;
@@ -183,6 +193,7 @@ export async function pollWithdrawalsOnce(deps: {
     const requester = extractRequesterForBank(
       req,
       config.bankClodOwner,
+      config.bankWalletName,
       config.withdrawalRequestDirection,
     );
     if (!requester) continue;

@@ -66,14 +66,23 @@ export class ClodApiError extends Error {
 
 export function normalizeWalletRef(ref: ClodWalletRef | string): ClodWalletRef {
   if (typeof ref === 'string') {
-    const slashIdx = ref.indexOf('/');
-    if (slashIdx === -1) {
-      return { owner: ref, name: 'wallet' };
+    const trimmed = ref.trim();
+    const atIdx = trimmed.indexOf('@');
+    if (atIdx !== -1) {
+      return {
+        name: trimmed.slice(0, atIdx) || 'wallet',
+        owner: trimmed.slice(atIdx + 1),
+        display: trimmed,
+      };
     }
-    return {
-      owner: ref.slice(0, slashIdx),
-      name: ref.slice(slashIdx + 1) || 'wallet',
-    };
+    const slashIdx = trimmed.indexOf('/');
+    if (slashIdx !== -1) {
+      return {
+        owner: trimmed.slice(0, slashIdx),
+        name: trimmed.slice(slashIdx + 1) || 'wallet',
+      };
+    }
+    return { owner: trimmed, name: 'wallet' };
   }
   return {
     owner: ref.owner,
@@ -166,13 +175,16 @@ export class ClodClient implements ClodClientLike {
 
   public async getBankWallet(owner: string, walletName: string): Promise<ClodWallet | null> {
     const wallets = await this.getWallets();
-    const exact = wallets.find(
-      (w) =>
-        w.owner.toLowerCase() === owner.toLowerCase() &&
-        w.name.toLowerCase() === walletName.toLowerCase(),
+    const ownerLower = owner.toLowerCase();
+    const nameLower = walletName.toLowerCase();
+    const displayTarget = `${nameLower}@${ownerLower}`;
+    return (
+      wallets.find(
+        (w) =>
+          (w.owner.toLowerCase() === ownerLower && w.name.toLowerCase() === nameLower) ||
+          (typeof w.display === 'string' && w.display.toLowerCase() === displayTarget),
+      ) ?? null
     );
-    if (exact) return exact;
-    return wallets.find((w) => w.owner.toLowerCase() === owner.toLowerCase()) ?? null;
   }
 
   public async getEntries(): Promise<ClodEntry[]> {

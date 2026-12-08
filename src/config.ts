@@ -66,12 +66,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('CLOD_API_TOKEN is required when STRICT_CONFIG=true');
   }
 
-  const bankClodOwner = (env.BANK_CLOD_OWNER ?? 'GoonBank').trim();
+  const bankClodOwner = (env.BANK_CLOD_OWNER ?? 'champion').trim();
   if (!bankClodOwner) {
     throw new Error('BANK_CLOD_OWNER must not be empty');
   }
 
-  const bankWalletName = (env.BANK_WALLET_NAME ?? 'wallet').trim();
+  const bankWalletName = (env.BANK_WALLET_NAME ?? 'goonbank').trim();
   if (!bankWalletName) {
     throw new Error('BANK_WALLET_NAME must not be empty');
   }

@@ -61,7 +61,13 @@ export async function pollDepositsOnce(deps: {
 
     if (to.owner.toLowerCase() !== bankOwnerLower) continue;
     if (to.name.toLowerCase() !== bankWalletLower) continue;
-    if (from.owner.toLowerCase() === bankOwnerLower) continue;
+    // Only ignore exact same-wallet self-transfers; allow the owner's other wallets (e.g., personal wallet) to seed or deposit.
+    if (
+      from.owner.toLowerCase() === bankOwnerLower &&
+      from.name.toLowerCase() === bankWalletLower
+    ) {
+      continue;
+    }
 
     if (
       isTreasurySeedEntry({

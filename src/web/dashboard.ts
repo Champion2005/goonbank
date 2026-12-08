@@ -825,7 +825,7 @@ export function renderDashboardHtml(): string {
             To seed <span class="inline-code" id="guideSeedTarget">GoonBank/wallet</span> with initial reserve liquidity
             <strong>without</strong> creating a user deposit liability or paying 1% daily interest on the seed:
           </p>
-          <div class="code-line">Send to GoonBank/wallet with memo: SEED initial reserve</div>
+          <div class="code-line" id="guideSeedCmd">Send to goonbank@champion with memo: SEED initial reserve</div>
           <ul>
             <li>Any incoming transfer whose memo starts with <span class="inline-code">SEED</span> (case-insensitive) is recorded as a <strong>Treasury Seed</strong>, never a user liability.</li>
             <li>Alternatively, add treasury sender usernames to <span class="inline-code">TREASURY_OWNERS</span> (comma-separated) in Coolify env vars.</li>
@@ -983,16 +983,16 @@ export function renderDashboardHtml(): string {
       state.data = d;
       state.nextInterestIso = d.nextInterestRunIso;
 
-      document.getElementById('bankIdentity').textContent =
-        (d.config.bankClodOwner + '/' + d.config.bankWalletName).toUpperCase();
-      document.getElementById('vaultWalletTag').textContent = d.config.bankWalletName;
+      const walletDisplay = d.config.bankWalletName + '@' + d.config.bankClodOwner;
+      document.getElementById('bankIdentity').textContent = walletDisplay.toUpperCase();
+      document.getElementById('vaultWalletTag').textContent = walletDisplay;
       document.getElementById('withdrawalOrder').textContent = d.config.withdrawalOrder;
 
-      const vaultTarget = d.config.bankClodOwner + '/' + d.config.bankWalletName;
       const pollSec = Math.round((d.config.pollIntervalMs || 10000) / 1000);
-      document.getElementById('guideVaultTarget').textContent = vaultTarget;
-      document.getElementById('guideSeedTarget').textContent = vaultTarget;
-      document.getElementById('guideBankOwner').textContent = d.config.bankClodOwner;
+      document.getElementById('guideVaultTarget').textContent = walletDisplay;
+      document.getElementById('guideSeedTarget').textContent = walletDisplay;
+      document.getElementById('guideBankOwner').textContent = walletDisplay;
+      document.getElementById('guideSeedCmd').textContent = 'Send to ' + walletDisplay + ' with memo: SEED initial reserve';
       document.getElementById('guideOrder').textContent = d.config.withdrawalOrder;
       document.getElementById('guidePollSec').textContent = String(pollSec);
       document.getElementById('guidePollSec2').textContent = String(pollSec);
