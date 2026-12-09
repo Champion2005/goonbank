@@ -1905,3 +1905,115 @@ describe('GoonBank Research Treasury Flow Macro Telemetry', () => {
     assert.equal(macro.top1SharePct, 66.67); // 200k / 300k non-bank circulation
   });
 });
+
+describe('GoonBank Loan Repayment from Deposits (Collateral-Aware)', () => {
+  it('enforces required collateral on partial deposit repayments and unlocks full collateral on full payoff', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const start = new Date('2026-06-15T12:00:00.000Z');
+      const loanConfig = {
+        dailyRateBps: 1200,
+        defaultDailyRateBps: 10000,
+        termDays: 7,
+        uncollateralizedCap: 50_000,
+        collateralMultiplier: 5,
+        poolUtilizationCap: 0.75,
+        minAmount: 1,
+      };
+
+      // Alice deposits 120,000 -> borrows 500,000 (Standard 5x -> 100,000 locked collateral, 20,000 unlocked)
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'dep-alice-1',
+        amount: 120_000,
+        isRepaymentMemo: false,
+        createdAt: start,
+      });
+      const resLoan = db.underwriteAndReserveLoan({
+        clodRequestId: 'loan-dep-repay-1',
+        clodOwner: 'alice',
+        amount: 500_000,
+        liveVaultBalance: 2_000_000,
+        loanConfig,
+        createdAt: start,
+        now: start,
+      });
+      assert.equal(resLoan.action, 'reserved');
+      if (resLoan.action === 'reserved') {
+        assert.equal(resLoan.collateralRequired, 100_000);
+      }
+      db.activatePendingLoan('loan-dep-repay-1', start);
+
+      // Exact max partial repayment from deposits:
+      // Paying 25,000 leaves 95,000 deposits and 475,000 principal (475k / 5 = 95,000 required collateral -> exact fit!)
+      const cap1 = db.getMaxDepositRepayment('alice', loanConfig, start);
+      assert.ok(cap1);
+      assert.equal(cap1.canPayFull, false);
+      assert.equal(cap1.maxAmount, 25_000);
+
+      // Attempting 30,000 partial deposit repayment must be rejected (leaves 90k < 94k required collateral)
+      const tooMuch = db.repayLoanFromDeposits({
+        clodOwner: 'alice',
+        amount: 30_000,
+        order: 'LIFO',
+        loanConfig,
+        now: start,
+      });
+      assert.equal(tooMuch.ok, false);
+
+      // Paying exact 25,000 partial succeeds and scales collateral down to 95,000
+      const okPartial = db.repayLoanFromDeposits({
+        clodOwner: 'alice',
+        amount: 25_000,
+        order: 'LIFO',
+        loanConfig,
+        now: start,
+      });
+      assert.equal(okPartial.ok, true);
+      if (okPartial.ok) {
+        assert.equal(okPartial.applied, 25_000);
+        assert.equal(okPartial.remainingOwed, 475_000);
+        assert.equal(okPartial.newCollateralRequired, 95_000);
+        assert.equal(okPartial.loanClosed, false);
+      }
+      assert.equal(db.getBalanceBreakdown('alice', start).total, 95_000);
+
+      // Alice pays 400,000 from external wallet -> only 75,000 owed vs 95,000 deposits
+      const walletPay = db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'repay-wallet-1',
+        amount: 400_000,
+        isRepaymentMemo: true,
+        createdAt: start,
+      });
+      assert.equal(walletPay.action, 'repaid');
+
+      // Now Alice CAN Pay Full (75,000) directly from her deposits (unlocking all remaining collateral!)
+      const cap2 = db.getMaxDepositRepayment('alice', loanConfig, start);
+      assert.ok(cap2);
+      assert.equal(cap2.canPayFull, true);
+      assert.equal(cap2.maxAmount, 75_000);
+
+      const fullDepPay = db.repayLoanFromDeposits({
+        clodOwner: 'alice',
+        payFull: true,
+        order: 'LIFO',
+        loanConfig,
+        now: start,
+      });
+      assert.equal(fullDepPay.ok, true);
+      if (fullDepPay.ok) {
+        assert.equal(fullDepPay.applied, 75_000);
+        assert.equal(fullDepPay.loanClosed, true);
+        assert.equal(fullDepPay.newCollateralRequired, 0);
+      }
+      assert.equal(db.getOpenLoanByOwner('alice'), null);
+      const finalBal = db.getBalanceBreakdown('alice', start);
+      assert.equal(finalBal.total, 20_000);
+      assert.equal(finalBal.collateralLocked, 0);
+      assert.equal(finalBal.withdrawable, 20_000);
+    } finally {
+      db.close();
+    }
+  });
+});

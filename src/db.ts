@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { LoanConfig, WithdrawalOrder } from './config.js';
+import { DEFAULT_LOAN_CONFIG, type LoanConfig, type WithdrawalOrder } from './config.js';
 import {
   computeGoonScore,
   getLoanTiers,
@@ -1077,18 +1077,24 @@ export class GoonBankDB {
               .prepare(
                 `UPDATE loans
                  SET accrued_interest = 0, remaining_principal = 0, interest_carry = 0,
+                     collateral_required = 0,
                      status = 'repaid', closed_at = ?, last_interest_at = ?
                  WHERE id = ?`,
               )
               .run(createdAtIso, createdAtIso, openLoan.id);
           } else {
+            const nextCollateralUnits = this.computePostRepaymentCollateralUnits(
+              openLoan,
+              newRemPrincipal,
+              DEFAULT_LOAN_CONFIG,
+            );
             this.sqlite
               .prepare(
                 `UPDATE loans
-                 SET accrued_interest = ?, remaining_principal = ?
+                 SET accrued_interest = ?, remaining_principal = ?, collateral_required = ?
                  WHERE id = ?`,
               )
-              .run(newAccInterest, newRemPrincipal, openLoan.id);
+              .run(newAccInterest, newRemPrincipal, nextCollateralUnits, openLoan.id);
           }
 
           const source = openLoan.status === 'defaulted' ? 'garnishment' : 'repayment';
@@ -1142,6 +1148,288 @@ export class GoonBankDB {
         .run(params.clodOwner, params.clodEntryId, amountUnits, amountUnits, createdAtIso);
 
       return { action: 'deposited', amount: fromUnits(amountUnits) };
+    });
+  }
+
+  private computePostRepaymentCollateralUnits(
+    loan: RawLoanRow,
+    newRemainingPrincipalUnits: number,
+    loanConfig: LoanConfig,
+  ): number {
+    const existingCol = Number(loan.collateral_required);
+    if (newRemainingPrincipalUnits <= 0 || existingCol <= 0 || loan.status === 'defaulted') {
+      return 0;
+    }
+    const credit = this.getGoonScore(loan.clod_owner, loanConfig);
+    const uncolCapUnits = toUnits(credit.tier.uncollateralizedCap);
+    const origRatioMult = existingCol > 0 ? Number(loan.principal) / existingCol : credit.tier.collateralMultiplier;
+    const effectiveMult = Math.max(1, credit.tier.collateralMultiplier, origRatioMult);
+    const recalc =
+      newRemainingPrincipalUnits <= uncolCapUnits
+        ? 0
+        : Math.ceil(newRemainingPrincipalUnits / effectiveMult);
+    return Math.max(0, Math.min(existingCol, recalc));
+  }
+
+  public getMaxDepositRepayment(
+    clodOwner: string,
+    loanConfig: LoanConfig,
+    now: Date = new Date(),
+  ): {
+    totalDeposits: number;
+    collateralLocked: number;
+    unlockedDeposits: number;
+    totalOwed: number;
+    canPayFull: boolean;
+    maxAmount: number;
+  } | null {
+    const openLoan = this.sqlite
+      .prepare(
+        `SELECT * FROM loans
+         WHERE clod_owner = ? AND status IN ('defaulted', 'active')
+         ORDER BY CASE status WHEN 'defaulted' THEN 0 ELSE 1 END, id ASC
+         LIMIT 1`,
+      )
+      .get(clodOwner) as RawLoanRow | undefined;
+    if (!openLoan) return null;
+
+    const depRow = this.sqlite
+      .prepare(
+        `SELECT COALESCE(SUM(remaining_amount), 0) AS total
+         FROM deposits
+         WHERE clod_owner = ? AND remaining_amount > 0`,
+      )
+      .get(clodOwner) as { total: number };
+    const totalDepUnits = Number(depRow.total);
+
+    // Estimate current accrued interest up to now without mutating
+    const remPrincipal = Number(openLoan.remaining_principal);
+    const accInterest = Number(openLoan.accrued_interest);
+    const totalOwedUnits = remPrincipal + accInterest;
+    const colUnits = Math.min(totalDepUnits, Number(openLoan.collateral_required));
+    const unlockedUnits = Math.max(0, totalDepUnits - colUnits);
+
+    if (totalOwedUnits <= 0 || totalDepUnits <= 0) {
+      return {
+        totalDeposits: fromUnits(totalDepUnits),
+        collateralLocked: fromUnits(colUnits),
+        unlockedDeposits: fromUnits(unlockedUnits),
+        totalOwed: fromUnits(totalOwedUnits),
+        canPayFull: totalOwedUnits === 0,
+        maxAmount: 0,
+      };
+    }
+
+    // Full payoff unlocks 100% of collateral, so entire deposit balance can cover it!
+    if (totalDepUnits >= totalOwedUnits) {
+      return {
+        totalDeposits: fromUnits(totalDepUnits),
+        collateralLocked: fromUnits(colUnits),
+        unlockedDeposits: fromUnits(unlockedUnits),
+        totalOwed: fromUnits(totalOwedUnits),
+        canPayFull: true,
+        maxAmount: fromUnits(totalOwedUnits),
+      };
+    }
+
+    // Partial repayment from deposits: remaining deposits after paying A must cover post-repayment collateral!
+    if (openLoan.status === 'defaulted' || Number(openLoan.collateral_required) <= 0) {
+      return {
+        totalDeposits: fromUnits(totalDepUnits),
+        collateralLocked: fromUnits(colUnits),
+        unlockedDeposits: fromUnits(unlockedUnits),
+        totalOwed: fromUnits(totalOwedUnits),
+        canPayFull: false,
+        maxAmount: fromUnits(totalDepUnits),
+      };
+    }
+
+    let lo = 0;
+    let hi = Math.min(totalDepUnits, totalOwedUnits - 1);
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      const appliedPrincipal = Math.max(0, mid - accInterest);
+      const newRemPrincipal = Math.max(0, remPrincipal - appliedPrincipal);
+      const reqCol = this.computePostRepaymentCollateralUnits(openLoan, newRemPrincipal, loanConfig);
+      if (totalDepUnits - mid >= reqCol) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+
+    void now;
+    return {
+      totalDeposits: fromUnits(totalDepUnits),
+      collateralLocked: fromUnits(colUnits),
+      unlockedDeposits: fromUnits(unlockedUnits),
+      totalOwed: fromUnits(totalOwedUnits),
+      canPayFull: false,
+      maxAmount: fromUnits(lo),
+    };
+  }
+
+  public repayLoanFromDeposits(params: {
+    clodOwner: string;
+    amount?: number;
+    payFull?: boolean;
+    order: WithdrawalOrder;
+    loanConfig: LoanConfig;
+    now?: Date;
+  }):
+    | {
+        ok: true;
+        loanId: number;
+        applied: number;
+        appliedInterest: number;
+        appliedPrincipal: number;
+        remainingOwed: number;
+        newCollateralRequired: number;
+        loanClosed: boolean;
+      }
+    | { ok: false; error: string } {
+    const now = params.now ?? new Date();
+    const nowIso = now.toISOString();
+
+    return this.transaction(() => {
+      const openLoan = this.sqlite
+        .prepare(
+          `SELECT * FROM loans
+           WHERE clod_owner = ? AND status IN ('defaulted', 'active')
+           ORDER BY CASE status WHEN 'defaulted' THEN 0 ELSE 1 END, id ASC
+           LIMIT 1`,
+        )
+        .get(params.clodOwner) as RawLoanRow | undefined;
+
+      if (!openLoan) {
+        return { ok: false as const, error: 'You do not have an active or defaulted loan to repay' };
+      }
+
+      // Accrue continuous interest up to exact repayment timestamp
+      const { updatedLoan } = this.accrueSingleLoanInternal(openLoan, now);
+      const remPrincipal = Number(updatedLoan.remaining_principal);
+      const accInterest = Number(updatedLoan.accrued_interest);
+      const totalOwedUnits = remPrincipal + accInterest;
+      if (totalOwedUnits <= 0) {
+        return { ok: false as const, error: 'Your loan balance is already zero' };
+      }
+
+      const depRow = this.sqlite
+        .prepare(
+          `SELECT COALESCE(SUM(remaining_amount), 0) AS total
+           FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0`,
+        )
+        .get(params.clodOwner) as { total: number };
+      const totalDepUnits = Number(depRow.total);
+
+      const requestedUnits = params.payFull ? totalOwedUnits : toUnits(params.amount ?? 0);
+      if (requestedUnits <= 0) {
+        return { ok: false as const, error: 'Enter a valid repayment amount' };
+      }
+
+      const applyUnits = Math.min(requestedUnits, totalOwedUnits);
+      if (totalDepUnits < applyUnits) {
+        return {
+          ok: false as const,
+          error: `Insufficient GoonBank deposits (need ${fromUnits(applyUnits)}, have ${fromUnits(totalDepUnits)})`,
+        };
+      }
+
+      const appliedInterestUnits = Math.min(applyUnits, accInterest);
+      const appliedPrincipalUnits = applyUnits - appliedInterestUnits;
+      const newAccInterest = accInterest - appliedInterestUnits;
+      const newRemPrincipal = remPrincipal - appliedPrincipalUnits;
+      const loanClosed = newAccInterest + newRemPrincipal === 0;
+      const newCollateralUnits = loanClosed
+        ? 0
+        : this.computePostRepaymentCollateralUnits(updatedLoan, newRemPrincipal, params.loanConfig);
+
+      // Collateral guardrail on partial deposit repayment:
+      // Remaining deposits must still cover required collateral for the remaining loan balance!
+      if (!loanClosed && totalDepUnits - applyUnits < newCollateralUnits) {
+        const cap = this.getMaxDepositRepayment(params.clodOwner, params.loanConfig, now);
+        const maxHint = cap ? cap.maxAmount : 0;
+        return {
+          ok: false as const,
+          error: `Cannot reduce deposits below required collateral (${fromUnits(newCollateralUnits)} needed for remaining loan). Max partial repayment from deposits: ${maxHint.toLocaleString('en-US')}.`,
+        };
+      }
+
+      // Deduct deposit lots using bank LIFO/FIFO order (preserves 24h matured lots under LIFO)
+      const orderClause = params.order === 'LIFO' ? 'created_at DESC, id DESC' : 'created_at ASC, id ASC';
+      const lots = this.sqlite
+        .prepare(
+          `SELECT id, remaining_amount
+           FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0
+           ORDER BY ${orderClause}`,
+        )
+        .all(params.clodOwner) as Array<{ id: number; remaining_amount: number }>;
+
+      let remainingToDeduct = applyUnits;
+      const updateDepStmt = this.sqlite.prepare(
+        'UPDATE deposits SET remaining_amount = remaining_amount - ? WHERE id = ?',
+      );
+      for (const lot of lots) {
+        if (remainingToDeduct <= 0) break;
+        const avail = Number(lot.remaining_amount);
+        const take = Math.min(avail, remainingToDeduct);
+        if (take > 0) {
+          updateDepStmt.run(take, lot.id);
+          remainingToDeduct -= take;
+        }
+      }
+      if (remainingToDeduct !== 0) {
+        throw new Error(`Deposit repayment invariant violated for ${params.clodOwner}`);
+      }
+
+      if (loanClosed) {
+        this.sqlite
+          .prepare(
+            `UPDATE loans
+             SET accrued_interest = 0, remaining_principal = 0, interest_carry = 0,
+                 collateral_required = 0, status = 'repaid', closed_at = ?, last_interest_at = ?
+             WHERE id = ?`,
+          )
+          .run(nowIso, nowIso, updatedLoan.id);
+      } else {
+        this.sqlite
+          .prepare(
+            `UPDATE loans
+             SET accrued_interest = ?, remaining_principal = ?, collateral_required = ?
+             WHERE id = ?`,
+          )
+          .run(newAccInterest, newRemPrincipal, newCollateralUnits, updatedLoan.id);
+      }
+
+      const source = updatedLoan.status === 'defaulted' ? 'garnishment' : 'repayment';
+      this.sqlite
+        .prepare(
+          `INSERT INTO loan_repayments (
+            loan_id, clod_entry_id, clod_owner, source, amount, applied_interest, applied_principal, created_at
+          ) VALUES (?, NULL, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          updatedLoan.id,
+          params.clodOwner,
+          source,
+          applyUnits,
+          appliedInterestUnits,
+          appliedPrincipalUnits,
+          nowIso,
+        );
+
+      return {
+        ok: true as const,
+        loanId: Number(updatedLoan.id),
+        applied: fromUnits(applyUnits),
+        appliedInterest: fromUnits(appliedInterestUnits),
+        appliedPrincipal: fromUnits(appliedPrincipalUnits),
+        remainingOwed: fromUnits(newAccInterest + newRemPrincipal),
+        newCollateralRequired: fromUnits(newCollateralUnits),
+        loanClosed,
+      };
     });
   }
 

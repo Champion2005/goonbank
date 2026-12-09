@@ -286,6 +286,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         : Math.min(personalCap, loanPool.availableLoanPool);
 
     const clodWalletBalance = db.getKnownOwnerWalletBalance(session.discordId);
+    const depositRepayCapacity = openLoan
+      ? db.getMaxDepositRepayment(session.discordId, config.loans, now)
+      : null;
 
     return {
       account: {
@@ -300,6 +303,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         ? {
             ...openLoanDetail,
             displayName: ownerDisplayMap.get(session.discordId) ?? session.username,
+            depositRepayCapacity,
           }
         : null,
       hasClodToken: Boolean(tokenRow),
@@ -1240,7 +1244,34 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           let normalizedAmount: number;
 
           if (isRepay) {
-            // Bring continuous loan interest up to the exact moment of repayment.
+            const repaySource = body.source === 'deposits' ? 'deposits' : 'wallet';
+            if (repaySource === 'deposits') {
+              const depOutcome = db.repayLoanFromDeposits({
+                clodOwner: session.discordId,
+                amount: payFull ? undefined : Number(body.amount),
+                payFull,
+                order: config.withdrawalOrder,
+                loanConfig: config.loans,
+                now: actionNow,
+              });
+              if (!depOutcome.ok) {
+                sendJson(res, 422, { error: depOutcome.error });
+                return;
+              }
+              logger.info(
+                `[actions] UI repay-from-deposits user=${session.discordId} loan=#${depOutcome.loanId} applied=${depOutcome.applied} closed=${depOutcome.loanClosed}`,
+              );
+              sendJson(res, 200, {
+                ok: true,
+                queued: false,
+                source: 'deposits',
+                amount: depOutcome.applied,
+                outcome: depOutcome,
+              });
+              return;
+            }
+
+            // Wallet repayment: bring continuous loan interest up to the exact moment of repayment.
             db.accrueContinuousLoanInterest(actionNow);
             const openLoan = db.getOpenLoanByOwner(session.discordId);
             if (!openLoan || (openLoan.status !== 'active' && openLoan.status !== 'defaulted')) {

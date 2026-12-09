@@ -564,6 +564,7 @@ ${ACTIVITY_PAGE_HTML}
       builderAction: 'deposit',
       builderFormat: 'json',
       tokenRevealed: false,
+      repaySource: null,
     };
 
     const ROUTES = {
@@ -865,26 +866,90 @@ ${ACTIVITY_PAGE_HTML}
 
       const openLoan = d.me.openLoan;
       if (openLoan) {
+        const cap = openLoan.depositRepayCapacity || {
+          totalDeposits: d.me.account.total ?? 0,
+          collateralLocked: d.me.account.collateralLocked ?? 0,
+          unlockedDeposits: d.me.account.withdrawable ?? 0,
+          totalOwed: openLoan.totalOwed,
+          canPayFull: (d.me.account.total ?? 0) >= openLoan.totalOwed,
+          maxAmount: Math.min(d.me.account.withdrawable ?? 0, openLoan.totalOwed),
+        };
+        if (!state.repaySource) {
+          state.repaySource = !d.me.hasClodToken && cap.maxAmount > 0 ? 'deposits' : 'wallet';
+        }
+        const prevAmtInput = document.getElementById('repayLoanAmount');
+        const activeFocus = document.activeElement && document.activeElement.id === 'repayLoanAmount';
+        const preservedAmt = prevAmtInput && activeFocus ? prevAmtInput.value : null;
+
         title.textContent = 'My Active Loan (#' + openLoan.id + ')';
         limitLabel.textContent = 'Current payoff: ' + fmtNum(openLoan.totalOwed);
         const msLeft = new Date(openLoan.dueAt).getTime() - Date.now();
         const dueStr = msLeft >= 0 ? 'Due in ' + fmtDuration(msLeft) : 'Overdue by ' + fmtDuration(msLeft);
+        const src = state.repaySource === 'deposits' ? 'deposits' : 'wallet';
+        const defaultAmt = preservedAmt !== null
+          ? preservedAmt
+          : (src === 'deposits' ? Math.min(openLoan.totalOwed, cap.maxAmount || openLoan.totalOwed) : openLoan.totalOwed);
+
+        const canRepayNow = src === 'deposits' ? cap.maxAmount > 0 : Boolean(d.me.hasClodToken);
+        const canPayFullNow = src === 'deposits' ? Boolean(cap.canPayFull) : Boolean(d.me.hasClodToken);
+        const buildHint = (mode) => {
+          if (mode === 'deposits') {
+            if (cap.canPayFull) {
+              return cap.collateralLocked > 0
+                ? 'Pay from GoonBank deposits (instant, no Clod token needed): ' + fmtNum(cap.totalDeposits) + ' available (includes ' + fmtNum(cap.collateralLocked) + ' collateral unlocked on full payoff).'
+                : 'Pay from GoonBank deposits (instant, no Clod token needed): ' + fmtNum(cap.totalDeposits) + ' available.';
+            }
+            if (cap.collateralLocked > 0) {
+              return 'Max partial payment from deposits: ' + fmtNum(cap.maxAmount) + ' (' + fmtNum(cap.collateralLocked) + ' locked as collateral — unlocked once full payoff of ' + fmtNum(openLoan.totalOwed) + ' is covered).';
+            }
+            return 'Available from GoonBank deposits: ' + fmtNum(cap.maxAmount) + ' of ' + fmtNum(openLoan.totalOwed) + ' owed.';
+          }
+          if (!d.me.hasClodToken) {
+            return 'Save your personal Clod API token on Overview to repay from your Wallet (or switch to GoonBank deposits).';
+          }
+          const wb = d.me.account.clodWalletBalance;
+          return 'Repay from your Clod wallet' + (typeof wb === 'number' ? ' (balance: ' + fmtNum(wb) + ')' : '') + '. Interest ticks continuously; Pay Full closes to 0.00 in one click.';
+        };
+
         body.innerHTML = \`
           <div class="grid-4" style="margin-bottom:14px;">
             <div class="mini-stat"><div class="k">Remaining Principal</div><div class="v">\${fmtNum(openLoan.remainingPrincipal)}</div></div>
             <div class="mini-stat"><div class="k">Accrued Interest</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(openLoan.accruedInterest)}</div></div>
-            <div class="mini-stat"><div class="k">Est. 1h / 24h</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}" style="font-size:0.9rem;">+\${fmtNum(openLoan.nextHourInterest ?? 0)} / +\${fmtNum(openLoan.next24hInterest ?? openLoan.nextMidnightInterest)}</div></div>
+            <div class="mini-stat"><div class="k">Locked Collateral</div><div class="v \${openLoan.collateralRequired > 0 ? 'gold' : 'muted'}">\${fmtNum(openLoan.collateralRequired)}</div></div>
             <div class="mini-stat"><div class="k">Deadline</div><div class="v \${msLeft < 0 ? 'neg' : ''}" style="font-size:0.9rem;">\${esc(dueStr)}</div></div>
           </div>
-          <form id="repayLoanForm" class="action-row" style="flex-wrap:wrap;">
-            <input type="number" id="repayLoanAmount" class="input" min="0.01" step="any" value="\${openLoan.totalOwed}" placeholder="Repayment amount" required />
-            <button type="submit" class="btn" id="repayLoanBtn" \${d.me.hasClodToken ? '' : 'disabled'}>Repay</button>
-            <button type="button" class="btn" id="payFullLoanBtn" \${d.me.hasClodToken ? '' : 'disabled'}>Pay Full</button>
+          <form id="repayLoanForm" class="action-row" style="flex-wrap:wrap;align-items:center;">
+            <label for="repaySourceSelect" class="muted" style="font-size:12px;white-space:nowrap;">Pay from:</label>
+            <select id="repaySourceSelect" class="select" style="min-width:170px;">
+              <option value="wallet"\${src === 'wallet' ? ' selected' : ''}>Wallet</option>
+              <option value="deposits"\${src === 'deposits' ? ' selected' : ''}>GoonBank deposits</option>
+            </select>
+            <input type="number" id="repayLoanAmount" class="input" min="0.01" step="any" value="\${defaultAmt}" placeholder="Repayment amount" required />
+            <button type="submit" class="btn" id="repayLoanBtn" \${canRepayNow ? '' : 'disabled'}>Repay</button>
+            <button type="button" class="btn" id="payFullLoanBtn" \${canPayFullNow ? '' : 'disabled'}>Pay Full</button>
             <button type="button" class="btn ghost" id="inspectMyLoanBtn">Full History</button>
           </form>
           <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
-          \${d.me.hasClodToken ? '<p class="muted" style="font-size:12px;margin-top:8px;">Interest ticks continuously. Use Pay Full to close your loan to 0.00 in one click.</p>' : '<p class="muted" style="font-size:12px;margin-top:8px;">Save your personal Clod API token on Overview to enable 1-click repayment.</p>'}
+          <p id="repaySourceHint" class="muted" style="font-size:12px;margin-top:8px;">\${esc(buildHint(src))}</p>
         \`;
+
+        if (activeFocus) {
+          const inp = document.getElementById('repayLoanAmount');
+          if (inp) inp.focus();
+        }
+
+        const srcSelect = document.getElementById('repaySourceSelect');
+        srcSelect.addEventListener('change', () => {
+          state.repaySource = srcSelect.value === 'deposits' ? 'deposits' : 'wallet';
+          const isDep = state.repaySource === 'deposits';
+          const repayBtn = document.getElementById('repayLoanBtn');
+          const fullBtn = document.getElementById('payFullLoanBtn');
+          const amtInput = document.getElementById('repayLoanAmount');
+          repayBtn.disabled = isDep ? cap.maxAmount <= 0 : !d.me.hasClodToken;
+          fullBtn.disabled = isDep ? !cap.canPayFull : !d.me.hasClodToken;
+          amtInput.value = isDep ? String(Math.min(openLoan.totalOwed, cap.maxAmount || openLoan.totalOwed)) : String(openLoan.totalOwed);
+          document.getElementById('repaySourceHint').textContent = buildHint(state.repaySource);
+        });
 
         document.getElementById('inspectMyLoanBtn').addEventListener('click', () => {
           renderLoanDetailCard(openLoan, d.me.account, []);
@@ -893,18 +958,30 @@ ${ACTIVITY_PAGE_HTML}
         document.getElementById('payFullLoanBtn').addEventListener('click', async () => {
           const btn = document.getElementById('payFullLoanBtn');
           const repayBtn = document.getElementById('repayLoanBtn');
+          const mode = document.getElementById('repaySourceSelect').value === 'deposits' ? 'deposits' : 'wallet';
           btn.disabled = true;
           repayBtn.disabled = true;
           try {
-            const res = await apiMutate('POST', '/api/actions/repay', { payFull: true });
-            showInlineStatus('loanActionFeedback', res.queued ? res.message : ('Paid off full loan balance of ' + fmtNum(res.amount) + ' (entry #' + res.entryId + ').'), 'ok');
+            const res = await apiMutate('POST', '/api/actions/repay', { payFull: true, source: mode });
+            const msg = res.queued
+              ? res.message
+              : res.source === 'deposits'
+                ? ('Paid off full loan balance of ' + fmtNum(res.amount) + ' from GoonBank deposits.')
+                : ('Paid off full loan balance of ' + fmtNum(res.amount) + ' from Wallet (entry #' + res.entryId + ').');
+            showInlineStatus('loanActionFeedback', msg, 'ok');
             await load();
           } catch (err) {
             showInlineStatus('loanActionFeedback', err.message, 'error');
           } finally {
+            const latestCap = state.data?.me?.openLoan?.depositRepayCapacity;
             const hasTok = Boolean(state.data?.me?.hasClodToken);
-            btn.disabled = !hasTok;
-            repayBtn.disabled = !hasTok;
+            if (mode === 'deposits') {
+              btn.disabled = !latestCap?.canPayFull;
+              repayBtn.disabled = !(latestCap && latestCap.maxAmount > 0);
+            } else {
+              btn.disabled = !hasTok;
+              repayBtn.disabled = !hasTok;
+            }
           }
         });
 
@@ -912,19 +989,31 @@ ${ACTIVITY_PAGE_HTML}
           e.preventDefault();
           const btn = document.getElementById('repayLoanBtn');
           const fullBtn = document.getElementById('payFullLoanBtn');
+          const mode = document.getElementById('repaySourceSelect').value === 'deposits' ? 'deposits' : 'wallet';
           const amt = Number(document.getElementById('repayLoanAmount').value);
           btn.disabled = true;
           fullBtn.disabled = true;
           try {
-            const res = await apiMutate('POST', '/api/actions/repay', { amount: amt });
-            showInlineStatus('loanActionFeedback', res.queued ? res.message : ('Repayment of ' + fmtNum(amt) + ' submitted (entry #' + res.entryId + ').'), 'ok');
+            const res = await apiMutate('POST', '/api/actions/repay', { amount: amt, source: mode });
+            const msg = res.queued
+              ? res.message
+              : res.source === 'deposits'
+                ? ('Applied ' + fmtNum(res.amount) + ' from GoonBank deposits toward your loan.')
+                : ('Repayment of ' + fmtNum(res.amount) + ' submitted from Wallet (entry #' + res.entryId + ').');
+            showInlineStatus('loanActionFeedback', msg, 'ok');
             await load();
           } catch (err) {
             showInlineStatus('loanActionFeedback', err.message, 'error');
           } finally {
+            const latestCap = state.data?.me?.openLoan?.depositRepayCapacity;
             const hasTok = Boolean(state.data?.me?.hasClodToken);
-            btn.disabled = !hasTok;
-            fullBtn.disabled = !hasTok;
+            if (mode === 'deposits') {
+              fullBtn.disabled = !latestCap?.canPayFull;
+              btn.disabled = !(latestCap && latestCap.maxAmount > 0);
+            } else {
+              fullBtn.disabled = !hasTok;
+              btn.disabled = !hasTok;
+            }
           }
         });
       } else {
