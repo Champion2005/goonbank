@@ -253,7 +253,7 @@ ${DASHBOARD_STYLES}
           <div class="score-bar-track">
             <div class="score-bar-fill" id="scoreBarFill" style="width:33.3%;"></div>
           </div>
-          <div class="rate-sub" id="myLoanScoreNote" style="margin-top:6px;margin-bottom:12px;">Default tier: 401–600 · Sign in for your score</div>
+          <div class="rate-sub" id="myLoanScoreNote" style="margin-top:6px;margin-bottom:12px;">Starts at 500 · See <a class="doc-link" href="/docs" data-route="/docs">Guide</a> for full loan terms</div>
           <div class="table-wrap">
             <table class="tier-table">
               <thead>
@@ -1350,11 +1350,12 @@ ${RESEARCH_CLIENT_SCRIPT}
       const scoreBarFillEl = document.getElementById('scoreBarFill');
       scoreBarFillEl.style.width = scorePct.toFixed(1) + '%';
       scoreBarFillEl.className = 'score-bar-fill ' + activeTierId;
-      document.getElementById('myLoanScoreNote').textContent = gs
+      const guideLink = '<a class="doc-link" href="/docs" data-route="/docs">Guide</a>';
+      document.getElementById('myLoanScoreNote').innerHTML = gs
         ? (gs.nextTier
-          ? gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.pointsNeeded + ' pts to ' + gs.nextTier.name + ' (open >4h · 1 pt / 1,000 ClodCoins interest · max 125/loan & 24h)'
-          : gs.score + ' / ' + gs.maxScore + ' · Top tier unlocked')
-        : 'Starts at 500 · open >4h · 1 pt / 1,000 ClodCoins interest · max 125/loan & 24h · −150 on default';
+          ? esc(gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.pointsNeeded + ' pts to ' + gs.nextTier.name) + ' · See ' + guideLink + ' for full loan terms'
+          : esc(gs.score + ' / ' + gs.maxScore + ' · Top tier unlocked') + ' · See ' + guideLink + ' for full loan terms')
+        : 'Starts at 500 · Sign in for your score · See ' + guideLink + ' for full loan terms';
 
       document.getElementById('loanTiersList').innerHTML = tiers.map((t) => {
         const isCur = t.id === activeTierId;
