@@ -1664,7 +1664,7 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
       });
       assert.equal(db.getGoonScore('alice', cfg).score, 500);
 
-      // Real loan #1: 50,000 held 48h -> pays ~12,720 ClodCoins interest -> floor(12720 / 1000) = +12 pts => 512!
+      // Real loan #1: 50,000 held 48h -> pays ~12,720 ClodCoins interest -> floor(12720 / 250) = +50 pts => 550!
       const real1Start = new Date(partialEnd.getTime() + 60_000);
       const real1End = new Date(real1Start.getTime() + 48 * 60 * 60 * 1000);
       db.underwriteAndReserveLoan({
@@ -1684,11 +1684,11 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
         isRepaymentMemo: true,
         createdAt: real1End,
       });
-      assert.equal(db.getGoonScore('alice', cfg).score, 512);
+      assert.equal(db.getGoonScore('alice', cfg).score, 550);
 
       // Real loan #2 (25h later, outside 24h window): alice has 30,000+ deposited (5x => 150k cap),
-      // borrows 150,000 for 6 days -> pays ~146,073 ClodCoins interest (interestCap = 146, timePts = 1450),
-      // capped at MAX_POINTS_PER_LOAN = +125 => 512 + 125 = 637 (Prime: 10%/10x/200k)!
+      // borrows 150,000 for 6 days -> pays ~146,073 ClodCoins interest,
+      // capped at MAX_POINTS_PER_LOAN = +125 => 550 + 125 = 675 (Prime: 10%/10x/200k)!
       db.insertDepositIfNew({
         clodOwner: 'alice',
         clodEntryId: 'dep-alice-col',
@@ -1717,7 +1717,7 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
       });
 
       const prime = db.getGoonScore('alice', cfg);
-      assert.equal(prime.score, 637);
+      assert.equal(prime.score, 675);
       assert.equal(prime.eligibleOnTimeCount, 2);
       assert.equal(prime.tier.id, 'prime');
       assert.equal(prime.tier.dailyRateBps, 1000);
@@ -1744,7 +1744,7 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
         isRepaymentMemo: true,
         createdAt: fast2End,
       });
-      assert.equal(db.getGoonScore('alice', cfg).score, 637);
+      assert.equal(db.getGoonScore('alice', cfg).score, 675);
 
       const cursorMs = fast2End.getTime() + 60_000;
 
