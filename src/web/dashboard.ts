@@ -490,15 +490,15 @@ ${ACTIVITY_PAGE_HTML}
           <section class="card doc-card">
             <h3>Deposit &amp; Withdraw</h3>
             <ul>
-              <li><strong>Deposit:</strong> Send to <span class="mono" id="docVault">goonbank@Champion</span> (or use 1-click Deposit on Overview). 24h lockup, then <strong>1%/day</strong> compounding at 12:00 AM ET.</li>
-              <li><strong>Withdraw:</strong> Withdraw unlocked balance anytime via 1-click Withdraw on Overview or <span class="mono">POST /request</span>.</li>
+              <li><strong>Deposit:</strong> Use <strong>Deposit</strong> in <strong>My Account</strong> on Overview (or transfer to <span class="mono" id="docVault">goonbank@Champion</span>). 24h lockup, then <strong>1%/day</strong> compounding at 12:00 AM ET.</li>
+              <li><strong>Withdraw:</strong> Use <strong>Withdraw</strong> in <strong>My Account</strong> on Overview anytime to pull your unlocked balance back to your Clod wallet.</li>
             </ul>
           </section>
 
           <section class="card doc-card">
             <h3>Borrowing, Loans &amp; GoonScore™ (300–900)</h3>
             <ul>
-              <li><strong>How Loans Work:</strong> Borrow 1-click on Loans or via <span class="mono">POST /request</span> with memo <span class="mono">LOAN</span> (1 open loan per user, 75% global pool cap). Interest compounds <strong>continuously</strong> for a <strong>7-day term</strong>; repay anytime via 1-click Pay Full or <span class="mono">POST /send</span> with memo <span class="mono">REPAY</span> (applies to interest first, then principal; overpayment credits to savings). Borrowing above your uncollateralized cap locks <span class="mono">loan ÷ multiplier</span> of your deposits as collateral.</li>
+              <li><strong>How Loans Work:</strong> Sign in and click <strong>Borrow Now</strong> on the <strong>Loans</strong> tab (1 open loan per user, 75% global pool cap). Interest compounds <strong>continuously</strong> for a <strong>7-day term</strong>; use <strong>Repay</strong> or <strong>Pay Full</strong> on your active loan anytime (payments cover interest first, then principal; any overpayment credits to savings). Borrowing above your uncollateralized cap locks <span class="mono">loan ÷ multiplier</span> of your GoonBank deposits as collateral until repaid.</li>
               <li><strong>GoonScore™ Progression:</strong> Starts at <strong>500</strong> (<span class="mono">401–600</span> Standard: 12%/day, 5× deposits, 50k uncollateralized). Repaying a loan on time that stayed <strong>open &gt;4 hours</strong> awards up to <strong>+50 pts</strong> plus <strong>+10 pts/hr</strong> past 4h — capped by actual interest paid (<strong>1 pt per 20 Clods</strong> of real interest) and <strong>125 pts max per loan / rolling 24h</strong>, preventing dust-loan or partial-repay farming while unlocking <strong>Prime</strong> (601–800: 10% / 10× / 200k) and <strong>Apex</strong> (801–900: 6% / 20× / 500k).</li>
               <li><strong>Default (&gt;7d unpaid):</strong> Drops GoonScore by <strong>−150</strong> (into <span class="mono">300–400</span> Restricted: 18%/day, 2× deposits, no uncollateralized loans), seizes collateral, raises interest to <strong>100%/day</strong> continuous, and garnishes 100% of incoming deposits.</li>
             </ul>
