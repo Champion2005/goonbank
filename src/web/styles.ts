@@ -271,6 +271,96 @@ export const DASHBOARD_STYLES = `
     .card.highlight { border-color: var(--border-gold); }
     .card.danger { border-color: rgba(239, 68, 68, 0.3); }
 
+    /* ClodStreet Promo Banner (Overview top only) */
+    .cs-promo {
+      position: relative;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px 24px;
+      padding: 18px 22px;
+      margin-bottom: 18px;
+      border-radius: var(--radius);
+      border: 1px solid rgba(212, 168, 67, 0.46);
+      background:
+        radial-gradient(circle at 12% 15%, rgba(212, 168, 67, 0.16), transparent 52%),
+        linear-gradient(135deg, rgba(212, 168, 67, 0.09) 0%, #0e1217 58%, rgba(212, 168, 67, 0.05) 100%);
+      overflow: hidden;
+    }
+    .cs-promo::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--gold), rgba(243, 239, 230, 0.8), var(--gold), transparent);
+      opacity: 0.85;
+    }
+    .cs-promo-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+      flex: 1 1 320px;
+    }
+    .cs-promo-eyebrow {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+    .cs-promo-title {
+      font-family: var(--font-serif);
+      font-size: clamp(1.65rem, 2.7vw, 2.15rem);
+      font-weight: 400;
+      line-height: 1.05;
+      letter-spacing: -0.01em;
+      color: var(--text-0);
+    }
+    .cs-promo-title em {
+      font-style: italic;
+      color: var(--gold);
+    }
+    .cs-promo-sub {
+      font-family: var(--font-serif);
+      font-style: normal;
+      color: var(--text-0);
+      font-size: 0.78em;
+    }
+    .cs-promo-desc {
+      font-size: 13px;
+      color: var(--text-1);
+      max-width: 620px;
+    }
+    .cs-promo-cta {
+      border-color: rgba(212, 168, 67, 0.68);
+      background: linear-gradient(180deg, rgba(212, 168, 67, 0.24), rgba(212, 168, 67, 0.14));
+      color: #f7dfb0;
+      padding: 10px 18px;
+      font-weight: 600;
+      font-size: 12.5px;
+      flex-shrink: 0;
+    }
+    .cs-promo-cta:hover {
+      background: linear-gradient(180deg, rgba(212, 168, 67, 0.34), rgba(212, 168, 67, 0.2));
+      border-color: var(--gold);
+    }
+    .gate-actions {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      max-width: 240px;
+      margin: 0 auto;
+    }
+    .gate-actions .btn {
+      width: 100%;
+    }
+
     .metric-label {
       font-size: 12px;
       font-weight: 500;

@@ -4,7 +4,10 @@ export const ACTIVITY_PAGE_HTML = `    <!-- PAGE 3: ACTIVITY -->
         <section id="activityAuthGate" class="card gate-card hidden">
           <h2 class="section-title">Transaction History is Private</h2>
           <p>Sign in with Discord to view your deposits, withdrawals, and loan repayments.</p>
-          <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+          <div class="gate-actions">
+            <a href="https://discord.gg/DKbT7mYXW" target="_blank" rel="noopener noreferrer" class="btn">Join Doom Core Discord ↗</a>
+            <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+          </div>
         </section>
 
         <section id="activityTableCard" class="card hidden">

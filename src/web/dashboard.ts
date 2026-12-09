@@ -47,6 +47,15 @@ ${DASHBOARD_STYLES}
 
     <!-- PAGE 1: OVERVIEW -->
     <main id="page-overview" class="page">
+      <section class="cs-promo" aria-label="ClodStreet, A GoonBank Service">
+        <div class="cs-promo-copy">
+          <span class="cs-promo-eyebrow">Live Brokerage · Powered by GoonScore™</span>
+          <div class="cs-promo-title"><em>ClodStreet</em><span class="cs-promo-sub">, A GoonBank Service</span></div>
+          <p class="cs-promo-desc">Trade 23/5 US stocks &amp; 24/7 crypto on ClodCoins with up to 5× isolated leverage and instant GoonBank transfers.</p>
+        </div>
+        <a href="https://clodstreet.apatel.xyz" target="_blank" rel="noopener noreferrer" class="btn cs-promo-cta">Trade on ClodStreet ↗</a>
+      </section>
+
       <div class="grid-2">
         <section class="card highlight">
           <div class="metric-label">
@@ -104,7 +113,10 @@ ${DASHBOARD_STYLES}
       <section id="overviewAuthGate" class="card gate-card hidden">
         <h2 class="section-title">Account Access Restricted</h2>
         <p>Individual balances, deposits, and loans are private. Sign in with Discord and verify server membership to manage your account.</p>
-        <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+        <div class="gate-actions">
+          <a href="https://discord.gg/DKbT7mYXW" target="_blank" rel="noopener noreferrer" class="btn">Join Doom Core Discord ↗</a>
+          <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+        </div>
       </section>
 
       <!-- Authenticated Member: My Account + 1-Click Deposit/Withdraw -->
@@ -308,7 +320,10 @@ ${DASHBOARD_STYLES}
         <section id="loansAuthGate" class="card gate-card hidden">
           <h2 class="section-title">Sign in to Borrow or View Your Loan</h2>
           <p>Loan balances and borrowing actions require Discord server verification.</p>
-          <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+          <div class="gate-actions">
+            <a href="https://discord.gg/DKbT7mYXW" target="_blank" rel="noopener noreferrer" class="btn">Join Doom Core Discord ↗</a>
+            <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+          </div>
         </section>
 
         <!-- Authenticated Member: 1-Click Borrow or Repay Panel -->
