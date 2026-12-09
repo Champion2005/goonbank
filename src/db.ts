@@ -149,6 +149,36 @@ export interface HistoryItem {
   detail?: string | null;
 }
 
+export type ActivityItemType =
+  | 'deposit'
+  | 'withdrawal'
+  | 'borrow'
+  | 'repayment'
+  | 'collateral_seizure'
+  | 'interest'
+  | 'seed';
+
+export type ActivityFilterType = 'all' | ActivityItemType;
+
+export interface ActivityRecord {
+  type: ActivityItemType;
+  id: string;
+  clodOwner: string;
+  amount: number;
+  status: HistoryItem['status'];
+  createdAt: string;
+  detail?: string | null;
+}
+
+export interface PaginatedActivityResult {
+  page: number;
+  perPage: number;
+  total: number;
+  totalPages: number;
+  items: ActivityRecord[];
+  uniqueOwners: string[];
+}
+
 export type ReserveWithdrawalResult =
   | { action: 'skip' }
   | { action: 'rejected'; available: number; reason: string }
@@ -2329,6 +2359,148 @@ export class GoonBankDB {
       createdAt: r.created_at,
       detail: r.detail,
     }));
+  }
+
+  public getPaginatedActivity(params: {
+    scopedOwner?: string | null;
+    filterOwner?: string | null;
+    clodOwner?: string | null;
+    type?: ActivityFilterType;
+    page?: number;
+    perPage?: number;
+  } = {}): PaginatedActivityResult {
+    const perPage: 10 | 25 | 100 =
+      params.perPage === 10 || params.perPage === 25 || params.perPage === 100
+        ? params.perPage
+        : 25;
+
+    const scopedOwner = (params.scopedOwner ?? params.clodOwner ?? null)?.trim() || null;
+    const filterOwner = params.filterOwner?.trim() || null;
+    const effectiveOwner = scopedOwner ?? filterOwner;
+    const typeFilter = params.type && params.type !== 'all' ? params.type : null;
+
+    const unifiedCte = `
+      WITH unified AS (
+        SELECT
+          source AS type,
+          COALESCE(clod_entry_id, 'INT-' || id) AS id,
+          clod_owner,
+          original_amount AS amount,
+          'credited' AS status,
+          created_at,
+          NULL AS detail
+        FROM deposits
+        UNION ALL
+        SELECT
+          'withdrawal' AS type,
+          clod_request_id AS id,
+          clod_owner,
+          amount,
+          status,
+          created_at,
+          NULL AS detail
+        FROM withdrawals
+        UNION ALL
+        SELECT
+          'seed' AS type,
+          clod_entry_id AS id,
+          clod_owner,
+          amount,
+          'seeded' AS status,
+          created_at,
+          memo AS detail
+        FROM treasury_seeds
+        UNION ALL
+        SELECT
+          'borrow' AS type,
+          'LOAN-' || id AS id,
+          clod_owner,
+          principal AS amount,
+          status,
+          created_at,
+          rejection_reason AS detail
+        FROM loans
+        UNION ALL
+        SELECT
+          CASE source WHEN 'collateral_seizure' THEN 'collateral_seizure' ELSE 'repayment' END AS type,
+          COALESCE(clod_entry_id, 'REPAY-' || id) AS id,
+          clod_owner,
+          amount,
+          'completed' AS status,
+          created_at,
+          source AS detail
+        FROM loan_repayments
+      )
+    `;
+
+    const ownerRows = scopedOwner
+      ? (this.sqlite
+          .prepare(`${unifiedCte} SELECT DISTINCT clod_owner FROM unified WHERE clod_owner = ? ORDER BY clod_owner ASC`)
+          .all(scopedOwner) as Array<{ clod_owner: string }>)
+      : (this.sqlite
+          .prepare(`${unifiedCte} SELECT DISTINCT clod_owner FROM unified ORDER BY clod_owner ASC`)
+          .all() as Array<{ clod_owner: string }>);
+
+    const uniqueOwners = ownerRows.map((r) => r.clod_owner);
+
+    const whereClauses: string[] = [];
+    const whereParams: string[] = [];
+    if (effectiveOwner) {
+      whereClauses.push('clod_owner = ?');
+      whereParams.push(effectiveOwner);
+    }
+    if (typeFilter) {
+      whereClauses.push('type = ?');
+      whereParams.push(typeFilter);
+    }
+    const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+
+    const countRow = this.sqlite
+      .prepare(`${unifiedCte} SELECT COUNT(*) AS cnt FROM unified ${whereSql}`)
+      .get(...whereParams) as { cnt: number };
+
+    const total = Number(countRow.cnt);
+    const totalPages = Math.max(1, Math.ceil(total / perPage));
+    const requestedPage =
+      typeof params.page === 'number' && Number.isFinite(params.page) ? Math.floor(params.page) : 1;
+    const page = Math.min(Math.max(1, requestedPage), totalPages);
+    const offset = (page - 1) * perPage;
+
+    const rows = this.sqlite
+      .prepare(
+        `${unifiedCte}
+         SELECT type, id, clod_owner, amount, status, created_at, detail
+         FROM unified
+         ${whereSql}
+         ORDER BY created_at DESC, id DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...whereParams, perPage, offset) as Array<{
+      type: ActivityItemType;
+      id: string;
+      clod_owner: string;
+      amount: number;
+      status: HistoryItem['status'];
+      created_at: string;
+      detail: string | null;
+    }>;
+
+    return {
+      page,
+      perPage,
+      total,
+      totalPages,
+      items: rows.map((r) => ({
+        type: r.type,
+        id: r.id,
+        clodOwner: r.clod_owner,
+        amount: fromUnits(Number(r.amount)),
+        status: r.status,
+        createdAt: r.created_at,
+        detail: r.detail,
+      })),
+      uniqueOwners,
+    };
   }
 
   public getInterestRuns(limit = 30): InterestRunRow[] {

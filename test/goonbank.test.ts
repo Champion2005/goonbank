@@ -1378,3 +1378,192 @@ describe('GoonBank Clod Outage Failsafes (Outbox Queue, Reconciliation, Default 
     }
   });
 });
+
+describe('GoonBank Paginated Activity Query', () => {
+  it('supports perPage 10/25/100, multi-page slicing & clamping, type filters, and filterOwner vs scopedOwner', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const baseMs = Date.parse('2026-06-01T00:00:00.000Z');
+      const atMin = (m: number) => new Date(baseMs + m * 60_000).toISOString();
+
+      // 1. Seed treasury (owner: treasury)
+      db.insertTreasurySeedIfNew({
+        clodEntryId: 'seed-1',
+        clodOwner: 'treasury',
+        amount: 500_000,
+        memo: 'SEED initial',
+        createdAt: atMin(1),
+      });
+
+      // 2. Insert 28 deposits split across alice (20) and bob (8) so we exceed 25 rows for pagination
+      for (let i = 1; i <= 20; i++) {
+        db.insertDepositIfNew({
+          clodOwner: 'alice',
+          clodEntryId: `dep-alice-${String(i).padStart(2, '0')}`,
+          amount: 100 + i,
+          createdAt: atMin(10 + i),
+        });
+      }
+      for (let i = 1; i <= 8; i++) {
+        db.insertDepositIfNew({
+          clodOwner: 'bob',
+          clodEntryId: `dep-bob-${String(i).padStart(2, '0')}`,
+          amount: 500,
+          createdAt: atMin(40 + i),
+        });
+      }
+
+      // 3. Withdrawal for alice
+      const wRes = db.reserveWithdrawal({
+        clodRequestId: 'wdr-alice-1',
+        clodOwner: 'alice',
+        amount: 50,
+        order: 'LIFO',
+        createdAt: atMin(60),
+      });
+      assert.equal(wRes.action, 'reserved');
+      db.markWithdrawalCompleted('wdr-alice-1');
+
+      // 4. Savings interest run (adds interest rows for alice & bob)
+      const interestRes = db.executeDailyInterest('2026-06-05', new Date('2026-06-05T04:00:00.000Z'));
+      assert.equal(interestRes.executed, true);
+      assert.equal(interestRes.accountsPaid, 2);
+
+      // 5. Loans, repayment, and collateral seizure
+      const loanConfig = {
+        dailyRateBps: 1200,
+        defaultDailyRateBps: 10000,
+        termDays: 7,
+        uncollateralizedCap: 50_000,
+        collateralMultiplier: 10,
+        poolUtilizationCap: 0.75,
+        minAmount: 1,
+      };
+
+      // Charlie borrows later (still active on 2026-06-14) and makes a repayment
+      const charlieLoanStart = new Date('2026-06-10T12:00:00.000Z');
+      const rCharlie = db.underwriteAndReserveLoan({
+        clodRequestId: 'loan-charlie-1',
+        clodOwner: 'charlie',
+        amount: 1_000,
+        liveVaultBalance: 1_000_000,
+        loanConfig,
+        createdAt: charlieLoanStart,
+        now: charlieLoanStart,
+      });
+      assert.equal(rCharlie.action, 'reserved');
+      db.activatePendingLoan('loan-charlie-1', charlieLoanStart);
+
+      const repayRes = db.ingestIncomingTransfer({
+        clodOwner: 'charlie',
+        clodEntryId: 'repay-charlie-1',
+        amount: 250,
+        isRepaymentMemo: true,
+        createdAt: new Date('2026-06-10T13:00:00.000Z'),
+      });
+      assert.equal(repayRes.action, 'repaid');
+
+      // Bob borrows and defaults -> triggers collateral_seizure
+      const bobLoanStart = new Date('2026-06-06T14:00:00.000Z');
+      const rBob = db.underwriteAndReserveLoan({
+        clodRequestId: 'loan-bob-1',
+        clodOwner: 'bob',
+        amount: 20_000,
+        liveVaultBalance: 1_000_000,
+        loanConfig,
+        createdAt: bobLoanStart,
+        now: bobLoanStart,
+      });
+      assert.equal(rBob.action, 'reserved');
+      db.activatePendingLoan('loan-bob-1', bobLoanStart);
+
+      const defaulted = db.processOverdueLoans(new Date('2026-06-14T15:00:00.000Z'));
+      assert.equal(defaulted.length, 1);
+      assert.ok(defaulted[0]!.seizedCollateral > 0);
+
+      // Total rows: 1 seed + 28 deposits + 1 withdrawal + 2 interest + 2 loans (borrow) + 1 repayment + 1 collateral_seizure = 36
+      const p10Page1 = db.getPaginatedActivity({ page: 1, perPage: 10 });
+      assert.equal(p10Page1.total, 36);
+      assert.equal(p10Page1.perPage, 10);
+      assert.equal(p10Page1.totalPages, 4);
+      assert.equal(p10Page1.page, 1);
+      assert.equal(p10Page1.items.length, 10);
+      assert.deepEqual(p10Page1.uniqueOwners, ['alice', 'bob', 'charlie', 'treasury']);
+
+      // Page 4 with perPage=10 should have the remaining 6 items, disjoint from page 1
+      const p10Page4 = db.getPaginatedActivity({ page: 4, perPage: 10 });
+      assert.equal(p10Page4.page, 4);
+      assert.equal(p10Page4.items.length, 6);
+      assert.equal(
+        p10Page1.items.some((a) => p10Page4.items.some((b) => b.id === a.id && b.type === a.type)),
+        false,
+      );
+
+      // Clamping: page 999 -> page 4, page -5 -> page 1
+      assert.equal(db.getPaginatedActivity({ page: 999, perPage: 10 }).page, 4);
+      assert.equal(db.getPaginatedActivity({ page: -5, perPage: 10 }).page, 1);
+
+      // perPage = 25 (2 pages: 25 + 11) and invalid perPage falls back to 25
+      const p25Page1 = db.getPaginatedActivity({ page: 1, perPage: 25 });
+      assert.equal(p25Page1.perPage, 25);
+      assert.equal(p25Page1.totalPages, 2);
+      assert.equal(p25Page1.items.length, 25);
+      const p25Page2 = db.getPaginatedActivity({ page: 2, perPage: 25 });
+      assert.equal(p25Page2.items.length, 11);
+      assert.equal(db.getPaginatedActivity({ perPage: 42 }).perPage, 25);
+
+      // perPage = 100 (1 page with all 36 items)
+      const p100 = db.getPaginatedActivity({ page: 1, perPage: 100 });
+      assert.equal(p100.perPage, 100);
+      assert.equal(p100.totalPages, 1);
+      assert.equal(p100.items.length, 36);
+
+      // Type filters: borrow, repayment, collateral_seizure, seed, withdrawal, interest, deposit
+      const borrows = db.getPaginatedActivity({ type: 'borrow', perPage: 100 });
+      assert.equal(borrows.total, 2);
+      assert.ok(borrows.items.every((item) => item.type === 'borrow'));
+      assert.deepEqual(
+        borrows.items.map((item) => item.clodOwner).sort(),
+        ['bob', 'charlie'],
+      );
+
+      const repayments = db.getPaginatedActivity({ type: 'repayment', perPage: 100 });
+      assert.equal(repayments.total, 1);
+      assert.equal(repayments.items[0]!.type, 'repayment');
+      assert.equal(repayments.items[0]!.clodOwner, 'charlie');
+      assert.equal(repayments.items[0]!.amount, 250);
+
+      const seizures = db.getPaginatedActivity({ type: 'collateral_seizure', perPage: 100 });
+      assert.equal(seizures.total, 1);
+      assert.equal(seizures.items[0]!.type, 'collateral_seizure');
+      assert.equal(seizures.items[0]!.clodOwner, 'bob');
+
+      assert.equal(db.getPaginatedActivity({ type: 'seed' }).total, 1);
+      assert.equal(db.getPaginatedActivity({ type: 'withdrawal' }).total, 1);
+      assert.equal(db.getPaginatedActivity({ type: 'interest' }).total, 2);
+      assert.equal(db.getPaginatedActivity({ type: 'deposit', perPage: 100 }).total, 28);
+
+      // filterOwner filters items & total, while uniqueOwners retains ALL people in scope
+      const adminFiltered = db.getPaginatedActivity({
+        scopedOwner: null,
+        filterOwner: 'charlie',
+        perPage: 25,
+      });
+      assert.equal(adminFiltered.total, 2); // 1 borrow + 1 repayment
+      assert.ok(adminFiltered.items.every((item) => item.clodOwner === 'charlie'));
+      assert.deepEqual(adminFiltered.uniqueOwners, ['alice', 'bob', 'charlie', 'treasury']);
+
+      // scopedOwner restricts BOTH items and uniqueOwners (and overrides filterOwner)
+      const userScoped = db.getPaginatedActivity({
+        scopedOwner: 'charlie',
+        filterOwner: 'alice',
+        perPage: 25,
+      });
+      assert.equal(userScoped.total, 2);
+      assert.ok(userScoped.items.every((item) => item.clodOwner === 'charlie'));
+      assert.deepEqual(userScoped.uniqueOwners, ['charlie']);
+    } finally {
+      db.close();
+    }
+  });
+});

@@ -1,3 +1,6 @@
+import { DASHBOARD_STYLES } from './styles.js';
+import { ACTIVITY_CLIENT_SCRIPT, ACTIVITY_PAGE_HTML } from './activity-view.js';
+
 export function renderDashboardHtml(): string {
   return `<!DOCTYPE html>
 <html lang="en" class="dark">
@@ -10,595 +13,7 @@ export function renderDashboardHtml(): string {
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <style>
-    :root {
-      --bg-0: #07090b;
-      --bg-1: #0e1217;
-      --bg-2: #151b23;
-      --border: rgba(255, 255, 255, 0.08);
-      --border-gold: rgba(212, 168, 67, 0.28);
-      --text-0: #f3efe6;
-      --text-1: #a4acb8;
-      --text-2: #666f7d;
-      --gold: #d4a843;
-      --gold-soft: rgba(212, 168, 67, 0.12);
-      --emerald: #22c55e;
-      --emerald-soft: rgba(34, 197, 94, 0.12);
-      --amber: #f59e0b;
-      --amber-soft: rgba(245, 158, 11, 0.12);
-      --crimson: #ef4444;
-      --crimson-soft: rgba(239, 68, 68, 0.12);
-      --sky: #38bdf8;
-      --sky-soft: rgba(56, 189, 248, 0.12);
-      --discord: #5865f2;
-      --radius: 10px;
-      --font-serif: 'Instrument Serif', Georgia, serif;
-      --font-sans: 'DM Sans', system-ui, sans-serif;
-      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
-    }
-
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      scrollbar-width: thin;
-      scrollbar-color: rgba(212, 168, 67, 0.32) #0a0d11;
-    }
-
-    *::-webkit-scrollbar {
-      width: 7px;
-      height: 7px;
-    }
-    *::-webkit-scrollbar-track {
-      background: #0a0d11;
-      border-radius: 99px;
-    }
-    *::-webkit-scrollbar-thumb {
-      background: rgba(212, 168, 67, 0.28);
-      border-radius: 99px;
-      border: 1px solid #0a0d11;
-    }
-    *::-webkit-scrollbar-thumb:hover {
-      background: rgba(212, 168, 67, 0.52);
-    }
-    *::-webkit-scrollbar-corner {
-      background: #0a0d11;
-    }
-
-    html, body {
-      background: var(--bg-0);
-      color: var(--text-0);
-      font-family: var(--font-sans);
-      min-height: 100vh;
-      -webkit-font-smoothing: antialiased;
-      line-height: 1.5;
-    }
-
-    .shell {
-      max-width: 1120px;
-      margin: 0 auto;
-      padding: 24px 20px 56px;
-    }
-
-    /* Top Bar */
-    .topbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      padding-bottom: 18px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 26px;
-    }
-
-    .brand {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      text-decoration: none;
-      color: var(--text-0);
-    }
-
-    .brand-name {
-      font-family: var(--font-serif);
-      font-size: 1.9rem;
-      font-weight: 400;
-      line-height: 1;
-      letter-spacing: -0.01em;
-    }
-
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--text-2);
-      flex-shrink: 0;
-    }
-    .dot.live { background: var(--emerald); box-shadow: 0 0 8px rgba(34, 197, 94, 0.6); }
-    .dot.warn { background: var(--amber); }
-    .dot.err { background: var(--crimson); }
-
-    .nav {
-      display: flex;
-      align-items: center;
-      gap: 4px;
-    }
-
-    .nav a {
-      text-decoration: none;
-      color: var(--text-1);
-      font-size: 13.5px;
-      font-weight: 500;
-      padding: 7px 13px;
-      border-radius: 8px;
-      transition: color 0.15s, background 0.15s;
-    }
-    .nav a:hover { color: var(--text-0); background: var(--bg-1); }
-    .nav a.active { color: var(--gold); background: var(--gold-soft); }
-
-    .topbar-right {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      flex-wrap: wrap;
-    }
-
-    .countdown-box {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--text-1);
-    }
-    .countdown-box strong {
-      color: var(--text-0);
-      font-weight: 500;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .user-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 13px;
-      color: var(--text-0);
-    }
-    .avatar {
-      width: 24px;
-      height: 24px;
-      border-radius: 50%;
-      object-fit: cover;
-      border: 1px solid var(--border);
-    }
-
-    /* Buttons */
-    .btn {
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 7px;
-      border: 1px solid var(--border-gold);
-      background: var(--gold-soft);
-      color: var(--gold);
-      padding: 7px 13px;
-      border-radius: 7px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      text-decoration: none;
-      transition: background 0.15s, border-color 0.15s;
-    }
-    .btn:hover { background: rgba(212, 168, 67, 0.2); }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn.discord {
-      border-color: rgba(88, 101, 242, 0.55);
-      background: rgba(88, 101, 242, 0.16);
-      color: #c7ceff;
-      font-family: var(--font-sans);
-      font-weight: 500;
-      font-size: 13px;
-    }
-    .btn.discord:hover { background: rgba(88, 101, 242, 0.28); }
-    .btn.ghost {
-      border-color: var(--border);
-      background: var(--bg-0);
-      color: var(--text-1);
-    }
-    .btn.ghost:hover { color: var(--text-0); border-color: rgba(255, 255, 255, 0.2); }
-    .btn.danger {
-      border-color: rgba(239, 68, 68, 0.4);
-      background: var(--crimson-soft);
-      color: #fca5a5;
-    }
-
-    /* Alerts & Toasts */
-    .alert {
-      display: none;
-      padding: 12px 16px;
-      border-radius: var(--radius);
-      margin-bottom: 20px;
-      font-size: 13px;
-      border: 1px solid rgba(245, 158, 11, 0.35);
-      background: rgba(245, 158, 11, 0.09);
-      color: #fde68a;
-    }
-    .alert.show { display: block; }
-    .alert.danger {
-      border-color: rgba(239, 68, 68, 0.4);
-      background: rgba(239, 68, 68, 0.1);
-      color: #fecaca;
-    }
-    .alert.success {
-      border-color: rgba(34, 197, 94, 0.4);
-      background: rgba(34, 197, 94, 0.1);
-      color: #bbf7d0;
-    }
-
-    .page { display: none; }
-    .page.active { display: block; }
-    .hidden { display: none !important; }
-
-    /* Layout Grids */
-    .grid-2 {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 16px;
-      margin-bottom: 16px;
-    }
-    .grid-3 {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 16px;
-      margin-bottom: 24px;
-    }
-    .grid-4 {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 12px;
-      margin-bottom: 24px;
-    }
-    @media (max-width: 860px) {
-      .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .grid-3 { grid-template-columns: 1fr; }
-    }
-    @media (max-width: 640px) {
-      .grid-2, .grid-4 { grid-template-columns: 1fr; }
-    }
-
-    .card {
-      background: var(--bg-1);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 20px;
-    }
-    .card.highlight { border-color: var(--border-gold); }
-    .card.danger { border-color: rgba(239, 68, 68, 0.3); }
-
-    .metric-label {
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--text-1);
-      margin-bottom: 8px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-
-    .metric-val {
-      font-family: var(--font-mono);
-      font-size: clamp(1.7rem, 2.6vw, 2.3rem);
-      font-weight: 600;
-      font-variant-numeric: tabular-nums;
-      letter-spacing: -0.02em;
-      color: var(--text-0);
-      line-height: 1.15;
-    }
-    .metric-val.sm { font-size: 1.35rem; }
-    .metric-val.gold { color: var(--gold); }
-    .metric-val.pos { color: var(--emerald); }
-    .metric-val.neg { color: var(--crimson); }
-
-    .metric-foot {
-      margin-top: 10px;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--text-2);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 14px;
-    }
-    .metric-foot span strong { color: var(--text-1); font-weight: 500; }
-
-    .section-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 14px;
-    }
-    .section-title { font-size: 15px; font-weight: 600; color: var(--text-0); }
-
-    .input, .search {
-      background: var(--bg-0);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 7px 11px;
-      color: var(--text-0);
-      font-family: var(--font-mono);
-      font-size: 12.5px;
-      outline: none;
-    }
-    .input:focus, .search:focus { border-color: var(--gold); }
-    .search { width: 210px; }
-
-    /* Tables */
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th {
-      text-align: left;
-      padding: 9px 10px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      font-weight: 500;
-      color: var(--text-2);
-      border-bottom: 1px solid var(--border);
-      white-space: nowrap;
-    }
-    td {
-      padding: 11px 10px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-      white-space: nowrap;
-      font-variant-numeric: tabular-nums;
-    }
-    tbody tr:last-child td { border-bottom: none; }
-    tbody tr:hover { background: rgba(255, 255, 255, 0.02); }
-    tr.clickable { cursor: pointer; }
-    tr.selected-row { background: rgba(212, 168, 67, 0.08); }
-    tr.default-row td { color: #fca5a5; }
-
-    .num { text-align: right; font-family: var(--font-mono); }
-    .mono { font-family: var(--font-mono); }
-    .muted { color: var(--text-2); }
-    .pos { color: var(--emerald); }
-    .neg { color: var(--crimson); }
-    .gold { color: var(--gold); }
-
-    .tag {
-      display: inline-block;
-      padding: 2px 7px;
-      border-radius: 5px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      text-transform: lowercase;
-    }
-    .tag.active, .tag.loan { background: var(--amber-soft); color: var(--amber); }
-    .tag.defaulted, .tag.rejected, .tag.collateral_seizure { background: var(--crimson-soft); color: var(--crimson); }
-    .tag.repaid, .tag.completed, .tag.credited, .tag.deposit, .tag.loan_repayment { background: var(--emerald-soft); color: var(--emerald); }
-    .tag.interest { background: var(--gold-soft); color: var(--gold); }
-    .tag.withdrawal { background: var(--sky-soft); color: var(--sky); }
-    .tag.seed, .tag.seeded { background: rgba(168, 85, 247, 0.14); color: #c084fc; }
-    .tag.pending { background: var(--amber-soft); color: var(--amber); }
-
-    .tabs {
-      display: inline-flex;
-      gap: 4px;
-      background: var(--bg-0);
-      padding: 3px;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-    }
-    .tab {
-      cursor: pointer;
-      border: none;
-      background: transparent;
-      color: var(--text-1);
-      padding: 5px 10px;
-      border-radius: 6px;
-      font-size: 12px;
-      font-weight: 500;
-    }
-    .tab.active { background: var(--bg-2); color: var(--text-0); }
-
-    /* Action Boxes */
-    .action-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 14px;
-      margin-top: 14px;
-    }
-    @media (max-width: 680px) {
-      .action-grid { grid-template-columns: 1fr; }
-    }
-    .action-box {
-      background: var(--bg-0);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .action-row {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-    }
-    .action-row input { flex: 1; min-width: 0; }
-
-    .inline-status {
-      display: none;
-      font-size: 12px;
-      line-height: 1.45;
-      padding: 8px 10px;
-      border-radius: 7px;
-      border: 1px solid transparent;
-    }
-    .inline-status.show { display: block; }
-    .inline-status.ok {
-      border-color: rgba(34, 197, 94, 0.35);
-      background: rgba(34, 197, 94, 0.1);
-      color: #bbf7d0;
-    }
-    .inline-status.err {
-      border-color: rgba(239, 68, 68, 0.38);
-      background: rgba(239, 68, 68, 0.1);
-      color: #fecaca;
-    }
-
-    .token-bar {
-      margin-top: 14px;
-      padding-top: 14px;
-      border-top: 1px solid var(--border);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      font-size: 12.5px;
-      color: var(--text-1);
-    }
-
-    .gate-card {
-      text-align: center;
-      padding: 32px 20px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 12px;
-    }
-    .gate-card p { font-size: 13.5px; color: var(--text-1); max-width: 440px; }
-
-    /* Loans Page Golden Reserve Theme */
-    .loan-masthead {
-      margin-bottom: 22px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border-gold);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .loan-masthead-title {
-      font-family: var(--font-serif);
-      font-size: clamp(2rem, 3.6vw, 2.8rem);
-      font-weight: 400;
-      line-height: 1;
-      letter-spacing: -0.01em;
-      color: var(--text-0);
-    }
-    .loan-masthead-title em { font-style: italic; color: var(--gold); }
-
-    #page-loans .card { position: relative; overflow: hidden; }
-    #page-loans .card::before {
-      content: '';
-      position: absolute;
-      top: 0; left: 0; right: 0;
-      height: 2px;
-      background: linear-gradient(90deg, transparent, var(--gold), transparent);
-      opacity: 0.55;
-    }
-    #page-loans .card.danger::before {
-      background: linear-gradient(90deg, transparent, var(--crimson), transparent);
-      opacity: 0.7;
-    }
-    #page-loans .section-title {
-      font-family: var(--font-serif);
-      font-size: 1.55rem;
-      font-weight: 400;
-      color: var(--text-0);
-    }
-
-    /* Calculator & Inspector */
-    .inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-    .calc-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-      gap: 20px;
-      align-items: start;
-    }
-    @media (max-width: 820px) { .calc-grid { grid-template-columns: 1fr; } }
-    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-    .field label { font-size: 12px; color: var(--text-1); display: flex; justify-content: space-between; }
-    .field input[type="number"] {
-      background: var(--bg-0);
-      border: 1px solid var(--border);
-      border-radius: 7px;
-      padding: 8px 11px;
-      color: var(--text-0);
-      font-family: var(--font-mono);
-      font-size: 13px;
-      outline: none;
-      width: 100%;
-    }
-    .field input:focus { border-color: var(--gold); }
-    .field input[type="range"] { width: 100%; accent-color: var(--gold); cursor: pointer; }
-    .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
-    .calc-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
-    @media (max-width: 560px) { .calc-summary { grid-template-columns: 1fr; } }
-
-    .mini-stat {
-      background: var(--bg-0);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-    }
-    .mini-stat .k { font-size: 11px; color: var(--text-2); margin-bottom: 4px; }
-    .mini-stat .v { font-family: var(--font-mono); font-size: 1rem; font-weight: 600; color: var(--text-0); }
-
-    .detail-box { display: none; margin-bottom: 20px; }
-    .detail-box.show { display: block; }
-    .copy-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-    .copy-row .code { flex: 1; }
-
-    /* Docs */
-    .doc-card { display: flex; flex-direction: column; gap: 10px; }
-    .doc-card h3 { font-size: 15px; font-weight: 600; color: var(--text-0); }
-    .doc-card p, .doc-card li { font-size: 13px; color: var(--text-1); }
-    .doc-card ul { padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
-    .code {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      background: var(--bg-0);
-      border: 1px solid var(--border);
-      color: var(--text-0);
-      padding: 9px 11px;
-      border-radius: 7px;
-      overflow-x: auto;
-      white-space: nowrap;
-    }
-
-    .code-row {
-      display: flex;
-      align-items: stretch;
-      gap: 8px;
-    }
-    .code-row .code {
-      flex: 1;
-      min-width: 0;
-    }
-    .builder-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 12px;
-      margin-bottom: 12px;
-    }
-    @media (max-width: 720px) {
-      .builder-grid { grid-template-columns: 1fr; }
-    }
-    .token-reveal-box {
-      margin-top: 10px;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      width: 100%;
-    }
-    .token-reveal-box .code { flex: 1; min-width: 0; }
-
-    .empty { text-align: center; padding: 28px 12px; color: var(--text-2); font-size: 13px; }
-    .stack { display: flex; flex-direction: column; gap: 20px; }
+${DASHBOARD_STYLES}
   </style>
 </head>
 <body>
@@ -733,9 +148,9 @@ export function renderDashboardHtml(): string {
         </div>
 
         <div class="token-bar">
-          <div id="tokenStatusText">Personal Clod token enables 1-click deposits &amp; loan repayments (AES-256-GCM encrypted).</div>
+          <div id="tokenStatusText">Get your token at <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> → click "show my ledger token" (stored AES-256-GCM encrypted).</div>
           <form id="saveTokenForm" class="inline-form">
-            <input type="password" id="clodTokenInput" class="input" style="width:230px;" placeholder="Paste your Clod API token..." autocomplete="off" />
+            <input type="password" id="clodTokenInput" class="input token-input" placeholder="Paste your Clod API token..." autocomplete="off" />
             <button type="submit" class="btn ghost" id="saveTokenBtn">Save Token</button>
           </form>
           <div id="savedTokenActions" class="inline-form hidden">
@@ -839,26 +254,25 @@ export function renderDashboardHtml(): string {
         </section>
       </div>
 
-      <div class="grid-4">
+      <div class="grid-2" style="margin-bottom:24px;">
         <div class="card">
-          <div class="metric-label"><span>Loan Interest</span></div>
-          <div class="metric-val sm gold" id="termDaily">12% / day</div>
-          <div class="metric-foot"><span id="termWindow">Compounds continuously · 7d term</span></div>
-        </div>
-        <div class="card danger">
-          <div class="metric-label"><span>After 7 Days Unpaid</span></div>
-          <div class="metric-val sm neg" id="termDefault">100% / day</div>
-          <div class="metric-foot"><span>Collateral seized · deposits garnished</span></div>
+          <div class="metric-label"><span>Loan Interest &amp; Default Penalty</span></div>
+          <div class="rate-split">
+            <div>
+              <div class="metric-val sm gold" id="termDaily">12% / day</div>
+              <div class="rate-sub" id="termWindow">Compounds continuously · 7d term</div>
+            </div>
+            <div>
+              <div class="metric-val sm neg" id="termDefault">100% / day</div>
+              <div class="rate-sub" id="termDefaultSub">After 7d unpaid · default penalty</div>
+            </div>
+          </div>
+          <div class="metric-foot"><span>Collateral seized &amp; new deposits garnished on default</span></div>
         </div>
         <div class="card">
           <div class="metric-label"><span>Personal Limit</span></div>
           <div class="metric-val sm" id="termPersonal">50,000 / 10×</div>
-          <div class="metric-foot"><span>50k uncollateralized · 10× deposits</span></div>
-        </div>
-        <div class="card">
-          <div class="metric-label"><span>Global Pool Cap</span></div>
-          <div class="metric-val sm" id="termGlobal">75% max</div>
-          <div class="metric-foot"><span>1 open loan per user</span></div>
+          <div class="metric-foot"><span>50k uncollateralized · 10× deposits · 1 open loan per user</span></div>
         </div>
       </div>
 
@@ -931,7 +345,7 @@ export function renderDashboardHtml(): string {
                 <label for="calcDeposits">
                   <span>Your GoonBank Deposits (for 10× collateral tier)</span>
                 </label>
-                <input type="number" id="calcDeposits" min="0" step="100" value="0" />
+                <input type="number" id="calcDeposits" min="0" step="any" value="0" />
               </div>
               <div class="field">
                 <label for="calcDays">
@@ -978,66 +392,7 @@ export function renderDashboardHtml(): string {
       </div>
     </main>
 
-    <!-- PAGE 3: ACTIVITY -->
-    <main id="page-activity" class="page">
-      <div class="stack">
-        <section id="activityAuthGate" class="card gate-card hidden">
-          <h2 class="section-title">Transaction History is Private</h2>
-          <p>Sign in with Discord to view your deposits, withdrawals, and loan repayments.</p>
-          <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
-        </section>
-
-        <section id="activityTableCard" class="card hidden">
-          <div class="section-head">
-            <h2 class="section-title" id="activityTitle">Transactions</h2>
-            <div class="tabs" id="activityTabs">
-              <button class="tab active" data-filter="all" type="button">All</button>
-              <button class="tab" data-filter="deposit" type="button">Deposits</button>
-              <button class="tab" data-filter="withdrawal" type="button">Withdrawals</button>
-              <button class="tab" data-filter="loan" type="button">Loans</button>
-              <button class="tab" data-filter="interest" type="button">Interest</button>
-              <button class="tab" data-filter="seed" type="button">Seeds</button>
-            </div>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Type</th>
-                  <th>Account</th>
-                  <th class="num">Amount</th>
-                  <th>Status</th>
-                  <th class="num">Time (UTC)</th>
-                </tr>
-              </thead>
-              <tbody id="activityBody">
-                <tr><td colspan="5" class="empty">No transactions yet.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="section-head">
-            <h2 class="section-title">Interest Runs</h2>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Date (ET)</th>
-                  <th class="num">Total Paid</th>
-                  <th class="num">Executed (UTC)</th>
-                </tr>
-              </thead>
-              <tbody id="interestRunsBody">
-                <tr><td colspan="3" class="empty">No interest runs yet.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-    </main>
+${ACTIVITY_PAGE_HTML}
 
     <!-- PAGE 4: GUIDE -->
     <main id="page-docs" class="page">
@@ -1133,10 +488,10 @@ export function renderDashboardHtml(): string {
           </section>
 
           <section class="card doc-card">
-            <h3>Dashboard &amp; Account Privacy</h3>
+            <h3>Dashboard &amp; Personal Clod Token</h3>
             <ul>
               <li>Sign in with Discord (server-verified) to unlock your private balances, loan breakdown, and 1-click Withdraw &amp; Borrow.</li>
-              <li>Save your personal Clod token on Overview (AES-256-GCM encrypted, verified against your Discord ID) for 1-click Deposit &amp; Repay.</li>
+              <li><strong>How to get your Clod API token (for 1-click deposits &amp; repayments):</strong> Sign into <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">https://clod.boratto.ca/</a>, click <strong>"show my ledger token"</strong>, copy the token, and paste it into <strong>My Account</strong> on the Overview page (stored AES-256-GCM encrypted and verified against your Discord ID).</li>
             </ul>
             <div class="code-row">
               <div class="code" id="docApiEndpoints">GET /api/overview · GET /api/loans · GET /api/accounts/&lt;id&gt;</div>
@@ -1152,11 +507,10 @@ export function renderDashboardHtml(): string {
     const state = {
       data: null,
       route: '/',
-      filter: 'all',
       search: '',
       nextInterestIso: null,
       selectedLoanId: null,
-      calcSyncedOnce: false,
+      calcDepositsEdited: false,
       builderSyncedOnce: false,
       builderAction: 'deposit',
       builderFormat: 'json',
@@ -1621,39 +975,7 @@ export function renderDashboardHtml(): string {
         'POST /request {"from":' + bankRef + ',"to":{"name":"wallet","owner":"<user_id>"},"amount":' + amt + ',"memo":"LOAN"}';
     }
 
-    function renderActivity() {
-      const tbody = document.getElementById('activityBody');
-      const items = (state.data?.recentActivity ?? []).filter((item) => {
-        if (state.filter === 'all') return true;
-        if (state.filter === 'loan') {
-          return item.type === 'loan' || item.type === 'loan_repayment' || item.type === 'collateral_seizure';
-        }
-        return item.type === state.filter;
-      });
-      if (items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="5" class="empty">No transactions yet.</td></tr>';
-        return;
-      }
-      tbody.innerHTML = items.map((item) => {
-        const sign = item.type === 'withdrawal' || item.type === 'loan' ? '−' : '+';
-        const cls = item.type === 'withdrawal' || item.type === 'collateral_seizure'
-          ? 'neg'
-          : item.type === 'interest' || item.type === 'loan'
-            ? 'gold'
-            : item.type === 'seed'
-              ? ''
-              : 'pos';
-        return \`
-          <tr>
-            <td><span class="tag \${esc(item.type)}">\${esc(item.type.replace(/_/g, ' '))}</span></td>
-            <td class="mono" title="\${esc(item.clodOwner)}">\${esc(item.displayName || item.clodOwner)}</td>
-            <td class="num \${cls}">\${sign}\${fmtNum(item.amount)}</td>
-            <td><span class="tag \${esc(item.status)}" title="\${esc(item.detail || '')}">\${esc(item.status)}</span></td>
-            <td class="num muted">\${fmtUtc(item.createdAt)}</td>
-          </tr>
-        \`;
-      }).join('');
-    }
+${ACTIVITY_CLIENT_SCRIPT}
 
     function renderAuthState(d) {
       const authArea = document.getElementById('authArea');
@@ -1717,9 +1039,12 @@ export function renderDashboardHtml(): string {
         document.getElementById('depositTokenHint').textContent = hasToken
           ? walletTag + ': ' + walletBalText
           : 'Save Clod token below';
-        document.getElementById('tokenStatusText').textContent = hasToken
-          ? 'Personal Clod token saved (' + (d.me.clodUsername || auth.user.username) + ', AES-256-GCM encrypted).'
-          : 'Save your personal Clod API token (AES-256-GCM encrypted) for 1-click deposits & repayments.';
+        const tokenStatusEl = document.getElementById('tokenStatusText');
+        if (hasToken) {
+          tokenStatusEl.textContent = 'Personal Clod token saved (' + (d.me.clodUsername || auth.user.username) + ', AES-256-GCM encrypted).';
+        } else {
+          tokenStatusEl.innerHTML = 'Get your token at <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> → click "show my ledger token" (stored AES-256-GCM encrypted).';
+        }
         document.getElementById('saveTokenForm').classList.toggle('hidden', hasToken);
         document.getElementById('savedTokenActions').classList.toggle('hidden', !hasToken);
         if (!hasToken) {
@@ -1729,15 +1054,17 @@ export function renderDashboardHtml(): string {
           document.getElementById('viewTokenBtn').textContent = 'View Token';
         }
 
-        if (!state.calcSyncedOnce) {
-          document.getElementById('calcDeposits').value = String(d.me.account.total || 0);
-          state.calcSyncedOnce = true;
-        }
         if (!state.builderSyncedOnce) {
           document.getElementById('builderOwner').value = auth.user.discordId;
           document.getElementById('builderOwnerHint').textContent = 'Filled from Discord (' + auth.user.username + ')';
           state.builderSyncedOnce = true;
         }
+      }
+
+      if (!state.calcDepositsEdited) {
+        document.getElementById('calcDeposits').value = (isAuthed && d.me)
+          ? String(d.me.account.total || 0)
+          : '0';
       }
 
       renderMyLoanActionPanel(d);
@@ -1918,8 +1245,8 @@ export function renderDashboardHtml(): string {
       document.getElementById('termDaily').textContent = (lt.dailyRateBps / 100) + '% / day';
       document.getElementById('termWindow').textContent = 'Compounds continuously · ' + lt.termDays + 'd term';
       document.getElementById('termDefault').textContent = (lt.defaultDailyRateBps / 100) + '% / day';
+      document.getElementById('termDefaultSub').textContent = 'After ' + lt.termDays + 'd unpaid · default penalty';
       document.getElementById('termPersonal').textContent = fmtNum(lt.uncollateralizedCap) + ' / ' + lt.collateralMultiplier + '×';
-      document.getElementById('termGlobal').textContent = Math.round(lt.poolUtilizationCap * 100) + '% max';
 
       const runsBody = document.getElementById('interestRunsBody');
       if (!d.interestRuns || d.interestRuns.length === 0) {
@@ -1949,7 +1276,7 @@ export function renderDashboardHtml(): string {
       renderAuthState(d);
       renderAccounts();
       renderLoans();
-      renderActivity();
+      void loadActivity();
       updateCalculator();
       updateCommandBuilder();
       updateCountdown();
@@ -1980,14 +1307,7 @@ export function renderDashboardHtml(): string {
       renderAccounts();
     });
 
-    document.getElementById('activityTabs').addEventListener('click', (e) => {
-      const btn = e.target.closest('.tab');
-      if (!btn) return;
-      state.filter = btn.dataset.filter;
-      document.querySelectorAll('#activityTabs .tab').forEach((el) => el.classList.remove('active'));
-      btn.classList.add('active');
-      renderActivity();
-    });
+    bindActivityEvents();
 
     document.getElementById('saveTokenForm').addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -2175,7 +1495,11 @@ export function renderDashboardHtml(): string {
       void inspectLoanById(row.dataset.loanId);
     });
 
-    ['calcAmount', 'calcDeposits', 'calcDays'].forEach((id) => {
+    document.getElementById('calcDeposits').addEventListener('input', () => {
+      state.calcDepositsEdited = true;
+      updateCalculator();
+    });
+    ['calcAmount', 'calcDays'].forEach((id) => {
       document.getElementById(id).addEventListener('input', updateCalculator);
     });
 

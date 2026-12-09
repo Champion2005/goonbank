@@ -7,7 +7,7 @@ import {
   type ClodCircuitState,
   type ClodClientLike,
 } from '../clod.js';
-import type { GoonBankDB } from '../db.js';
+import type { ActivityFilterType, GoonBankDB } from '../db.js';
 import { toUnits } from '../money.js';
 import type { PollerHandle, WorkerStatus } from '../workers/deposits.js';
 import type { InterestSchedulerHandle } from '../workers/interest.js';
@@ -69,6 +69,23 @@ const PAUSED_WORKER: WorkerStatus = {
 };
 
 const MAX_BODY_BYTES = 16 * 1024;
+
+const VALID_ACTIVITY_TYPES = new Set<ActivityFilterType>([
+  'all',
+  'deposit',
+  'withdrawal',
+  'borrow',
+  'repayment',
+  'collateral_seizure',
+  'interest',
+  'seed',
+]);
+
+function normalizeActivityPerPage(raw: string | null): 10 | 25 | 100 {
+  const n = Number(raw);
+  if (n === 10 || n === 25 || n === 100) return n;
+  return 25;
+}
 
 function sendJson(
   res: http.ServerResponse,
@@ -518,6 +535,76 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             terms: config.loans,
             loanPool,
             loans: loansList,
+          },
+          isHead,
+        );
+        return;
+      }
+
+      if (url.pathname === '/api/activity' && (method === 'GET' || isHead)) {
+        const now = new Date();
+        const rawPage = Number(url.searchParams.get('page') ?? '1');
+        const perPage = normalizeActivityPerPage(url.searchParams.get('perPage'));
+        const rawType = (url.searchParams.get('type') ?? 'all').trim() as ActivityFilterType;
+        const type: ActivityFilterType = VALID_ACTIVITY_TYPES.has(rawType) ? rawType : 'all';
+        const rawOwner = (url.searchParams.get('owner') ?? 'all').trim();
+
+        if (oauthEnabled && !session) {
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: now.toISOString(),
+              page: 1,
+              perPage,
+              total: 0,
+              totalPages: 1,
+              people: [],
+              items: [],
+            },
+            isHead,
+          );
+          return;
+        }
+
+        const isScopedUser = Boolean(session && !session.isAdmin);
+        const scopedOwner = isScopedUser ? session!.discordId : null;
+        const filterOwner = isScopedUser ? null : rawOwner && rawOwner !== 'all' ? rawOwner : null;
+
+        const result = db.getPaginatedActivity({
+          scopedOwner,
+          filterOwner,
+          type,
+          page: Number.isFinite(rawPage) ? rawPage : 1,
+          perPage,
+        });
+
+        const ownerDisplayMap = db.getKnownOwnersMap();
+        const people = result.uniqueOwners
+          .map((clodOwner) => ({
+            clodOwner,
+            displayName: ownerDisplayMap.get(clodOwner) ?? clodOwner,
+          }))
+          .sort((a, b) =>
+            a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' }),
+          );
+
+        const items = result.items.map((item) => ({
+          ...item,
+          displayName: ownerDisplayMap.get(item.clodOwner) ?? item.clodOwner,
+        }));
+
+        sendJson(
+          res,
+          200,
+          {
+            generatedAt: now.toISOString(),
+            page: result.page,
+            perPage: result.perPage,
+            total: result.total,
+            totalPages: result.totalPages,
+            people,
+            items,
           },
           isHead,
         );
