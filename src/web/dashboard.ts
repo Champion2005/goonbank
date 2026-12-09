@@ -29,7 +29,7 @@ ${DASHBOARD_STYLES}
         <a href="/loans" data-route="/loans">Loans</a>
         <a href="/research" data-route="/research">Research</a>
         <a href="/activity" data-route="/activity">Activity</a>
-        <a href="/docs" data-route="/docs">Guide</a>
+        <a href="/guide" data-route="/guide">Guide</a>
       </nav>
       <div class="topbar-right">
         <div class="countdown-box">
@@ -253,7 +253,7 @@ ${DASHBOARD_STYLES}
           <div class="score-bar-track">
             <div class="score-bar-fill" id="scoreBarFill" style="width:33.3%;"></div>
           </div>
-          <div class="rate-sub" id="myLoanScoreNote" style="margin-top:6px;margin-bottom:12px;">Starts at 500 · See <a class="doc-link" href="/docs" data-route="/docs">Guide</a> for full loan terms</div>
+          <div class="rate-sub" id="myLoanScoreNote" style="margin-top:6px;margin-bottom:12px;">Starts at 500 · See <a class="doc-link" href="/guide" data-route="/guide">Guide</a> for full loan terms</div>
           <div class="table-wrap">
             <table class="tier-table">
               <thead>
@@ -435,8 +435,8 @@ ${RESEARCH_PAGE_HTML}
 
 ${ACTIVITY_PAGE_HTML}
 
-    <!-- PAGE 4: GUIDE -->
-    <main id="page-docs" class="page">
+    <!-- PAGE 5: GUIDE -->
+    <main id="page-guide" class="page">
       <div class="stack">
         <!-- Interactive Command Builder -->
         <section class="card highlight">
@@ -556,7 +556,7 @@ ${ACTIVITY_PAGE_HTML}
       '/loans': 'page-loans',
       '/research': 'page-research',
       '/activity': 'page-activity',
-      '/docs': 'page-docs',
+      '/guide': 'page-guide',
     };
 
     const DEFAULT_LOAN_TIERS = [
@@ -1350,7 +1350,7 @@ ${RESEARCH_CLIENT_SCRIPT}
       const scoreBarFillEl = document.getElementById('scoreBarFill');
       scoreBarFillEl.style.width = scorePct.toFixed(1) + '%';
       scoreBarFillEl.className = 'score-bar-fill ' + activeTierId;
-      const guideLink = '<a class="doc-link" href="/docs" data-route="/docs">Guide</a>';
+      const guideLink = '<a class="doc-link" href="/guide" data-route="/guide">Guide</a>';
       document.getElementById('myLoanScoreNote').innerHTML = gs
         ? (gs.nextTier
           ? esc(gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.pointsNeeded + ' pts to ' + gs.nextTier.name) + ' · See ' + guideLink + ' for full loan terms'

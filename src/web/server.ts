@@ -1188,6 +1188,12 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         return;
       }
 
+      // ---- Legacy /docs redirect -> /guide ----
+      if ((method === 'GET' || isHead) && url.pathname === '/docs') {
+        redirect(res, '/guide');
+        return;
+      }
+
       // ---- Dashboard HTML Pages ----
       if (
         (method === 'GET' || isHead) &&
@@ -1196,7 +1202,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           url.pathname === '/loans' ||
           url.pathname === '/research' ||
           url.pathname === '/activity' ||
-          url.pathname === '/docs')
+          url.pathname === '/guide')
       ) {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
