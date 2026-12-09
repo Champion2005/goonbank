@@ -87,7 +87,7 @@ export const DEFAULT_LOAN_CONFIG: LoanConfig = {
   defaultDailyRateBps: 10000, // 100% effective daily rate, compounded continuously after 7-day term if unpaid
   termDays: 7,
   uncollateralizedCap: 50_000,
-  collateralMultiplier: 10,
+  collateralMultiplier: 5,
   poolUtilizationCap: 0.75,
   minAmount: 1,
 };

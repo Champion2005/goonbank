@@ -5,6 +5,7 @@ import {
   type ClodClientLike,
 } from '../clod.js';
 import type { GoonBankDB, PersistedVaultSnapshot } from '../db.js';
+import { computeMacroSnapshot } from '../macro.js';
 import type { AuthCrypto } from '../web/auth.js';
 import type { PollerHandle, WorkerStatus } from './deposits.js';
 
@@ -26,12 +27,15 @@ export interface OutboxDrainResult {
 export async function syncVaultSnapshotOnce(deps: {
   db: GoonBankDB;
   clod: ClodClientLike;
-  config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'>;
+  config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'> & {
+    treasuryOwners?: string[];
+  };
   accountUsername?: string | null;
+  now?: Date;
 }): Promise<PersistedVaultSnapshot> {
-  const { db, clod, config, accountUsername = null } = deps;
+  const { db, clod, config, accountUsername = null, now = new Date() } = deps;
   const wallets = await clod.getWallets();
-  const now = new Date();
+  const entries = await clod.getEntries().catch(() => null);
 
   const ownersToSave: Array<{
     clodOwner: string;
@@ -79,6 +83,19 @@ export async function syncVaultSnapshotOnce(deps: {
   };
 
   db.saveVaultSnapshot(snapshot);
+
+  if (entries !== null) {
+    const macro = computeMacroSnapshot({
+      wallets,
+      entries,
+      treasuryOwners: config.treasuryOwners ?? [],
+      bankClodOwner: config.bankClodOwner,
+      bankWalletName: config.bankWalletName,
+      now,
+    });
+    db.saveMacroSnapshot(macro);
+  }
+
   return snapshot;
 }
 

@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AppConfig } from '../config.js';
+import { getLoanTiers } from '../credit.js';
+import type { MacroTelemetrySnapshot } from '../macro.js';
 import {
   ClodClient,
   isTransientClodError,
@@ -229,6 +231,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     now: Date,
   ) {
     const breakdown = db.getBalanceBreakdown(session.discordId, now);
+    const goonScore = db.getGoonScore(session.discordId, config.loans);
     const openLoan = db.getOpenLoanByOwner(session.discordId);
     const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
     const tokenRow = db.getEncryptedClodToken(session.discordId);
@@ -237,8 +240,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
       config.loans.poolUtilizationCap,
     );
     const personalCap = Math.max(
-      config.loans.uncollateralizedCap,
-      Math.floor(breakdown.total * config.loans.collateralMultiplier * 100) / 100,
+      goonScore.tier.uncollateralizedCap,
+      Math.floor(breakdown.total * goonScore.tier.collateralMultiplier * 100) / 100,
     );
     const maxBorrowable =
       openLoan || vaultState.circuitState !== 'closed'
@@ -252,6 +255,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         ...breakdown,
         displayName: ownerDisplayMap.get(session.discordId) ?? session.username,
         clodWalletBalance,
+        goonScore,
         personalLoanCap: personalCap,
         maxBorrowable,
       },
@@ -480,6 +484,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               loanInterestTickMs: config.loanInterestTickMs,
               clodApiBaseUrl: config.clodApiBaseUrl,
               loans: config.loans,
+              loanTiers: getLoanTiers(config.loans),
             },
             clod: vaultState,
             liabilities,
@@ -533,8 +538,52 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           {
             generatedAt: now.toISOString(),
             terms: config.loans,
+            tiers: getLoanTiers(config.loans),
             loanPool,
             loans: loansList,
+          },
+          isHead,
+        );
+        return;
+      }
+
+      if (url.pathname === '/api/research' && (method === 'GET' || isHead)) {
+        const now = new Date();
+        const vaultState = getNonBlockingVaultState(now);
+        const liabilities = db.getTotalLiabilities(now);
+        const counters = db.getSummaryCounters();
+        const loanPool = db.getLoanPoolMetrics(
+          vaultState.vaultBalance,
+          config.loans.poolUtilizationCap,
+        );
+        const credit = db.getCreditDistribution(config.loans);
+        const macro = db.getMacroSnapshot<MacroTelemetrySnapshot>();
+        const reserveRatioPct =
+          vaultState.vaultBalance !== null && liabilities.total > 0
+            ? Number(((vaultState.vaultBalance / liabilities.total) * 100).toFixed(2))
+            : null;
+        const netReserve =
+          vaultState.vaultBalance !== null
+            ? Number((vaultState.vaultBalance - liabilities.total).toFixed(2))
+            : null;
+
+        sendJson(
+          res,
+          200,
+          {
+            generatedAt: now.toISOString(),
+            clodConnected: vaultState.connected,
+            macro,
+            bank: {
+              vaultBalance: vaultState.vaultBalance,
+              totalLiabilities: liabilities.total,
+              reserveRatioPct,
+              netReserve,
+              treasurySeededTotal: counters.treasurySeededTotal,
+              cumulativeInterestPaid: counters.cumulativeInterestPaid,
+              loanPool,
+            },
+            credit,
           },
           isHead,
         );
@@ -680,6 +729,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         }
 
         const breakdown = db.getBalanceBreakdown(resolvedOwner, now);
+        const goonScore = db.getGoonScore(resolvedOwner, config.loans);
         const openLoan = db.getOpenLoanByOwner(resolvedOwner);
         const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
         const loans = db.getLoansByOwner(resolvedOwner, 25);
@@ -689,8 +739,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           config.loans.poolUtilizationCap,
         );
         const personalCap = Math.max(
-          config.loans.uncollateralizedCap,
-          Math.floor(breakdown.total * config.loans.collateralMultiplier * 100) / 100,
+          goonScore.tier.uncollateralizedCap,
+          Math.floor(breakdown.total * goonScore.tier.collateralMultiplier * 100) / 100,
         );
         const maxBorrowable =
           openLoan || vaultState.circuitState !== 'closed'
@@ -705,6 +755,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             account: {
               ...breakdown,
               displayName: ownerDisplayMap.get(resolvedOwner) ?? resolvedOwner,
+              goonScore,
               personalLoanCap: personalCap,
               maxBorrowable,
             },
@@ -1143,6 +1194,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         (url.pathname === '/' ||
           url.pathname === '/index.html' ||
           url.pathname === '/loans' ||
+          url.pathname === '/research' ||
           url.pathname === '/activity' ||
           url.pathname === '/docs')
       ) {

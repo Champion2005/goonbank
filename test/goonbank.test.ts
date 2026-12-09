@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { GoonBankDB } from '../src/db.js';
+import { DEFAULT_LOAN_CONFIG } from '../src/config.js';
+import { computeMacroSnapshot } from '../src/macro.js';
 import { AuthCrypto } from '../src/web/auth.js';
 import {
   ClodApiError,
@@ -694,11 +696,11 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
     }
   });
 
-  it('enforces 50k uncollateralized cap, 10x collateralized cap, withdrawal lock, and 75% global loan pool cap', async () => {
+  it('enforces 50k uncollateralized cap, 5x default collateralized cap, withdrawal lock, and 75% global loan pool cap', async () => {
     const db = new GoonBankDB(':memory:');
     try {
       const now = new Date('2026-06-15T12:00:00.000Z');
-      // Deposit 20,000 for whale (collateralized cap = 200,000); 0 for bob (uncollateralized cap = 50,000).
+      // Deposit 20,000 for whale (default 5x collateralized cap = 100,000); 0 for bob (uncollateralized cap = 50,000).
       db.insertDepositIfNew({
         clodOwner: 'whale',
         clodEntryId: 'dep-whale',
@@ -730,13 +732,13 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
           amount: 50_000,
           memo: 'LOAN',
         },
-        // 3. Whale (20k deposit -> 200k max) asks for 150,000 -> APPROVED (15,000 locked as collateral)
+        // 3. Whale (20k deposit -> 100k max at 5x) asks for 75,000 -> APPROVED (15,000 locked as collateral)
         {
           id: 'loan-whale-ok',
           ts: now.toISOString(),
           from: { name: 'goonbank', owner: 'champion' },
           to: { name: 'wallet', owner: 'whale' },
-          amount: 150_000,
+          amount: 75_000,
           memo: 'LOAN please',
         },
       ];
@@ -812,22 +814,22 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
       assert.equal(pass2.rejected, 1);
       assert.equal(pass2.completed, 1);
 
-      // Global 75% pool cap test: 2,000,000 pool => 1,500,000 cap; 200,000 already lent => 1,300,000 remaining.
-      // Mega-depositor with 200,000 deposit (2,000,000 personal cap) requests 1,300,001 -> REJECTED by 75% global cap!
+      // Global 75% pool cap test: 2,000,000 pool => 1,500,000 cap; 125,000 already lent => 1,375,000 remaining.
+      // Mega-depositor with 300,000 deposit (1,500,000 personal cap at 5x) requests 1,375,001 -> REJECTED by 75% global cap!
       db.insertDepositIfNew({
         clodOwner: 'mega',
         clodEntryId: 'dep-mega',
-        amount: 200_000,
+        amount: 300_000,
         createdAt: '2026-06-10T00:00:00.000Z',
       });
-      vaultBalance += 200_000;
+      vaultBalance += 300_000;
       requests = [
         {
           id: 'loan-mega-over-pool',
           ts: now.toISOString(),
           from: { name: 'goonbank', owner: 'champion' },
           to: { name: 'wallet', owner: 'mega' },
-          amount: 1_300_001,
+          amount: 1_375_001,
           memo: 'LOAN',
         },
       ];
@@ -1565,5 +1567,238 @@ describe('GoonBank Paginated Activity Query', () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
+  it('starts at 500 (Standard 12%/5x/50k), ignores <=4h loans, rewards >4h repayments into Prime/Apex, and penalizes defaults into Restricted (18%/2x/0)', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const cfg = DEFAULT_LOAN_CONFIG;
+      assert.equal(cfg.collateralMultiplier, 5);
+      assert.equal(cfg.uncollateralizedCap, 50_000);
+
+      // Fresh user starts at 500 (Standard)
+      const fresh = db.getGoonScore('alice', cfg);
+      assert.equal(fresh.score, 500);
+      assert.equal(fresh.tier.id, 'standard');
+      assert.equal(fresh.tier.dailyRateBps, 1200);
+      assert.equal(fresh.tier.collateralMultiplier, 5);
+      assert.equal(fresh.tier.uncollateralizedCap, 50_000);
+
+      // Anti-gaming: take loan and repay after exactly 4h (NOT > 4h) -> must NOT raise score!
+      const t0 = new Date('2026-06-01T00:00:00.000Z');
+      const rShort = db.underwriteAndReserveLoan({
+        clodRequestId: 'gs-short-1',
+        clodOwner: 'alice',
+        amount: 1_000,
+        liveVaultBalance: 2_000_000,
+        loanConfig: cfg,
+        createdAt: t0,
+        now: t0,
+      });
+      assert.equal(rShort.action, 'reserved');
+      db.activatePendingLoan('gs-short-1', t0);
+      const t4h = new Date(t0.getTime() + 4 * 60 * 60 * 1000);
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'repay-short-1',
+        amount: 2_000,
+        isRepaymentMemo: true,
+        createdAt: t4h,
+      });
+      const afterShort = db.getGoonScore('alice', cfg);
+      assert.equal(afterShort.score, 500);
+      assert.equal(afterShort.eligibleOnTimeCount, 0);
+      assert.equal(afterShort.ineligibleShortCount, 1);
+
+      // Complete 5 eligible loans held > 4h (5h each) -> 500 + 5*25 = 625 => Prime (10%/10x/200k)!
+      let cursorMs = t4h.getTime() + 60_000;
+      for (let i = 1; i <= 5; i++) {
+        const start = new Date(cursorMs);
+        const end = new Date(cursorMs + 5 * 60 * 60 * 1000);
+        const r = db.underwriteAndReserveLoan({
+          clodRequestId: `gs-prime-${i}`,
+          clodOwner: 'alice',
+          amount: 1_000,
+          liveVaultBalance: 2_000_000,
+          loanConfig: cfg,
+          createdAt: start,
+          now: start,
+        });
+        assert.equal(r.action, 'reserved');
+        db.activatePendingLoan(`gs-prime-${i}`, start);
+        db.ingestIncomingTransfer({
+          clodOwner: 'alice',
+          clodEntryId: `repay-prime-${i}`,
+          amount: 2_000,
+          isRepaymentMemo: true,
+          createdAt: end,
+        });
+        cursorMs = end.getTime() + 60_000;
+      }
+
+      const prime = db.getGoonScore('alice', cfg);
+      assert.equal(prime.score, 625);
+      assert.equal(prime.tier.id, 'prime');
+      assert.equal(prime.tier.dailyRateBps, 1000);
+      assert.equal(prime.tier.collateralMultiplier, 10);
+      assert.equal(prime.tier.uncollateralizedCap, 200_000);
+
+      // Prime user can borrow 200,000 uncollateralized at 10%/day!
+      const primeLoanRes = db.underwriteAndReserveLoan({
+        clodRequestId: 'gs-prime-borrow',
+        clodOwner: 'alice',
+        amount: 200_000,
+        liveVaultBalance: 2_000_000,
+        loanConfig: cfg,
+        createdAt: new Date(cursorMs),
+        now: new Date(cursorMs),
+      });
+      assert.equal(primeLoanRes.action, 'reserved');
+      assert.equal(primeLoanRes.collateralRequired, 0);
+      const primeLoan = db.getOpenLoanByOwner('alice');
+      assert.equal(primeLoan?.dailyRateBps, 1000);
+
+      // Default test on a separate borrower 'bob': 1 default drops 500 -> 350 (Restricted: 18%/2x/0 uncollateralized)
+      const defStart = new Date('2026-06-01T00:00:00.000Z');
+      db.underwriteAndReserveLoan({
+        clodRequestId: 'gs-bob-def',
+        clodOwner: 'bob',
+        amount: 10_000,
+        liveVaultBalance: 2_000_000,
+        loanConfig: cfg,
+        createdAt: defStart,
+        now: defStart,
+      });
+      db.activatePendingLoan('gs-bob-def', defStart);
+      db.processOverdueLoans(new Date('2026-06-09T00:00:00.000Z'));
+      // Pay off defaulted loan so bob can attempt a new loan
+      db.ingestIncomingTransfer({
+        clodOwner: 'bob',
+        clodEntryId: 'repay-bob-def',
+        amount: 100_000,
+        isRepaymentMemo: true,
+        createdAt: new Date('2026-06-09T00:05:00.000Z'),
+      });
+      // Drain bob's excess deposit so bob has 0 deposits
+      const bobExcess = db.getBalanceBreakdown('bob').total;
+      if (bobExcess > 0) {
+        db.reserveWithdrawal({
+          clodRequestId: 'wdr-bob-clear',
+          clodOwner: 'bob',
+          amount: bobExcess,
+          order: 'LIFO',
+          createdAt: new Date('2026-06-09T00:06:00.000Z'),
+        });
+      }
+
+      const bobScore = db.getGoonScore('bob', cfg);
+      assert.equal(bobScore.score, 350);
+      assert.equal(bobScore.tier.id, 'restricted');
+      assert.equal(bobScore.tier.dailyRateBps, 1800);
+      assert.equal(bobScore.tier.collateralMultiplier, 2);
+      assert.equal(bobScore.tier.uncollateralizedCap, 0);
+
+      // Restricted borrower with 0 deposits MUST be rejected even for 100 Clod (no uncollateralized loans!)
+      const bobUncol = db.underwriteAndReserveLoan({
+        clodRequestId: 'gs-bob-uncol',
+        clodOwner: 'bob',
+        amount: 100,
+        liveVaultBalance: 2_000_000,
+        loanConfig: cfg,
+        createdAt: new Date('2026-06-09T01:00:00.000Z'),
+        now: new Date('2026-06-09T01:00:00.000Z'),
+      });
+      assert.equal(bobUncol.action, 'rejected');
+
+      // With 1,000 deposit, Restricted borrower can borrow up to 2,000 (2x) at 18%/day with 50% collateral lock!
+      db.insertDepositIfNew({
+        clodOwner: 'bob',
+        clodEntryId: 'dep-bob-col',
+        amount: 1_000,
+        createdAt: '2026-06-09T01:05:00.000Z',
+      });
+      const bobColOk = db.underwriteAndReserveLoan({
+        clodRequestId: 'gs-bob-col-ok',
+        clodOwner: 'bob',
+        amount: 2_000,
+        liveVaultBalance: 2_001_000,
+        loanConfig: cfg,
+        createdAt: new Date('2026-06-09T01:10:00.000Z'),
+        now: new Date('2026-06-09T01:10:00.000Z'),
+      });
+      assert.equal(bobColOk.action, 'reserved');
+      assert.equal(bobColOk.collateralRequired, 1_000);
+      assert.equal(db.getOpenLoanByOwner('bob')?.dailyRateBps, 1800);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('GoonBank Research Treasury Flow Macro Telemetry', () => {
+  it('computes treasury flow gauge, 7d daily flows, inflation %, runway, velocity, and concentration from Clod wallets and entries', () => {
+    const now = new Date('2026-06-15T12:00:00.000Z');
+    const macro = computeMacroSnapshot({
+      wallets: [
+        { owner: 'treasury', name: 'wallet', balance: 500_000 },
+        { owner: 'champion', name: 'goonbank', balance: 200_000 },
+        { owner: 'alice', name: 'wallet', balance: 200_000 },
+        { owner: 'bob', name: 'wallet', balance: 100_000 },
+      ],
+      entries: [
+        // 24h Treasury -> alice minting (50,000)
+        {
+          id: 1,
+          ts: '2026-06-15T06:00:00.000Z',
+          from: { owner: 'treasury', name: 'wallet' },
+          to: { owner: 'alice', name: 'wallet' },
+          amount: 50_000,
+        },
+        // 24h bob -> Treasury sink (10,000)
+        {
+          id: 2,
+          ts: '2026-06-15T08:00:00.000Z',
+          from: { owner: 'bob', name: 'wallet' },
+          to: { owner: 'treasury', name: 'wallet' },
+          amount: 10_000,
+        },
+        // 24h player-to-player transfer (15,000)
+        {
+          id: 3,
+          ts: '2026-06-15T10:00:00.000Z',
+          from: { owner: 'alice', name: 'wallet' },
+          to: { owner: 'bob', name: 'wallet' },
+          amount: 15_000,
+        },
+        // Treasury self-transfer (must be ignored for treasury flow!)
+        {
+          id: 4,
+          ts: '2026-06-15T11:00:00.000Z',
+          from: { owner: 'treasury', name: 'wallet' },
+          to: { owner: 'treasury', name: 'vault' },
+          amount: 999_999,
+        },
+      ],
+      treasuryOwners: ['treasury'],
+      bankClodOwner: 'champion',
+      bankWalletName: 'goonbank',
+      now,
+    });
+
+    assert.equal(macro.treasuryBalance, 500_000);
+    assert.equal(macro.circulatingSupply, 500_000); // 200k bank + 200k alice + 100k bob
+    assert.equal(macro.totalSupply, 1_000_000);
+    assert.equal(macro.bankShareOfCirculationPct, 40);
+    assert.equal(macro.treasuryOutflow24h, 50_000);
+    assert.equal(macro.treasuryInflow24h, 10_000);
+    assert.equal(macro.treasuryNetFlow24h, 40_000);
+    assert.equal(macro.inflation24hPct, 8); // 40k / 500k = 8%
+    assert.equal(macro.treasuryRunwayDays, 12.5); // 500k / 40k
+    assert.equal(macro.regime, 'high_issuance');
+    assert.ok(macro.gaugePosition > 60);
+    assert.equal(macro.dailyFlows.length, 7);
+    assert.equal(macro.top1SharePct, 66.67); // 200k / 300k non-bank circulation
   });
 });

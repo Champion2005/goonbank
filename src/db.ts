@@ -2,6 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { LoanConfig, WithdrawalOrder } from './config.js';
+import {
+  computeGoonScore,
+  getLoanTiers,
+  GOONSCORE_BASE,
+  type CreditDistribution,
+  type GoonScoreProfile,
+} from './credit.js';
 import { fromUnits, MONEY_SCALE, toUnits } from './money.js';
 
 export const LOCKUP_MS = 24 * 60 * 60 * 1000;
@@ -646,6 +653,20 @@ export class GoonBankDB {
       accountUsername: this.getMeta('last_account_username'),
       syncedAt: this.getMeta('last_vault_synced_at'),
     };
+  }
+
+  public saveMacroSnapshot(snapshot: unknown): void {
+    this.setMeta('macro_telemetry_snapshot', JSON.stringify(snapshot));
+  }
+
+  public getMacroSnapshot<T = unknown>(): T | null {
+    const raw = this.getMeta('macro_telemetry_snapshot');
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
   }
 
   public upsertKnownOwners(
@@ -1508,6 +1529,83 @@ export class GoonBankDB {
     return rows.map(mapLoanRow);
   }
 
+  public getGoonScore(clodOwner: string, baseLoanConfig: LoanConfig): GoonScoreProfile {
+    const rows = this.sqlite
+      .prepare(
+        `SELECT status, disbursed_at, closed_at, defaulted_at
+         FROM loans
+         WHERE clod_owner = ?`,
+      )
+      .all(clodOwner) as Array<{
+      status: string;
+      disbursed_at: string | null;
+      closed_at: string | null;
+      defaulted_at: string | null;
+    }>;
+
+    return computeGoonScore(
+      rows.map((r) => ({
+        status: r.status,
+        disbursedAt: r.disbursed_at,
+        closedAt: r.closed_at,
+        defaultedAt: r.defaulted_at,
+      })),
+      baseLoanConfig,
+    );
+  }
+
+  public getCreditDistribution(baseLoanConfig: LoanConfig): CreditDistribution {
+    const tiers = getLoanTiers(baseLoanConfig).map((t) => ({
+      id: t.id,
+      name: t.name,
+      minScore: t.minScore,
+      maxScore: t.maxScore,
+      count: 0,
+    }));
+    const tierMap = new Map(tiers.map((t) => [t.id, t]));
+
+    const ownerRows = this.sqlite
+      .prepare(
+        `SELECT DISTINCT clod_owner
+         FROM loans
+         WHERE status IN ('active', 'repaid', 'defaulted')`,
+      )
+      .all() as Array<{ clod_owner: string }>;
+
+    if (ownerRows.length === 0) {
+      return {
+        scoredBorrowers: 0,
+        averageScore: GOONSCORE_BASE,
+        eligibleRepaymentsTotal: 0,
+        defaultsTotal: 0,
+        tiers,
+      };
+    }
+
+    let scoreSum = 0;
+    let eligibleRepaymentsTotal = 0;
+    let defaultsTotal = 0;
+
+    for (const row of ownerRows) {
+      const profile = this.getGoonScore(row.clod_owner, baseLoanConfig);
+      scoreSum += profile.score;
+      eligibleRepaymentsTotal += profile.eligibleOnTimeCount;
+      defaultsTotal += profile.defaultCount;
+      const bucket = tierMap.get(profile.tier.id);
+      if (bucket) {
+        bucket.count += 1;
+      }
+    }
+
+    return {
+      scoredBorrowers: ownerRows.length,
+      averageScore: Math.round(scoreSum / ownerRows.length),
+      eligibleRepaymentsTotal,
+      defaultsTotal,
+      tiers,
+    };
+  }
+
   public underwriteAndReserveLoan(params: {
     clodRequestId: string;
     clodOwner: string;
@@ -1530,6 +1628,12 @@ export class GoonBankDB {
         return { action: 'skip' };
       }
 
+      const credit = this.getGoonScore(params.clodOwner, params.loanConfig);
+      const tier = credit.tier;
+      const effectiveDailyRateBps = tier.dailyRateBps;
+      const effectiveMultiplier = tier.collateralMultiplier;
+      const effectiveUncollateralizedCap = tier.uncollateralizedCap;
+
       const reject = (reason: string): ReserveLoanResult => {
         this.sqlite
           .prepare(
@@ -1543,7 +1647,7 @@ export class GoonBankDB {
             params.clodRequestId,
             params.clodOwner,
             amountUnits,
-            params.loanConfig.dailyRateBps,
+            effectiveDailyRateBps,
             params.loanConfig.defaultDailyRateBps,
             params.loanConfig.termDays,
             reason,
@@ -1579,22 +1683,24 @@ export class GoonBankDB {
         .get(params.clodOwner) as { total: number };
       const userDepositUnits = Number(depRow.total);
 
-      const uncollateralizedUnits = toUnits(params.loanConfig.uncollateralizedCap);
-      const collateralizedCapUnits = Math.floor(
-        userDepositUnits * params.loanConfig.collateralMultiplier,
-      );
+      const uncollateralizedUnits = toUnits(effectiveUncollateralizedCap);
+      const collateralizedCapUnits = Math.floor(userDepositUnits * effectiveMultiplier);
       const maxUserLoanUnits = Math.max(uncollateralizedUnits, collateralizedCapUnits);
 
       if (amountUnits > maxUserLoanUnits) {
+        const capDetail =
+          effectiveUncollateralizedCap > 0
+            ? `${effectiveUncollateralizedCap.toLocaleString('en-US')} uncollateralized or ${effectiveMultiplier}x GoonBank deposits`
+            : `${effectiveMultiplier}x GoonBank deposits (no uncollateralized loans in ${tier.name} tier)`;
         return reject(
-          `Exceeds personal cap of ${fromUnits(maxUserLoanUnits)} (${params.loanConfig.uncollateralizedCap.toLocaleString('en-US')} uncollateralized or ${params.loanConfig.collateralMultiplier}x GoonBank deposits)`,
+          `Exceeds ${tier.name} (GoonScore ${credit.score}) cap of ${fromUnits(maxUserLoanUnits)} (${capDetail})`,
         );
       }
 
       const collateralRequiredUnits =
         amountUnits <= uncollateralizedUnits
           ? 0
-          : Math.ceil(amountUnits / params.loanConfig.collateralMultiplier);
+          : Math.ceil(amountUnits / effectiveMultiplier);
 
       if (params.liveVaultBalance === null) {
         return reject('Live vault balance unavailable for loan underwriting');
@@ -1648,7 +1754,7 @@ export class GoonBankDB {
           amountUnits,
           amountUnits,
           collateralRequiredUnits,
-          params.loanConfig.dailyRateBps,
+          effectiveDailyRateBps,
           params.loanConfig.defaultDailyRateBps,
           params.loanConfig.termDays,
           createdAtIso,
