@@ -159,8 +159,22 @@ export async function pollDepositsOnce(deps: {
       continue;
     }
 
+    // Partner sweep transfers (e.g., from clodstreet@Champion with memo "... [for:<discordId>]")
+    // credit the target user rather than the bank owner's personal account.
+    let creditOwner = from.owner;
+    if (
+      from.owner.toLowerCase() === bankOwnerLower &&
+      from.name.toLowerCase() !== bankWalletLower &&
+      typeof entry.memo === 'string'
+    ) {
+      const forMatch = entry.memo.match(/\[for:([^\]]+)\]/i);
+      if (forMatch && forMatch[1]) {
+        creditOwner = forMatch[1].trim();
+      }
+    }
+
     const outcome = db.ingestIncomingTransfer({
-      clodOwner: from.owner,
+      clodOwner: creditOwner,
       clodEntryId: entryId,
       amount: entry.amount,
       isRepaymentMemo: isRepaymentMemo(entry.memo),

@@ -36,6 +36,7 @@ export interface AppConfig {
   defaultOutageGraceMs: number;
   loans: LoanConfig;
   discord: DiscordOAuthConfig;
+  bridgeSecret: string | null;
   dbPath: string;
   port: number;
   host: string;
@@ -227,6 +228,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     .map((s) => s.trim())
     .filter(Boolean);
   const sessionSecret = env.SESSION_SECRET?.trim() || null;
+  const bridgeSecret = env.GOONBANK_BRIDGE_SECRET?.trim() || null;
 
   return {
     clodApiBaseUrl,
@@ -248,6 +250,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       adminIds: rawAdmins,
       sessionSecret,
     },
+    bridgeSecret,
     dbPath,
     port,
     host,

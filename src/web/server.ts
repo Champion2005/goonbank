@@ -142,6 +142,22 @@ function makeCorrelationTag(): string {
   return `gb:${crypto.randomBytes(4).toString('hex')}`;
 }
 
+function verifyBridgeAuth(req: http.IncomingMessage, secret: string | null): boolean {
+  if (!secret) return false;
+  const auth = req.headers.authorization;
+  const headerToken =
+    typeof auth === 'string' && auth.startsWith('Bearer ')
+      ? auth.slice('Bearer '.length).trim()
+      : typeof req.headers['x-bridge-secret'] === 'string'
+        ? req.headers['x-bridge-secret'].trim()
+        : '';
+  if (!headerToken) return false;
+  const expectedBuf = Buffer.from(secret, 'utf8');
+  const providedBuf = Buffer.from(headerToken, 'utf8');
+  if (expectedBuf.length !== providedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, providedBuf);
+}
+
 export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
   const {
     db,
@@ -351,6 +367,137 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           return;
         }
         redirect(res, '/', [clearSession]);
+        return;
+      }
+
+      // ---- Internal Partner Service Bridge (ClodStreet <-> GoonBank) ----
+      if (url.pathname.startsWith('/api/internal/')) {
+        if (!config.bridgeSecret) {
+          sendJson(res, 503, { error: 'Internal bridge is not configured' }, isHead);
+          return;
+        }
+        if (!verifyBridgeAuth(req, config.bridgeSecret)) {
+          sendJson(res, 403, { error: 'Invalid bridge credentials' }, isHead);
+          return;
+        }
+
+        if (url.pathname.startsWith('/api/internal/user/') && (method === 'GET' || isHead)) {
+          const discordId = decodeURIComponent(url.pathname.slice('/api/internal/user/'.length)).trim();
+          if (!discordId || discordId.includes('/')) {
+            sendJson(res, 400, { error: 'Invalid user ID' }, isHead);
+            return;
+          }
+          const now = new Date();
+          const balance = db.getBalanceBreakdown(discordId, now);
+          const goonScore = db.getGoonScore(discordId, config.loans);
+          const ownerMap = db.getKnownOwnersMap();
+          sendJson(
+            res,
+            200,
+            {
+              discordId,
+              displayName: ownerMap.get(discordId) ?? discordId,
+              balance,
+              goonScore,
+              hasClodToken: Boolean(db.getEncryptedClodToken(discordId)),
+            },
+            isHead,
+          );
+          return;
+        }
+
+        if (url.pathname === '/api/internal/transfer-to-wallet' && method === 'POST') {
+          if (!clod) {
+            sendJson(res, 503, { error: 'Bank Clod API is not configured' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const discordId = typeof body.discordId === 'string' ? body.discordId.trim() : '';
+          const toWalletName = typeof body.toWalletName === 'string' ? body.toWalletName.trim() : '';
+          const toWalletOwner = typeof body.toWalletOwner === 'string' ? body.toWalletOwner.trim() : '';
+          const amount = Number(body.amount);
+          const memo = typeof body.memo === 'string' && body.memo.trim() ? body.memo.trim() : 'ClodStreet transfer';
+          if (!discordId || !toWalletName || !toWalletOwner || !Number.isFinite(amount) || toUnits(amount) <= 0) {
+            sendJson(res, 400, { error: 'Invalid bridge transfer parameters' });
+            return;
+          }
+          const normalizedAmount = toUnits(amount) / 100;
+          const reqId = `br-wdr-${crypto.randomUUID()}`;
+          const correlationTag = makeCorrelationTag();
+          const reservation = db.reserveWithdrawal({
+            clodRequestId: reqId,
+            clodOwner: discordId,
+            amount: normalizedAmount,
+            order: config.withdrawalOrder,
+            createdAt: new Date(),
+          });
+          if (reservation.action !== 'reserved') {
+            const msg =
+              reservation.action === 'rejected'
+                ? `${reservation.reason} (available: ${reservation.available})`
+                : 'Duplicate transfer request';
+            sendJson(res, 422, { error: msg });
+            return;
+          }
+          try {
+            const transfer = await clod.send({
+              from: { name: config.bankWalletName, owner: config.bankClodOwner },
+              to: { name: toWalletName, owner: toWalletOwner },
+              amount: normalizedAmount,
+              memo: `${memo} [for:${discordId}] [${correlationTag}]`,
+            });
+            const entryId = extractClodEntryId(transfer.entry);
+            db.markWithdrawalCompleted(reqId);
+            triggerBackgroundRefresh();
+            logger.info(
+              `[bridge] Transferred user=${discordId} amount=${normalizedAmount} to=${toWalletName}@${toWalletOwner} entry=${entryId}`,
+            );
+            const updatedBalance = db.getBalanceBreakdown(discordId);
+            sendJson(res, 200, {
+              ok: true,
+              entryId,
+              amount: normalizedAmount,
+              remainingWithdrawable: updatedBalance.withdrawable,
+            });
+            return;
+          } catch (error) {
+            if (!isTransientClodError(error)) {
+              db.refundPendingWithdrawal(reqId, reservation.deductedLots);
+            }
+            sendJson(res, 502, {
+              error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+        }
+
+        if (url.pathname === '/api/internal/credit-from-partner' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const discordId = typeof body.discordId === 'string' ? body.discordId.trim() : '';
+          const clodEntryId = typeof body.clodEntryId === 'string' ? body.clodEntryId.trim() : '';
+          const amount = Number(body.amount);
+          const createdAt = typeof body.createdAt === 'string' ? body.createdAt : new Date().toISOString();
+          if (!discordId || !clodEntryId || !Number.isFinite(amount) || toUnits(amount) <= 0) {
+            sendJson(res, 400, { error: 'Invalid credit parameters' });
+            return;
+          }
+          const normalizedAmount = toUnits(amount) / 100;
+          const outcome = db.ingestIncomingTransfer({
+            clodOwner: discordId,
+            clodEntryId,
+            amount: normalizedAmount,
+            isRepaymentMemo: false,
+            createdAt,
+          });
+          triggerBackgroundRefresh();
+          logger.info(
+            `[bridge] Credited user=${discordId} amount=${normalizedAmount} entry=${clodEntryId} action=${outcome.action}`,
+          );
+          sendJson(res, 200, { ok: true, outcome });
+          return;
+        }
+
+        sendJson(res, 404, { error: 'Unknown internal bridge route' }, isHead);
         return;
       }
 
