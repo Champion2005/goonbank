@@ -1612,13 +1612,16 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
       assert.equal(afterShort.eligibleOnTimeCount, 0);
       assert.equal(afterShort.ineligibleShortCount, 1);
 
-      // Complete 5 eligible loans held > 4h (5h each) -> 500 + 5*25 = 625 => Prime (10%/10x/200k)!
+      // Complete 2 eligible loans held > 4h:
+      // Loan 1 held 4.5h => +50 base + 0 extra full hours = +50 (550)
+      // Loan 2 held 10h  => +50 base + 6 extra full hours * 10 = +110 (660 => Prime 10%/10x/200k!)
       let cursorMs = t4h.getTime() + 60_000;
-      for (let i = 1; i <= 5; i++) {
+      const holdDurationsMs = [4.5 * 60 * 60 * 1000, 10 * 60 * 60 * 1000];
+      for (let i = 0; i < holdDurationsMs.length; i++) {
         const start = new Date(cursorMs);
-        const end = new Date(cursorMs + 5 * 60 * 60 * 1000);
+        const end = new Date(cursorMs + holdDurationsMs[i]!);
         const r = db.underwriteAndReserveLoan({
-          clodRequestId: `gs-prime-${i}`,
+          clodRequestId: `gs-prime-${i + 1}`,
           clodOwner: 'alice',
           amount: 1_000,
           liveVaultBalance: 2_000_000,
@@ -1627,10 +1630,10 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
           now: start,
         });
         assert.equal(r.action, 'reserved');
-        db.activatePendingLoan(`gs-prime-${i}`, start);
+        db.activatePendingLoan(`gs-prime-${i + 1}`, start);
         db.ingestIncomingTransfer({
           clodOwner: 'alice',
-          clodEntryId: `repay-prime-${i}`,
+          clodEntryId: `repay-prime-${i + 1}`,
           amount: 2_000,
           isRepaymentMemo: true,
           createdAt: end,
@@ -1639,7 +1642,9 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
       }
 
       const prime = db.getGoonScore('alice', cfg);
-      assert.equal(prime.score, 625);
+      assert.equal(prime.score, 660);
+      assert.equal(prime.eligibleOnTimeCount, 2);
+      assert.equal(prime.eligibleExtraHoursTotal, 6);
       assert.equal(prime.tier.id, 'prime');
       assert.equal(prime.tier.dailyRateBps, 1000);
       assert.equal(prime.tier.collateralMultiplier, 10);

@@ -246,34 +246,60 @@ ${DASHBOARD_STYLES}
 
       <div class="grid-2" style="margin-bottom:24px;">
         <div class="card highlight">
-          <div class="metric-label">
-            <span>GoonScore &amp; Terms</span>
+          <div class="metric-label" style="align-items:baseline;">
+            <span class="score-brand">Goon<em>Score</em><sup class="tm">™</sup></span>
             <span class="mono gold" id="myLoanScoreLabel">Starts at 500 · Standard</span>
           </div>
           <div class="score-bar-track">
             <div class="score-bar-fill" id="scoreBarFill" style="width:33.3%;"></div>
           </div>
-          <div class="rate-sub" id="myLoanScoreNote" style="margin-top:6px;margin-bottom:10px;">Default tier: 401–600 · Sign in for your score</div>
-          <div class="tier-list" id="loanTiersList">
-            <div class="tier-row"><span class="tier-row-main"><span class="tier-row-range">300–400</span><span class="tier-row-name">Restricted</span></span><span class="tier-row-val">18% · 2× · none</span></div>
-            <div class="tier-row is-current"><span class="tier-row-main"><span class="tier-row-range">401–600</span><span class="tier-row-name">Standard</span></span><span class="tier-row-val">12% · 5× · 50k</span></div>
-            <div class="tier-row"><span class="tier-row-main"><span class="tier-row-range">601–800</span><span class="tier-row-name">Prime</span></span><span class="tier-row-val">10% · 10× · 200k</span></div>
-            <div class="tier-row"><span class="tier-row-main"><span class="tier-row-range">801–900</span><span class="tier-row-name">Apex</span></span><span class="tier-row-val">6% · 20× · 500k</span></div>
+          <div class="rate-sub" id="myLoanScoreNote" style="margin-top:6px;margin-bottom:12px;">Default tier: 401–600 · Sign in for your score</div>
+          <div class="table-wrap">
+            <table class="tier-table">
+              <thead>
+                <tr>
+                  <th>Score</th>
+                  <th>Tier</th>
+                  <th class="num">Rate / Day</th>
+                  <th class="num">Deposit Mult.</th>
+                  <th class="num">Uncollateralized</th>
+                </tr>
+              </thead>
+              <tbody id="loanTiersList">
+                <tr><td class="mono muted">300–400</td><td>Restricted</td><td class="num">18%</td><td class="num">2×</td><td class="num muted">None</td></tr>
+                <tr class="is-current"><td class="mono muted">401–600</td><td>Standard</td><td class="num gold">12%</td><td class="num">5×</td><td class="num">50,000</td></tr>
+                <tr><td class="mono muted">601–800</td><td>Prime</td><td class="num">10%</td><td class="num">10×</td><td class="num">200,000</td></tr>
+                <tr><td class="mono muted">801–900</td><td>Apex</td><td class="num">6%</td><td class="num">20×</td><td class="num">500,000</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
-        <div class="card">
-          <div class="metric-label"><span>Loan Rules &amp; Default Penalty</span></div>
+        <div class="card terms-card">
+          <div class="metric-label">
+            <span id="termsCardHeading">Loan Interest &amp; Limits</span>
+            <span class="tag standard" id="termsTierTag">Standard</span>
+          </div>
           <div class="rate-split">
             <div>
               <div class="metric-val sm gold" id="termActiveRate">12% / day</div>
-              <div class="rate-sub" id="termWindow">Your continuous rate · 7d term</div>
+              <div class="rate-sub" id="termWindow">Standard continuous rate · 7d term</div>
             </div>
             <div>
               <div class="metric-val sm neg" id="termDefault">100% / day</div>
               <div class="rate-sub" id="termDefaultSub">After 7d unpaid · default penalty</div>
             </div>
           </div>
-          <div class="metric-foot"><span>1 open loan · Hold &gt;4h on-time (+25) · Default (−150, collateral seized, deposits garnished)</span></div>
+          <div class="grid-2" style="margin-bottom:0;gap:10px;">
+            <div class="mini-stat">
+              <div class="k">Deposit Multiplier</div>
+              <div class="v" id="termMult">5× deposits</div>
+            </div>
+            <div class="mini-stat">
+              <div class="k">Uncollateralized Cap</div>
+              <div class="v gold" id="termUncol">50,000</div>
+            </div>
+          </div>
+          <div class="metric-foot"><span>1 open loan per user · Collateral seized &amp; deposits garnished on default</span></div>
         </div>
       </div>
 
@@ -470,10 +496,11 @@ ${ACTIVITY_PAGE_HTML}
           </section>
 
           <section class="card doc-card">
-            <h3>Borrowing &amp; GoonScore (300–900)</h3>
+            <h3>Borrowing, Loans &amp; GoonScore™ (300–900)</h3>
             <ul>
-              <li><strong>Starts at 500</strong> (<span class="mono">401–600</span> Standard: 12%/day, 5× deposits, 50k uncollateralized). Hold loans <strong>&gt;4 hours</strong> and repay on time (<strong>+25</strong>) to unlock <strong>Prime</strong> (601–800: 10% / 10× / 200k) and <strong>Apex</strong> (801–900: 6% / 20× / 500k).</li>
-              <li><strong>Default (&gt;7d unpaid):</strong> Drops score heavily (<strong>−150</strong>, down into <span class="mono">300–400</span> Restricted: 18% / 2× / no uncollateralized loans), seizes collateral, triggers <strong>100%/day</strong> continuous penalty, and garnishes deposits.</li>
+              <li><strong>How Loans Work:</strong> Borrow 1-click on Loans or via <span class="mono">POST /request</span> with memo <span class="mono">LOAN</span> (1 open loan per user, 75% global pool cap). Interest compounds <strong>continuously</strong> for a <strong>7-day term</strong>; repay anytime via 1-click Pay Full or <span class="mono">POST /send</span> with memo <span class="mono">REPAY</span> (applies to interest first, then principal; overpayment credits to savings). Borrowing above your uncollateralized cap locks <span class="mono">loan ÷ multiplier</span> of your deposits as collateral.</li>
+              <li><strong>GoonScore™ Progression:</strong> Starts at <strong>500</strong> (<span class="mono">401–600</span> Standard: 12%/day, 5× deposits, 50k uncollateralized). Repaying a loan on time that stayed <strong>open &gt;4 hours</strong> awards <strong>+50 pts</strong> plus <strong>+10 pts for every full hour</strong> held open past 4h — unlocking <strong>Prime</strong> (601–800: 10% / 10× / 200k) and <strong>Apex</strong> (801–900: 6% / 20× / 500k).</li>
+              <li><strong>Default (&gt;7d unpaid):</strong> Drops GoonScore by <strong>−150</strong> (into <span class="mono">300–400</span> Restricted: 18%/day, 2× deposits, no uncollateralized loans), seizes collateral, raises interest to <strong>100%/day</strong> continuous, and garnishes 100% of incoming deposits.</li>
             </ul>
           </section>
 
@@ -1325,21 +1352,39 @@ ${RESEARCH_CLIENT_SCRIPT}
       scoreBarFillEl.className = 'score-bar-fill ' + activeTierId;
       document.getElementById('myLoanScoreNote').textContent = gs
         ? (gs.nextTier
-          ? gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.loansNeeded + ' eligible ' + (gs.nextTier.loansNeeded === 1 ? 'loan' : 'loans') + ' (>4h) to ' + gs.nextTier.name
+          ? gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.pointsNeeded + ' pts to ' + gs.nextTier.name + ' (+50 per loan open >4h, +10/hr past 4h)'
           : gs.score + ' / ' + gs.maxScore + ' · Top tier unlocked')
-        : 'Default tier: 401–600 · Sign in for your score';
+        : 'Default tier: 401–600 · +50 per loan open >4h (+10/hr past 4h) · −150 on default';
 
       document.getElementById('loanTiersList').innerHTML = tiers.map((t) => {
         const isCur = t.id === activeTierId;
         const range = t.minScore + '–' + t.maxScore;
-        const terms = (t.dailyRateBps / 100) + '% · ' + t.collateralMultiplier + '× · ' + fmtCompactCap(t.uncollateralizedCap);
-        return '<div class="tier-row' + (isCur ? ' is-current' : '') + '"><span class="tier-row-main"><span class="tier-row-range">' + esc(range) + '</span><span class="tier-row-name">' + esc(t.name) + '</span></span><span class="tier-row-val">' + esc(terms) + '</span></div>';
+        const rateStr = (t.dailyRateBps / 100) + '%';
+        const multStr = t.collateralMultiplier + '×';
+        const uncolStr = t.uncollateralizedCap > 0 ? fmtNum(t.uncollateralizedCap) : 'None';
+        return (
+          '<tr class="' + (isCur ? 'is-current' : '') + '">' +
+            '<td class="mono muted">' + esc(range) + '</td>' +
+            '<td>' + esc(t.name) + '</td>' +
+            '<td class="num ' + (isCur ? 'gold' : '') + '">' + esc(rateStr) + '</td>' +
+            '<td class="num">' + esc(multStr) + '</td>' +
+            '<td class="num ' + (t.uncollateralizedCap > 0 ? '' : 'muted') + '">' + esc(uncolStr) + '</td>' +
+          '</tr>'
+        );
       }).join('');
 
+      document.getElementById('termsCardHeading').textContent = gs ? 'Your Loan Interest & Limits' : 'Standard Loan Interest & Limits';
+      const termsTagEl = document.getElementById('termsTierTag');
+      termsTagEl.textContent = activeTier.name + (gs ? ' · ' + gs.score : '');
+      termsTagEl.className = 'tag ' + (activeTierId === 'restricted' ? 'defaulted' : activeTierId === 'prime' ? 'credited' : activeTierId === 'apex' ? 'interest' : 'active');
       document.getElementById('termActiveRate').textContent = (activeTier.dailyRateBps / 100) + '% / day';
-      document.getElementById('termWindow').textContent = (gs ? 'Your continuous rate' : 'Standard continuous rate') + ' · ' + lt.termDays + 'd term';
+      document.getElementById('termActiveRate').className = 'metric-val sm ' + (activeTierId === 'restricted' ? 'neg' : activeTierId === 'apex' || activeTierId === 'prime' ? 'pos' : 'gold');
+      document.getElementById('termWindow').textContent = (gs ? 'Your ' + activeTier.name + ' rate' : 'Standard continuous rate') + ' · ' + lt.termDays + 'd term';
       document.getElementById('termDefault').textContent = (lt.defaultDailyRateBps / 100) + '% / day';
       document.getElementById('termDefaultSub').textContent = 'After ' + lt.termDays + 'd unpaid · default penalty';
+      document.getElementById('termMult').textContent = activeTier.collateralMultiplier + '× deposits';
+      document.getElementById('termUncol').textContent = activeTier.uncollateralizedCap > 0 ? fmtNum(activeTier.uncollateralizedCap) : 'None';
+      document.getElementById('termUncol').className = 'v ' + (activeTier.uncollateralizedCap > 0 ? 'gold' : 'neg');
 
       const calcTierEl = document.getElementById('calcTier');
       const prevCalcTier = calcTierEl.value || 'standard';

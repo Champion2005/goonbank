@@ -4,7 +4,9 @@ export const GOONSCORE_MIN = 300;
 export const GOONSCORE_MAX = 900;
 export const GOONSCORE_BASE = 500;
 export const GOONSCORE_MIN_HOLD_MS = 4 * 60 * 60 * 1000;
-export const GOONSCORE_ON_TIME_BONUS = 25;
+const HOUR_MS = 60 * 60 * 1000;
+export const GOONSCORE_ON_TIME_BONUS = 50;
+export const GOONSCORE_HOURLY_HOLD_BONUS = 10;
 export const GOONSCORE_DEFAULT_PENALTY = 150;
 
 export interface GoonScoreTier {
@@ -23,6 +25,7 @@ export interface GoonScoreProfile {
   maxScore: number;
   tier: GoonScoreTier;
   eligibleOnTimeCount: number;
+  eligibleExtraHoursTotal: number;
   ineligibleShortCount: number;
   defaultCount: number;
   nextTier: {
@@ -109,6 +112,7 @@ export function computeGoonScore(
   baseLoanConfig: LoanConfig,
 ): GoonScoreProfile {
   let eligibleOnTimeCount = 0;
+  let eligibleExtraHoursTotal = 0;
   let ineligibleShortCount = 0;
   let defaultCount = 0;
 
@@ -119,6 +123,10 @@ export function computeGoonScore(
       const holdMs = new Date(loan.closedAt).getTime() - new Date(loan.disbursedAt).getTime();
       if (Number.isFinite(holdMs) && holdMs > GOONSCORE_MIN_HOLD_MS) {
         eligibleOnTimeCount += 1;
+        const extraHours = Math.floor((holdMs - GOONSCORE_MIN_HOLD_MS) / HOUR_MS);
+        if (extraHours > 0) {
+          eligibleExtraHoursTotal += extraHours;
+        }
       } else {
         ineligibleShortCount += 1;
       }
@@ -127,7 +135,8 @@ export function computeGoonScore(
 
   const rawScore =
     GOONSCORE_BASE +
-    eligibleOnTimeCount * GOONSCORE_ON_TIME_BONUS -
+    eligibleOnTimeCount * GOONSCORE_ON_TIME_BONUS +
+    eligibleExtraHoursTotal * GOONSCORE_HOURLY_HOLD_BONUS -
     defaultCount * GOONSCORE_DEFAULT_PENALTY;
   const score = Math.max(GOONSCORE_MIN, Math.min(GOONSCORE_MAX, rawScore));
 
@@ -151,6 +160,7 @@ export function computeGoonScore(
     maxScore: GOONSCORE_MAX,
     tier,
     eligibleOnTimeCount,
+    eligibleExtraHoursTotal,
     ineligibleShortCount,
     defaultCount,
     nextTier,

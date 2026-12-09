@@ -631,6 +631,73 @@ export const DASHBOARD_STYLES = `
       color: #f3d27a;
     }
 
+    .score-brand {
+      font-family: var(--font-serif);
+      font-size: 1.55rem;
+      font-weight: 400;
+      line-height: 1;
+      letter-spacing: -0.01em;
+      color: var(--text-0);
+    }
+    .score-brand em {
+      font-style: italic;
+      color: var(--gold);
+    }
+    .score-brand .tm {
+      font-family: var(--font-sans);
+      font-size: 0.48em;
+      font-style: normal;
+      color: var(--text-2);
+      vertical-align: super;
+      margin-left: 2px;
+      letter-spacing: 0;
+    }
+
+    .tier-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .tier-table th {
+      padding: 6px 8px;
+      font-size: 10.5px;
+      color: var(--text-2);
+      border-bottom: 1px solid var(--border);
+    }
+    .tier-table td {
+      padding: 7px 8px;
+      font-size: 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    }
+    .tier-table tbody tr:last-child td {
+      border-bottom: none;
+    }
+    .tier-table tbody tr.is-current {
+      background: rgba(212, 168, 67, 0.11);
+    }
+    .tier-table tbody tr.is-current td {
+      color: var(--text-0);
+      font-weight: 500;
+    }
+    .tier-table tbody tr.is-current td:first-child {
+      box-shadow: inset 2px 0 0 var(--gold);
+    }
+
+    .terms-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .terms-card .metric-label {
+      margin-bottom: 0;
+    }
+    .terms-card .metric-foot {
+      margin-top: 0;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
     .score-bar-track {
       position: relative;
       width: 100%;
