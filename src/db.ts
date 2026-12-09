@@ -1532,15 +1532,25 @@ export class GoonBankDB {
   public getGoonScore(clodOwner: string, baseLoanConfig: LoanConfig): GoonScoreProfile {
     const rows = this.sqlite
       .prepare(
-        `SELECT status, disbursed_at, closed_at, defaulted_at
-         FROM loans
-         WHERE clod_owner = ?`,
+        `SELECT
+           l.status,
+           l.disbursed_at,
+           l.closed_at,
+           l.defaulted_at,
+           COALESCE(
+             (SELECT SUM(r.applied_interest) FROM loan_repayments r WHERE r.loan_id = l.id),
+             0
+           ) AS interest_paid_units
+         FROM loans l
+         WHERE l.clod_owner = ?
+         ORDER BY COALESCE(l.closed_at, l.created_at) ASC, l.id ASC`,
       )
       .all(clodOwner) as Array<{
       status: string;
       disbursed_at: string | null;
       closed_at: string | null;
       defaulted_at: string | null;
+      interest_paid_units: number;
     }>;
 
     return computeGoonScore(
@@ -1549,6 +1559,7 @@ export class GoonBankDB {
         disbursedAt: r.disbursed_at,
         closedAt: r.closed_at,
         defaultedAt: r.defaulted_at,
+        interestPaid: fromUnits(Number(r.interest_paid_units)),
       })),
       baseLoanConfig,
     );

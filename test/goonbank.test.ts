@@ -1612,43 +1612,111 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
       assert.equal(afterShort.eligibleOnTimeCount, 0);
       assert.equal(afterShort.ineligibleShortCount, 1);
 
-      // Complete 2 eligible loans held > 4h:
-      // Loan 1 held 4.5h => +50 base + 0 extra full hours = +50 (550)
-      // Loan 2 held 10h  => +50 base + 6 extra full hours * 10 = +110 (660 => Prime 10%/10x/200k!)
-      let cursorMs = t4h.getTime() + 60_000;
-      const holdDurationsMs = [4.5 * 60 * 60 * 1000, 10 * 60 * 60 * 1000];
-      for (let i = 0; i < holdDurationsMs.length; i++) {
-        const start = new Date(cursorMs);
-        const end = new Date(cursorMs + holdDurationsMs[i]!);
-        const r = db.underwriteAndReserveLoan({
-          clodRequestId: `gs-prime-${i + 1}`,
-          clodOwner: 'alice',
-          amount: 1_000,
-          liveVaultBalance: 2_000_000,
-          loanConfig: cfg,
-          createdAt: start,
-          now: start,
-        });
-        assert.equal(r.action, 'reserved');
-        db.activatePendingLoan(`gs-prime-${i + 1}`, start);
-        db.ingestIncomingTransfer({
-          clodOwner: 'alice',
-          clodEntryId: `repay-prime-${i + 1}`,
-          amount: 2_000,
-          isRepaymentMemo: true,
-          createdAt: end,
-        });
-        cursorMs = end.getTime() + 60_000;
-      }
+      // Anti-gaming #2: 1-Clod dust loan held 6 days -> pays < 20 Clods interest => 0 pts!
+      const dustStart = new Date(t4h.getTime() + 60_000);
+      const dustEnd = new Date(dustStart.getTime() + 6 * 24 * 60 * 60 * 1000);
+      db.underwriteAndReserveLoan({
+        clodRequestId: 'gs-dust-1',
+        clodOwner: 'alice',
+        amount: 1,
+        liveVaultBalance: 2_000_000,
+        loanConfig: cfg,
+        createdAt: dustStart,
+        now: dustStart,
+      });
+      db.activatePendingLoan('gs-dust-1', dustStart);
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'repay-dust-1',
+        amount: 5,
+        isRepaymentMemo: true,
+        createdAt: dustEnd,
+      });
+      assert.equal(db.getGoonScore('alice', cfg).score, 500);
+
+      // Anti-gaming #3: 10,000 loan -> repay 9,999.99 after 10s -> hold 0.01 for 5 days => 0 pts!
+      const partialStart = new Date(dustEnd.getTime() + 60_000);
+      const partialDrain = new Date(partialStart.getTime() + 10_000);
+      const partialEnd = new Date(partialStart.getTime() + 5 * 24 * 60 * 60 * 1000);
+      db.underwriteAndReserveLoan({
+        clodRequestId: 'gs-partial-trick',
+        clodOwner: 'alice',
+        amount: 10_000,
+        liveVaultBalance: 2_000_000,
+        loanConfig: cfg,
+        createdAt: partialStart,
+        now: partialStart,
+      });
+      db.activatePendingLoan('gs-partial-trick', partialStart);
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'repay-partial-drain',
+        amount: 9_999.99,
+        isRepaymentMemo: true,
+        createdAt: partialDrain,
+      });
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'repay-partial-end',
+        amount: 5,
+        isRepaymentMemo: true,
+        createdAt: partialEnd,
+      });
+      assert.equal(db.getGoonScore('alice', cfg).score, 500);
+
+      // Real loan #1: 50,000 held 48h -> pays ~12,720 real interest (timePts = 490, interestCap = 636),
+      // capped at MAX_POINTS_PER_LOAN = +125 => 500 + 125 = 625 (Prime: 10%/10x/200k)!
+      const real1Start = new Date(partialEnd.getTime() + 60_000);
+      const real1End = new Date(real1Start.getTime() + 48 * 60 * 60 * 1000);
+      db.underwriteAndReserveLoan({
+        clodRequestId: 'gs-prime-1',
+        clodOwner: 'alice',
+        amount: 50_000,
+        liveVaultBalance: 2_000_000,
+        loanConfig: cfg,
+        createdAt: real1Start,
+        now: real1Start,
+      });
+      db.activatePendingLoan('gs-prime-1', real1Start);
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'repay-prime-1',
+        amount: 80_000,
+        isRepaymentMemo: true,
+        createdAt: real1End,
+      });
 
       const prime = db.getGoonScore('alice', cfg);
-      assert.equal(prime.score, 660);
-      assert.equal(prime.eligibleOnTimeCount, 2);
-      assert.equal(prime.eligibleExtraHoursTotal, 6);
+      assert.equal(prime.score, 625);
+      assert.equal(prime.eligibleOnTimeCount, 1);
       assert.equal(prime.tier.id, 'prime');
       assert.equal(prime.tier.dailyRateBps, 1000);
       assert.equal(prime.tier.collateralMultiplier, 10);
       assert.equal(prime.tier.uncollateralizedCap, 200_000);
+
+      // Anti-gaming #4 (24h rolling cap): another 50,000 loan closed 6h later (within same 24h) awards 0 extra pts!
+      const fast2Start = new Date(real1End.getTime() + 60_000);
+      const fast2End = new Date(fast2Start.getTime() + 6 * 60 * 60 * 1000);
+      db.underwriteAndReserveLoan({
+        clodRequestId: 'gs-prime-24h-capped',
+        clodOwner: 'alice',
+        amount: 50_000,
+        liveVaultBalance: 2_000_000,
+        loanConfig: cfg,
+        createdAt: fast2Start,
+        now: fast2Start,
+      });
+      db.activatePendingLoan('gs-prime-24h-capped', fast2Start);
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'repay-prime-24h-capped',
+        amount: 70_000,
+        isRepaymentMemo: true,
+        createdAt: fast2End,
+      });
+      assert.equal(db.getGoonScore('alice', cfg).score, 625);
+
+      const cursorMs = fast2End.getTime() + 60_000;
 
       // Prime user can borrow 200,000 uncollateralized at 10%/day!
       const primeLoanRes = db.underwriteAndReserveLoan({

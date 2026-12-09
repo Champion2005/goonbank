@@ -499,7 +499,7 @@ ${ACTIVITY_PAGE_HTML}
             <h3>Borrowing, Loans &amp; GoonScore™ (300–900)</h3>
             <ul>
               <li><strong>How Loans Work:</strong> Borrow 1-click on Loans or via <span class="mono">POST /request</span> with memo <span class="mono">LOAN</span> (1 open loan per user, 75% global pool cap). Interest compounds <strong>continuously</strong> for a <strong>7-day term</strong>; repay anytime via 1-click Pay Full or <span class="mono">POST /send</span> with memo <span class="mono">REPAY</span> (applies to interest first, then principal; overpayment credits to savings). Borrowing above your uncollateralized cap locks <span class="mono">loan ÷ multiplier</span> of your deposits as collateral.</li>
-              <li><strong>GoonScore™ Progression:</strong> Starts at <strong>500</strong> (<span class="mono">401–600</span> Standard: 12%/day, 5× deposits, 50k uncollateralized). Repaying a loan on time that stayed <strong>open &gt;4 hours</strong> awards <strong>+50 pts</strong> plus <strong>+10 pts for every full hour</strong> held open past 4h — unlocking <strong>Prime</strong> (601–800: 10% / 10× / 200k) and <strong>Apex</strong> (801–900: 6% / 20× / 500k).</li>
+              <li><strong>GoonScore™ Progression:</strong> Starts at <strong>500</strong> (<span class="mono">401–600</span> Standard: 12%/day, 5× deposits, 50k uncollateralized). Repaying a loan on time that stayed <strong>open &gt;4 hours</strong> awards up to <strong>+50 pts</strong> plus <strong>+10 pts/hr</strong> past 4h — capped by actual interest paid (<strong>1 pt per 20 Clods</strong> of real interest) and <strong>125 pts max per loan / rolling 24h</strong>, preventing dust-loan or partial-repay farming while unlocking <strong>Prime</strong> (601–800: 10% / 10× / 200k) and <strong>Apex</strong> (801–900: 6% / 20× / 500k).</li>
               <li><strong>Default (&gt;7d unpaid):</strong> Drops GoonScore by <strong>−150</strong> (into <span class="mono">300–400</span> Restricted: 18%/day, 2× deposits, no uncollateralized loans), seizes collateral, raises interest to <strong>100%/day</strong> continuous, and garnishes 100% of incoming deposits.</li>
             </ul>
           </section>
@@ -1352,9 +1352,9 @@ ${RESEARCH_CLIENT_SCRIPT}
       scoreBarFillEl.className = 'score-bar-fill ' + activeTierId;
       document.getElementById('myLoanScoreNote').textContent = gs
         ? (gs.nextTier
-          ? gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.pointsNeeded + ' pts to ' + gs.nextTier.name + ' (+50 per loan open >4h, +10/hr past 4h)'
+          ? gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.pointsNeeded + ' pts to ' + gs.nextTier.name + ' (open >4h · 1 pt / 20 interest · max 125/loan & 24h)'
           : gs.score + ' / ' + gs.maxScore + ' · Top tier unlocked')
-        : 'Default tier: 401–600 · +50 per loan open >4h (+10/hr past 4h) · −150 on default';
+        : 'Starts at 500 · open >4h · 1 pt / 20 interest · max 125/loan & 24h · −150 on default';
 
       document.getElementById('loanTiersList').innerHTML = tiers.map((t) => {
         const isCur = t.id === activeTierId;
