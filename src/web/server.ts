@@ -83,6 +83,26 @@ const VALID_ACTIVITY_TYPES = new Set<ActivityFilterType>([
   'seed',
 ]);
 
+function verifySameOriginBrowserRequest(
+  req: http.IncomingMessage,
+  expectedOrigin: string,
+): { ok: true } | { ok: false; error: string } {
+  const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  const secFetchSite =
+    typeof req.headers['sec-fetch-site'] === 'string' ? req.headers['sec-fetch-site'].trim().toLowerCase() : '';
+  const host = typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
+  const isLocalHost = /^((localhost|127\.0\.0\.1)(:\d+)?)$/i.test(host);
+  const allowedOrigins = isLocalHost ? [expectedOrigin, `http://${host}`] : [expectedOrigin];
+
+  if (!originHeader || !allowedOrigins.includes(originHeader)) {
+    return { ok: false, error: 'Forbidden: invalid or missing Origin header' };
+  }
+  if (secFetchSite !== 'same-origin') {
+    return { ok: false, error: 'Forbidden: write endpoints only accept same-origin browser requests' };
+  }
+  return { ok: true };
+}
+
 function normalizeActivityPerPage(raw: string | null): 10 | 25 | 100 {
   const n = Number(raw);
   if (n === 10 || n === 25 || n === 100) return n;
@@ -175,6 +195,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
   const startedAtMs = Date.now();
   const authCrypto = deps.authCrypto ?? createAuthCrypto(db, config.discord.sessionSecret);
   const oauthEnabled = isDiscordOAuthEnabled(config.discord);
+  const expectedOrigin = new URL(config.discord.redirectUri).origin;
 
   /**
    * Non-blocking snapshot reader: reads persisted SQLite vault snapshot + live circuit health
@@ -920,8 +941,13 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         return;
       }
 
-      // ---- Authenticated Mutating Actions (CSRF + Session + Server Verified) ----
+      // ---- Authenticated Mutating Actions (Same-Origin Browser + CSRF + Session) ----
       if (method === 'POST' || method === 'DELETE') {
+        const originCheck = verifySameOriginBrowserRequest(req, expectedOrigin);
+        if (!originCheck.ok) {
+          sendJson(res, 403, { error: originCheck.error });
+          return;
+        }
         if (req.headers['x-requested-with'] !== 'goonbank') {
           sendJson(res, 403, { error: 'Missing required CSRF header' });
           return;
