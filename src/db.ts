@@ -3,12 +3,36 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_LOAN_CONFIG, type LoanConfig, type WithdrawalOrder } from './config.js';
 import {
+  computeBondMaturityCreditPoints,
   computeGoonScore,
   getLoanTiers,
   GOONSCORE_BASE,
   type CreditDistribution,
+  type CreditEventType,
+  type GoonScoreCreditEventInput,
   type GoonScoreProfile,
 } from './credit.js';
+import {
+  buildYieldCurveFromRates,
+  computeFedDecision,
+  FED_NEUTRAL_BASE_RATE_BPS,
+  getCurveRateForTerm,
+  getStanceForRate,
+  type BondTermDays,
+  type FedPolicyDrivers,
+  type FedRateDecision,
+} from './fed.js';
+import {
+  BOND_EARLY_EXIT_SPREAD_BPS,
+  BOND_MIN_PRINCIPAL,
+  computeBondFaceValueUnits,
+  evaluateBondMarkToMarket,
+  isValidBondTermDays,
+  type BondRecord,
+  type BondStatus,
+  type BondValuation,
+  type EnrichedBondRecord,
+} from './bonds.js';
 import { fromUnits, MONEY_SCALE, toUnits } from './money.js';
 
 export const LOCKUP_MS = 24 * 60 * 60 * 1000;
@@ -52,7 +76,36 @@ export interface WithdrawalRow {
 export interface InterestRunRow {
   run_date: string;
   total_paid: number;
+  rate_bps?: number;
   executed_at: string;
+}
+
+export interface CrossCollateralState {
+  clodOwner: string;
+  enabled: boolean;
+  pledgedAmount: number;
+  totalSeized: number;
+  updatedAt: string | null;
+}
+
+export interface CreditEventRecord {
+  id: number;
+  eventKey: string;
+  clodOwner: string;
+  eventType: CreditEventType;
+  pointsDelta: number;
+  amount: number;
+  detail: string | null;
+  createdAt: string;
+}
+
+export interface BondMarketSummary {
+  activeCount: number;
+  activePrincipal: number;
+  activeFaceValue: number;
+  maturedCount: number;
+  redeemedEarlyCount: number;
+  totalYieldPaid: number;
 }
 
 export type LoanStatus = 'pending' | 'active' | 'repaid' | 'defaulted' | 'rejected';
@@ -140,18 +193,43 @@ export interface BalanceBreakdown {
   eligible: number;
   locked: number;
   collateralLocked: number;
+  crossCollateralLocked: number;
+  crossCollateralEnabled: boolean;
   withdrawable: number;
   estimatedDailyInterest: number;
   activeLoanOwed: number;
   activeLoanStatus: LoanStatus | null;
+  activeBondsPrincipal: number;
+  activeBondsCount: number;
 }
 
 export interface HistoryItem {
-  type: 'deposit' | 'interest' | 'withdrawal' | 'seed' | 'loan' | 'loan_repayment' | 'collateral_seizure';
+  type:
+    | 'deposit'
+    | 'interest'
+    | 'withdrawal'
+    | 'seed'
+    | 'loan'
+    | 'loan_repayment'
+    | 'collateral_seizure'
+    | 'bond_buy'
+    | 'bond_mature'
+    | 'bond_redeem'
+    | 'cross_collateral_seizure';
   id: string;
   clodOwner: string;
   amount: number;
-  status: 'credited' | 'seeded' | 'pending' | 'completed' | 'rejected' | 'active' | 'repaid' | 'defaulted';
+  status:
+    | 'credited'
+    | 'seeded'
+    | 'pending'
+    | 'completed'
+    | 'rejected'
+    | 'active'
+    | 'repaid'
+    | 'defaulted'
+    | 'matured'
+    | 'redeemed_early';
   createdAt: string;
   detail?: string | null;
 }
@@ -163,7 +241,11 @@ export type ActivityItemType =
   | 'repayment'
   | 'collateral_seizure'
   | 'interest'
-  | 'seed';
+  | 'seed'
+  | 'bond_buy'
+  | 'bond_mature'
+  | 'bond_redeem'
+  | 'cross_collateral_seizure';
 
 export type ActivityFilterType = 'all' | ActivityItemType;
 
@@ -470,6 +552,81 @@ export class GoonBankDB {
 
       CREATE INDEX IF NOT EXISTS idx_action_queue_owner_created
         ON action_queue (clod_owner, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS fed_rate_decisions (
+        run_date TEXT PRIMARY KEY,
+        base_daily_rate_bps INTEGER NOT NULL,
+        bond_1d_rate_bps INTEGER NOT NULL,
+        bond_3d_rate_bps INTEGER NOT NULL,
+        bond_7d_rate_bps INTEGER NOT NULL,
+        bond_30d_rate_bps INTEGER NOT NULL,
+        stance TEXT NOT NULL,
+        curve_shape TEXT NOT NULL,
+        drivers_json TEXT NOT NULL,
+        decided_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS bonds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        clod_owner TEXT NOT NULL,
+        term_days INTEGER NOT NULL CHECK (term_days IN (1, 3, 7, 30)),
+        principal INTEGER NOT NULL,
+        locked_daily_rate_bps INTEGER NOT NULL,
+        face_value INTEGER NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('active', 'matured', 'redeemed_early')),
+        purchased_at TEXT NOT NULL,
+        maturity_at TEXT NOT NULL,
+        settled_at TEXT,
+        settlement_payout INTEGER,
+        settlement_market_rate_bps INTEGER
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_bonds_owner_status
+        ON bonds (clod_owner, status, purchased_at DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_bonds_status_maturity
+        ON bonds (status, maturity_at ASC);
+
+      CREATE TABLE IF NOT EXISTS cross_collateral_pledges (
+        clod_owner TEXT PRIMARY KEY,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        pledged_units INTEGER NOT NULL DEFAULT 0,
+        total_seized_units INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS cross_collateral_seizures (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        seizure_key TEXT UNIQUE NOT NULL,
+        clod_owner TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        detail TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_cc_seizures_owner
+        ON cross_collateral_seizures (clod_owner, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS credit_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_key TEXT UNIQUE NOT NULL,
+        clod_owner TEXT NOT NULL,
+        event_type TEXT NOT NULL CHECK (
+          event_type IN (
+            'clodstreet_liquidation',
+            'cross_collateral_seizure',
+            'cross_collateral_clean_close',
+            'bond_matured'
+          )
+        ),
+        points_delta INTEGER NOT NULL,
+        amount_units INTEGER NOT NULL DEFAULT 0,
+        detail TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_credit_events_owner
+        ON credit_events (clod_owner, created_at ASC);
     `);
 
     // Schema v2 migration: convert any legacy v1 whole-Clod rows to fixed-point cent units (x100) once.
@@ -525,6 +682,14 @@ export class GoonBankDB {
     }
     if (!loanCols.some((c) => c.name === 'interest_carry')) {
       this.sqlite.exec('ALTER TABLE loans ADD COLUMN interest_carry REAL NOT NULL DEFAULT 0;');
+    }
+
+    // Ensure interest_runs.rate_bps exists on existing databases (backfill legacy 100 bps = 1%/day).
+    const irCols = this.sqlite.prepare('PRAGMA table_info(interest_runs)').all() as Array<{
+      name: string;
+    }>;
+    if (!irCols.some((c) => c.name === 'rate_bps')) {
+      this.sqlite.exec('ALTER TABLE interest_runs ADD COLUMN rate_bps INTEGER NOT NULL DEFAULT 100;');
     }
   }
 
@@ -1529,7 +1694,9 @@ export class GoonBankDB {
       }
 
       const collateralLockUnits = openLoan ? Number(openLoan.collateral_required) : 0;
-      const withdrawableUnits = Math.max(0, totalUnits - collateralLockUnits);
+      const ccPledgeUnits = this.getCrossCollateralPledgedUnits(params.clodOwner);
+      const totalLockUnits = collateralLockUnits + ccPledgeUnits;
+      const withdrawableUnits = Math.max(0, totalUnits - totalLockUnits);
 
       if (amountUnits <= 0 || withdrawableUnits < amountUnits) {
         this.sqlite
@@ -1538,10 +1705,16 @@ export class GoonBankDB {
              VALUES (?, ?, ?, 'rejected', ?)`,
           )
           .run(params.clodRequestId, params.clodOwner, amountUnits, createdAtIso);
-        const reason =
-          collateralLockUnits > 0 && totalUnits >= amountUnits
-            ? `Insufficient unlocked balance (${fromUnits(collateralLockUnits)} locked as loan collateral)`
-            : 'Insufficient funds';
+        let reason = 'Insufficient funds';
+        if (totalUnits >= amountUnits && totalLockUnits > 0) {
+          if (ccPledgeUnits > 0 && collateralLockUnits > 0) {
+            reason = `Insufficient unlocked balance (${fromUnits(collateralLockUnits)} loan collateral + ${fromUnits(ccPledgeUnits)} ClodStreet cross-collateral locked)`;
+          } else if (ccPledgeUnits > 0) {
+            reason = `Insufficient unlocked balance (${fromUnits(ccPledgeUnits)} pledged as ClodStreet cross-collateral)`;
+          } else {
+            reason = `Insufficient unlocked balance (${fromUnits(collateralLockUnits)} locked as loan collateral)`;
+          }
+        }
         return { action: 'rejected', available: fromUnits(withdrawableUnits), reason };
       }
 
@@ -1841,6 +2014,20 @@ export class GoonBankDB {
       interest_paid_units: number;
     }>;
 
+    const eventRows = this.sqlite
+      .prepare(
+        `SELECT event_type, points_delta, created_at, detail
+         FROM credit_events
+         WHERE clod_owner = ?
+         ORDER BY created_at ASC, id ASC`,
+      )
+      .all(clodOwner) as Array<{
+      event_type: CreditEventType;
+      points_delta: number;
+      created_at: string;
+      detail: string | null;
+    }>;
+
     return computeGoonScore(
       rows.map((r) => ({
         status: r.status,
@@ -1850,6 +2037,12 @@ export class GoonBankDB {
         interestPaid: fromUnits(Number(r.interest_paid_units)),
       })),
       baseLoanConfig,
+      eventRows.map((e) => ({
+        eventType: e.event_type,
+        pointsDelta: Number(e.points_delta),
+        createdAt: e.created_at,
+        detail: e.detail,
+      })),
     );
   }
 
@@ -1865,9 +2058,11 @@ export class GoonBankDB {
 
     const ownerRows = this.sqlite
       .prepare(
-        `SELECT DISTINCT clod_owner
-         FROM loans
-         WHERE status IN ('active', 'repaid', 'defaulted')`,
+        `SELECT DISTINCT clod_owner FROM (
+           SELECT clod_owner FROM loans WHERE status IN ('active', 'repaid', 'defaulted')
+           UNION
+           SELECT clod_owner FROM credit_events
+         )`,
       )
       .all() as Array<{ clod_owner: string }>;
 
@@ -1980,7 +2175,8 @@ export class GoonBankDB {
            WHERE clod_owner = ? AND remaining_amount > 0`,
         )
         .get(params.clodOwner) as { total: number };
-      const userDepositUnits = Number(depRow.total);
+      const ccLockedUnits = this.getCrossCollateralPledgedUnits(params.clodOwner);
+      const userDepositUnits = Math.max(0, Number(depRow.total) - ccLockedUnits);
 
       const uncollateralizedUnits = toUnits(effectiveUncollateralizedCap);
       const collateralizedCapUnits = Math.floor(userDepositUnits * effectiveMultiplier);
@@ -2355,25 +2551,34 @@ export class GoonBankDB {
   public executeDailyInterest(
     runDate: string,
     now: Date = new Date(),
+    overrideRateBps?: number,
   ): {
     executed: boolean;
     runDate: string;
+    rateBps: number;
     totalPaid: number;
     accountsPaid: number;
     payouts: Array<{ clodOwner: string; eligibleBalance: number; payout: number }>;
   } {
     const cutoffIso = new Date(now.getTime() - LOCKUP_MS).toISOString();
     const executedAtIso = now.toISOString();
+    const decisionForDate = this.getFedDecisionForDate(runDate);
+    const effectiveRateBps =
+      typeof overrideRateBps === 'number' && Number.isFinite(overrideRateBps) && overrideRateBps > 0
+        ? Math.round(overrideRateBps)
+        : decisionForDate?.baseDailyRateBps ?? FED_NEUTRAL_BASE_RATE_BPS;
+    const rateFraction = effectiveRateBps / 10_000;
 
     return this.transaction(() => {
       const existing = this.sqlite
-        .prepare('SELECT run_date FROM interest_runs WHERE run_date = ?')
-        .get(runDate) as { run_date: string } | undefined;
+        .prepare('SELECT run_date, rate_bps FROM interest_runs WHERE run_date = ?')
+        .get(runDate) as { run_date: string; rate_bps?: number } | undefined;
 
       if (existing) {
         return {
           executed: false,
           runDate,
+          rateBps: Number(existing.rate_bps ?? effectiveRateBps),
           totalPaid: 0,
           accountsPaid: 0,
           payouts: [],
@@ -2405,7 +2610,7 @@ export class GoonBankDB {
 
       for (const row of eligibleRows) {
         const eligibleUnits = Number(row.eligible_balance);
-        const payoutUnits = Math.floor(eligibleUnits * 0.01);
+        const payoutUnits = Math.floor(eligibleUnits * rateFraction);
         if (payoutUnits <= 0) continue;
 
         insertInterestStmt.run(row.clod_owner, payoutUnits, payoutUnits, cutoffIso);
@@ -2418,12 +2623,13 @@ export class GoonBankDB {
       }
 
       this.sqlite
-        .prepare('INSERT INTO interest_runs (run_date, total_paid, executed_at) VALUES (?, ?, ?)')
-        .run(runDate, totalPaidUnits, executedAtIso);
+        .prepare('INSERT INTO interest_runs (run_date, total_paid, rate_bps, executed_at) VALUES (?, ?, ?, ?)')
+        .run(runDate, totalPaidUnits, effectiveRateBps, executedAtIso);
 
       return {
         executed: true,
         runDate,
+        rateBps: effectiveRateBps,
         totalPaid: fromUnits(totalPaidUnits),
         accountsPaid: payouts.length,
         payouts,
@@ -2450,7 +2656,16 @@ export class GoonBankDB {
       locked: number;
     };
 
+    const bondRow = this.sqlite
+      .prepare(
+        `SELECT COUNT(*) AS cnt, COALESCE(SUM(principal), 0) AS principal
+         FROM bonds
+         WHERE clod_owner = ? AND status = 'active'`,
+      )
+      .get(clodOwner) as { cnt: number; principal: number };
+
     const openLoan = this.getOpenLoanByOwner(clodOwner);
+    const ccState = this.getCrossCollateralState(clodOwner);
     const totalUnits = Number(row.total);
     const eligibleUnits = Number(row.eligible);
     const lockedUnits = Number(row.locked);
@@ -2460,7 +2675,12 @@ export class GoonBankDB {
         : openLoan
           ? Math.min(totalUnits, toUnits(openLoan.collateralRequired))
           : 0;
-    const withdrawableUnits = Math.max(0, totalUnits - collateralLockedUnits);
+    const ccLockedUnits =
+      openLoan?.status === 'defaulted'
+        ? 0
+        : Math.min(Math.max(0, totalUnits - collateralLockedUnits), toUnits(ccState.pledgedAmount));
+    const withdrawableUnits = Math.max(0, totalUnits - collateralLockedUnits - ccLockedUnits);
+    const activeRateBps = this.getActiveSavingsRateBps(now);
 
     return {
       clodOwner,
@@ -2468,16 +2688,21 @@ export class GoonBankDB {
       eligible: fromUnits(eligibleUnits),
       locked: fromUnits(lockedUnits),
       collateralLocked: fromUnits(collateralLockedUnits),
+      crossCollateralLocked: fromUnits(ccLockedUnits),
+      crossCollateralEnabled: ccState.enabled,
       withdrawable: fromUnits(withdrawableUnits),
       estimatedDailyInterest:
-        openLoan?.status === 'defaulted' ? 0 : fromUnits(Math.floor(eligibleUnits * 0.01)),
+        openLoan?.status === 'defaulted' ? 0 : fromUnits(Math.floor(eligibleUnits * (activeRateBps / 10_000))),
       activeLoanOwed: openLoan ? openLoan.totalOwed : 0,
       activeLoanStatus: openLoan ? openLoan.status : null,
+      activeBondsPrincipal: fromUnits(Number(bondRow.principal)),
+      activeBondsCount: Number(bondRow.cnt),
     };
   }
 
   public getAllAccountBalances(now: Date = new Date()): BalanceBreakdown[] {
     const cutoffIso = new Date(now.getTime() - LOCKUP_MS).toISOString();
+    const activeRateBps = this.getActiveSavingsRateBps(now);
     const rows = this.sqlite
       .prepare(
         `SELECT
@@ -2499,6 +2724,14 @@ export class GoonBankDB {
 
     return rows.map((row) => {
       const openLoan = this.getOpenLoanByOwner(row.clod_owner);
+      const ccState = this.getCrossCollateralState(row.clod_owner);
+      const bondRow = this.sqlite
+        .prepare(
+          `SELECT COUNT(*) AS cnt, COALESCE(SUM(principal), 0) AS principal
+           FROM bonds
+           WHERE clod_owner = ? AND status = 'active'`,
+        )
+        .get(row.clod_owner) as { cnt: number; principal: number };
       const totalUnits = Number(row.total);
       const eligibleUnits = Number(row.eligible);
       const lockedUnits = Number(row.locked);
@@ -2508,17 +2741,25 @@ export class GoonBankDB {
           : openLoan
             ? Math.min(totalUnits, toUnits(openLoan.collateralRequired))
             : 0;
+      const ccLockedUnits =
+        openLoan?.status === 'defaulted'
+          ? 0
+          : Math.min(Math.max(0, totalUnits - collateralLockedUnits), toUnits(ccState.pledgedAmount));
       return {
         clodOwner: row.clod_owner,
         total: fromUnits(totalUnits),
         eligible: fromUnits(eligibleUnits),
         locked: fromUnits(lockedUnits),
         collateralLocked: fromUnits(collateralLockedUnits),
-        withdrawable: fromUnits(Math.max(0, totalUnits - collateralLockedUnits)),
+        crossCollateralLocked: fromUnits(ccLockedUnits),
+        crossCollateralEnabled: ccState.enabled,
+        withdrawable: fromUnits(Math.max(0, totalUnits - collateralLockedUnits - ccLockedUnits)),
         estimatedDailyInterest:
-          openLoan?.status === 'defaulted' ? 0 : fromUnits(Math.floor(eligibleUnits * 0.01)),
+          openLoan?.status === 'defaulted' ? 0 : fromUnits(Math.floor(eligibleUnits * (activeRateBps / 10_000))),
         activeLoanOwed: openLoan ? openLoan.totalOwed : 0,
         activeLoanStatus: openLoan ? openLoan.status : null,
+        activeBondsPrincipal: fromUnits(Number(bondRow.principal)),
+        activeBondsCount: Number(bondRow.cnt),
       };
     });
   }
@@ -2663,11 +2904,44 @@ export class GoonBankDB {
              source AS detail
            FROM loan_repayments
            WHERE clod_owner = ?
+           UNION ALL
+           SELECT
+             'bond_buy' AS type,
+             'BOND-BUY-' || id AS id,
+             clod_owner,
+             principal AS amount,
+             status,
+             purchased_at AS created_at,
+             term_days || 'd @ ' || printf('%.2f', locked_daily_rate_bps / 100.0) || '%/d' AS detail
+           FROM bonds
+           WHERE clod_owner = ?
+           UNION ALL
+           SELECT
+             CASE status WHEN 'matured' THEN 'bond_mature' ELSE 'bond_redeem' END AS type,
+             'BOND-SET-' || id AS id,
+             clod_owner,
+             COALESCE(settlement_payout, face_value) AS amount,
+             status,
+             settled_at AS created_at,
+             term_days || 'd bond' AS detail
+           FROM bonds
+           WHERE clod_owner = ? AND settled_at IS NOT NULL
+           UNION ALL
+           SELECT
+             'cross_collateral_seizure' AS type,
+             'CC-' || id AS id,
+             clod_owner,
+             amount,
+             'completed' AS status,
+             created_at,
+             detail
+           FROM cross_collateral_seizures
+           WHERE clod_owner = ?
          )
          ORDER BY created_at DESC
          LIMIT ?`,
       )
-      .all(clodOwner, clodOwner, clodOwner, clodOwner, limit) as Array<{
+      .all(clodOwner, clodOwner, clodOwner, clodOwner, clodOwner, clodOwner, clodOwner, limit) as Array<{
       type: HistoryItem['type'];
       id: string;
       clod_owner: string;
@@ -2741,6 +3015,37 @@ export class GoonBankDB {
              created_at,
              source AS detail
            FROM loan_repayments
+           UNION ALL
+           SELECT
+             'bond_buy' AS type,
+             'BOND-BUY-' || id AS id,
+             clod_owner,
+             principal AS amount,
+             status,
+             purchased_at AS created_at,
+             term_days || 'd @ ' || printf('%.2f', locked_daily_rate_bps / 100.0) || '%/d' AS detail
+           FROM bonds
+           UNION ALL
+           SELECT
+             CASE status WHEN 'matured' THEN 'bond_mature' ELSE 'bond_redeem' END AS type,
+             'BOND-SET-' || id AS id,
+             clod_owner,
+             COALESCE(settlement_payout, face_value) AS amount,
+             status,
+             settled_at AS created_at,
+             term_days || 'd bond' AS detail
+           FROM bonds
+           WHERE settled_at IS NOT NULL
+           UNION ALL
+           SELECT
+             'cross_collateral_seizure' AS type,
+             'CC-' || id AS id,
+             clod_owner,
+             amount,
+             'completed' AS status,
+             created_at,
+             detail
+           FROM cross_collateral_seizures
          )
          ORDER BY created_at DESC
          LIMIT ?`,
@@ -2835,6 +3140,37 @@ export class GoonBankDB {
           created_at,
           source AS detail
         FROM loan_repayments
+        UNION ALL
+        SELECT
+          'bond_buy' AS type,
+          'BOND-BUY-' || id AS id,
+          clod_owner,
+          principal AS amount,
+          status,
+          purchased_at AS created_at,
+          term_days || 'd @ ' || printf('%.2f', locked_daily_rate_bps / 100.0) || '%/d' AS detail
+        FROM bonds
+        UNION ALL
+        SELECT
+          CASE status WHEN 'matured' THEN 'bond_mature' ELSE 'bond_redeem' END AS type,
+          'BOND-SET-' || id AS id,
+          clod_owner,
+          COALESCE(settlement_payout, face_value) AS amount,
+          status,
+          settled_at AS created_at,
+          term_days || 'd bond' AS detail
+        FROM bonds
+        WHERE settled_at IS NOT NULL
+        UNION ALL
+        SELECT
+          'cross_collateral_seizure' AS type,
+          'CC-' || id AS id,
+          clod_owner,
+          amount,
+          'completed' AS status,
+          created_at,
+          detail
+        FROM cross_collateral_seizures
       )
     `;
 
@@ -2911,7 +3247,7 @@ export class GoonBankDB {
   public getInterestRuns(limit = 30): InterestRunRow[] {
     const rows = this.sqlite
       .prepare(
-        `SELECT run_date, total_paid, executed_at
+        `SELECT run_date, total_paid, rate_bps, executed_at
          FROM interest_runs
          ORDER BY run_date DESC
          LIMIT ?`,
@@ -2921,6 +3257,7 @@ export class GoonBankDB {
     return rows.map((r) => ({
       ...r,
       total_paid: fromUnits(Number(r.total_paid)),
+      rate_bps: Number(r.rate_bps ?? FED_NEUTRAL_BASE_RATE_BPS),
     }));
   }
 
@@ -2964,5 +3301,1005 @@ export class GoonBankDB {
       treasurySeededTotal: fromUnits(Number(seeded.total)),
       linkedUsersCount: Number(users.cnt),
     };
+  }
+
+  // ---- GoonFed Monetary Policy ----
+
+  private mapFedDecisionRow(row: {
+    run_date: string;
+    base_daily_rate_bps: number;
+    bond_1d_rate_bps: number;
+    bond_3d_rate_bps: number;
+    bond_7d_rate_bps: number;
+    bond_30d_rate_bps: number;
+    stance: string;
+    curve_shape: string;
+    drivers_json: string;
+    decided_at: string;
+  }): FedRateDecision {
+    const base = Number(row.base_daily_rate_bps);
+    const d1 = Number(row.bond_1d_rate_bps);
+    const d3 = Number(row.bond_3d_rate_bps);
+    const d7 = Number(row.bond_7d_rate_bps);
+    const d30 = Number(row.bond_30d_rate_bps);
+    const { curve, curveShape } = buildYieldCurveFromRates(base, { d1, d3, d7, d30 });
+    let drivers: FedPolicyDrivers;
+    try {
+      drivers = JSON.parse(row.drivers_json) as FedPolicyDrivers;
+    } catch {
+      drivers = {
+        neutralBps: FED_NEUTRAL_BASE_RATE_BPS,
+        inflationAdjBps: 0,
+        hoardingAdjBps: 0,
+        velocityAdjBps: 0,
+        creditReserveAdjBps: 0,
+        regime: 'baseline',
+        gaugePosition: 0,
+        inflation24hPct: 0,
+        bankShareOfCirculationPct: 0,
+        velocity24hPct: 0,
+        loanUtilizationPct: 0,
+        reserveRatio: null,
+        rationale: 'Daily GoonFed policy decision.',
+      };
+    }
+    return {
+      runDate: row.run_date,
+      baseDailyRateBps: base,
+      baseDailyRatePct: Math.round(base) / 100,
+      stance: getStanceForRate(base),
+      curveShape,
+      bond1dRateBps: d1,
+      bond3dRateBps: d3,
+      bond7dRateBps: d7,
+      bond30dRateBps: d30,
+      curve,
+      drivers,
+      decidedAt: row.decided_at,
+    };
+  }
+
+  public getFedDecisionForDate(runDate: string): FedRateDecision | null {
+    const row = this.sqlite
+      .prepare('SELECT * FROM fed_rate_decisions WHERE run_date = ?')
+      .get(runDate) as Parameters<GoonBankDB['mapFedDecisionRow']>[0] | undefined;
+    return row ? this.mapFedDecisionRow(row) : null;
+  }
+
+  public getLatestFedDecision(): FedRateDecision | null {
+    const row = this.sqlite
+      .prepare('SELECT * FROM fed_rate_decisions ORDER BY run_date DESC LIMIT 1')
+      .get() as Parameters<GoonBankDB['mapFedDecisionRow']>[0] | undefined;
+    return row ? this.mapFedDecisionRow(row) : null;
+  }
+
+  public listFedDecisions(limit = 30): FedRateDecision[] {
+    const rows = this.sqlite
+      .prepare('SELECT * FROM fed_rate_decisions ORDER BY run_date DESC LIMIT ?')
+      .all(limit) as Array<Parameters<GoonBankDB['mapFedDecisionRow']>[0]>;
+    return rows.map((r) => this.mapFedDecisionRow(r));
+  }
+
+  public getActiveSavingsRateBps(now: Date = new Date()): number {
+    const today = getNewYorkDateString(now);
+    const todayDecision = this.getFedDecisionForDate(today);
+    if (todayDecision) return todayDecision.baseDailyRateBps;
+    const latest = this.getLatestFedDecision();
+    if (latest) return latest.baseDailyRateBps;
+    return FED_NEUTRAL_BASE_RATE_BPS;
+  }
+
+  public computeProjectedFedDecision(params?: {
+    runDate?: string;
+    liveVaultBalance?: number | null;
+    poolUtilizationCap?: number;
+    now?: Date;
+  }): FedRateDecision {
+    const now = params?.now ?? new Date();
+    const runDate = params?.runDate ?? getNewYorkDateString(now);
+    const macro = this.getMacroSnapshot<import('./macro.js').MacroTelemetrySnapshot>();
+    const vaultSnap = this.getVaultSnapshot();
+    const liveVaultBalance =
+      params?.liveVaultBalance !== undefined ? params.liveVaultBalance : vaultSnap.vaultBalance;
+    const poolMetrics = this.getLoanPoolMetrics(
+      liveVaultBalance,
+      params?.poolUtilizationCap ?? DEFAULT_LOAN_CONFIG.poolUtilizationCap,
+    );
+    const liab = this.getTotalLiabilities(now);
+    const bondSummary = this.getBondMarketSummary();
+    const totalObligations = liab.total + bondSummary.activePrincipal;
+    const reserveRatio =
+      liveVaultBalance !== null && totalObligations > 0 ? liveVaultBalance / totalObligations : null;
+
+    return computeFedDecision({
+      runDate,
+      macro,
+      loanUtilizationPct: poolMetrics.utilizationPct,
+      reserveRatio,
+      now,
+    });
+  }
+
+  /**
+   * Idempotently locks in today's official GoonFed daily policy rate & yield curve
+   * for the given America/New_York date. Once published for a date, it stays fixed
+   * for the full day (giving bond traders a clear daily rate regime while the live
+   * projection previews tomorrow's move).
+   */
+  public ensureFedDecisionForDate(params?: {
+    runDate?: string;
+    liveVaultBalance?: number | null;
+    poolUtilizationCap?: number;
+    now?: Date;
+    forceRecompute?: boolean;
+  }): FedRateDecision {
+    const now = params?.now ?? new Date();
+    const runDate = params?.runDate ?? getNewYorkDateString(now);
+    if (!params?.forceRecompute) {
+      const existing = this.getFedDecisionForDate(runDate);
+      if (existing) {
+        // If today's row was only a cold-start baseline and live Research telemetry has since arrived,
+        // upgrade today's decision once so users immediately see real Research-driven rates.
+        const hasMacro = this.getMacroSnapshot() !== null;
+        if (existing.drivers.regime !== 'baseline' || !hasMacro) {
+          return existing;
+        }
+      }
+    }
+
+    const decision = this.computeProjectedFedDecision({
+      runDate,
+      liveVaultBalance: params?.liveVaultBalance,
+      poolUtilizationCap: params?.poolUtilizationCap,
+      now,
+    });
+
+    this.sqlite
+      .prepare(
+        `INSERT INTO fed_rate_decisions (
+           run_date, base_daily_rate_bps, bond_1d_rate_bps, bond_3d_rate_bps,
+           bond_7d_rate_bps, bond_30d_rate_bps, stance, curve_shape, drivers_json, decided_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(run_date) DO UPDATE SET
+           base_daily_rate_bps = excluded.base_daily_rate_bps,
+           bond_1d_rate_bps = excluded.bond_1d_rate_bps,
+           bond_3d_rate_bps = excluded.bond_3d_rate_bps,
+           bond_7d_rate_bps = excluded.bond_7d_rate_bps,
+           bond_30d_rate_bps = excluded.bond_30d_rate_bps,
+           stance = excluded.stance,
+           curve_shape = excluded.curve_shape,
+           drivers_json = excluded.drivers_json,
+           decided_at = excluded.decided_at`,
+      )
+      .run(
+        decision.runDate,
+        decision.baseDailyRateBps,
+        decision.bond1dRateBps,
+        decision.bond3dRateBps,
+        decision.bond7dRateBps,
+        decision.bond30dRateBps,
+        decision.stance,
+        decision.curveShape,
+        JSON.stringify(decision.drivers),
+        decision.decidedAt,
+      );
+
+    return decision;
+  }
+
+  public saveFedDecisionForTest(decision: FedRateDecision): void {
+    this.sqlite
+      .prepare(
+        `INSERT INTO fed_rate_decisions (
+           run_date, base_daily_rate_bps, bond_1d_rate_bps, bond_3d_rate_bps,
+           bond_7d_rate_bps, bond_30d_rate_bps, stance, curve_shape, drivers_json, decided_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(run_date) DO UPDATE SET
+           base_daily_rate_bps = excluded.base_daily_rate_bps,
+           bond_1d_rate_bps = excluded.bond_1d_rate_bps,
+           bond_3d_rate_bps = excluded.bond_3d_rate_bps,
+           bond_7d_rate_bps = excluded.bond_7d_rate_bps,
+           bond_30d_rate_bps = excluded.bond_30d_rate_bps,
+           stance = excluded.stance,
+           curve_shape = excluded.curve_shape,
+           drivers_json = excluded.drivers_json,
+           decided_at = excluded.decided_at`,
+      )
+      .run(
+        decision.runDate,
+        decision.baseDailyRateBps,
+        decision.bond1dRateBps,
+        decision.bond3dRateBps,
+        decision.bond7dRateBps,
+        decision.bond30dRateBps,
+        decision.stance,
+        decision.curveShape,
+        JSON.stringify(decision.drivers),
+        decision.decidedAt,
+      );
+  }
+
+  // ---- GoonBonds Market (1d, 3d, 7d, 30d Fixed-Rate Bonds + MTM Early Buyback) ----
+
+  private mapBondRow(row: {
+    id: number;
+    clod_owner: string;
+    term_days: number;
+    principal: number;
+    locked_daily_rate_bps: number;
+    face_value: number;
+    status: BondStatus;
+    purchased_at: string;
+    maturity_at: string;
+    settled_at: string | null;
+    settlement_payout: number | null;
+    settlement_market_rate_bps: number | null;
+  }): BondRecord {
+    return {
+      id: Number(row.id),
+      clodOwner: row.clod_owner,
+      termDays: Number(row.term_days) as BondTermDays,
+      principal: fromUnits(Number(row.principal)),
+      lockedDailyRateBps: Number(row.locked_daily_rate_bps),
+      faceValue: fromUnits(Number(row.face_value)),
+      status: row.status,
+      purchasedAt: row.purchased_at,
+      maturityAt: row.maturity_at,
+      settledAt: row.settled_at,
+      settlementPayout: row.settlement_payout !== null ? fromUnits(Number(row.settlement_payout)) : null,
+      settlementMarketRateBps:
+        row.settlement_market_rate_bps !== null ? Number(row.settlement_market_rate_bps) : null,
+    };
+  }
+
+  public getBondMarketSummary(): BondMarketSummary {
+    const row = this.sqlite
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_cnt,
+           COALESCE(SUM(CASE WHEN status = 'active' THEN principal ELSE 0 END), 0) AS active_principal,
+           COALESCE(SUM(CASE WHEN status = 'active' THEN face_value ELSE 0 END), 0) AS active_face,
+           SUM(CASE WHEN status = 'matured' THEN 1 ELSE 0 END) AS matured_cnt,
+           SUM(CASE WHEN status = 'redeemed_early' THEN 1 ELSE 0 END) AS redeemed_cnt,
+           COALESCE(SUM(CASE WHEN status IN ('matured', 'redeemed_early') THEN COALESCE(settlement_payout, face_value) - principal ELSE 0 END), 0) AS net_yield
+         FROM bonds`,
+      )
+      .get() as {
+      active_cnt: number | null;
+      active_principal: number;
+      active_face: number;
+      matured_cnt: number | null;
+      redeemed_cnt: number | null;
+      net_yield: number;
+    };
+    return {
+      activeCount: Number(row.active_cnt ?? 0),
+      activePrincipal: fromUnits(Number(row.active_principal)),
+      activeFaceValue: fromUnits(Number(row.active_face)),
+      maturedCount: Number(row.matured_cnt ?? 0),
+      redeemedEarlyCount: Number(row.redeemed_cnt ?? 0),
+      totalYieldPaid: fromUnits(Number(row.net_yield)),
+    };
+  }
+
+  public getBondById(bondId: number): BondRecord | null {
+    const row = this.sqlite
+      .prepare('SELECT * FROM bonds WHERE id = ?')
+      .get(bondId) as Parameters<GoonBankDB['mapBondRow']>[0] | undefined;
+    return row ? this.mapBondRow(row) : null;
+  }
+
+  public getBondsByOwner(
+    clodOwner: string,
+    currentCurve: FedRateDecision,
+    now: Date = new Date(),
+  ): EnrichedBondRecord[] {
+    const rows = this.sqlite
+      .prepare(
+        `SELECT * FROM bonds
+         WHERE clod_owner = ?
+         ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, purchased_at DESC, id DESC`,
+      )
+      .all(clodOwner) as Array<Parameters<GoonBankDB['mapBondRow']>[0]>;
+    return rows.map((r) => {
+      const bond = this.mapBondRow(r);
+      return {
+        ...bond,
+        valuation: evaluateBondMarkToMarket(bond, currentCurve, now),
+      };
+    });
+  }
+
+  public listAllBonds(
+    currentCurve: FedRateDecision,
+    now: Date = new Date(),
+    limit = 100,
+  ): EnrichedBondRecord[] {
+    const rows = this.sqlite
+      .prepare(
+        `SELECT * FROM bonds
+         ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, purchased_at DESC, id DESC
+         LIMIT ?`,
+      )
+      .all(limit) as Array<Parameters<GoonBankDB['mapBondRow']>[0]>;
+    return rows.map((r) => {
+      const bond = this.mapBondRow(r);
+      return {
+        ...bond,
+        valuation: evaluateBondMarkToMarket(bond, currentCurve, now),
+      };
+    });
+  }
+
+  public purchaseBond(params: {
+    clodOwner: string;
+    termDays: number;
+    amount: number;
+    order?: WithdrawalOrder;
+    now?: Date;
+  }): { ok: true; bond: EnrichedBondRecord; curve: FedRateDecision } | { ok: false; error: string } {
+    const now = params.now ?? new Date();
+    const order = params.order ?? 'LIFO';
+    if (!isValidBondTermDays(params.termDays)) {
+      return { ok: false, error: 'Unsupported GoonBond term. Choose 1, 3, 7, or 30 days.' };
+    }
+    const principalUnits = toUnits(params.amount);
+    if (principalUnits < toUnits(BOND_MIN_PRINCIPAL)) {
+      return { ok: false, error: `Minimum GoonBond purchase is ${BOND_MIN_PRINCIPAL} ClodCoins.` };
+    }
+
+    const curve = this.ensureFedDecisionForDate({ now });
+    const lockedDailyRateBps = getCurveRateForTerm(curve, params.termDays);
+    const faceValueUnits = computeBondFaceValueUnits(principalUnits, lockedDailyRateBps, params.termDays);
+    const purchasedAtIso = now.toISOString();
+    const maturityAtIso = new Date(now.getTime() + params.termDays * DAY_MS).toISOString();
+
+    return this.transaction(() => {
+      const openLoan = this.sqlite
+        .prepare(
+          `SELECT status, collateral_required
+           FROM loans
+           WHERE clod_owner = ? AND status IN ('defaulted', 'active', 'pending')
+           ORDER BY CASE status WHEN 'defaulted' THEN 0 ELSE 1 END
+           LIMIT 1`,
+        )
+        .get(params.clodOwner) as { status: LoanStatus; collateral_required: number } | undefined;
+
+      if (openLoan?.status === 'defaulted') {
+        return { ok: false, error: 'Cannot buy GoonBonds while you have an unpaid defaulted loan.' };
+      }
+
+      const sumRow = this.sqlite
+        .prepare(
+          `SELECT COALESCE(SUM(remaining_amount), 0) AS total
+           FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0`,
+        )
+        .get(params.clodOwner) as { total: number };
+      const totalUnits = Number(sumRow.total);
+      const loanLockUnits = openLoan ? Number(openLoan.collateral_required) : 0;
+      const ccLockUnits = this.getCrossCollateralPledgedUnits(params.clodOwner);
+      const unlockedUnits = Math.max(0, totalUnits - loanLockUnits - ccLockUnits);
+
+      if (unlockedUnits < principalUnits) {
+        return {
+          ok: false,
+          error: `Insufficient unlocked GoonBank balance (${fromUnits(unlockedUnits).toLocaleString('en-US')} available after collateral locks).`,
+        };
+      }
+
+      const orderClause = order === 'LIFO' ? 'created_at DESC, id DESC' : 'created_at ASC, id ASC';
+      const lots = this.sqlite
+        .prepare(
+          `SELECT id, remaining_amount
+           FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0
+           ORDER BY ${orderClause}`,
+        )
+        .all(params.clodOwner) as Array<{ id: number; remaining_amount: number }>;
+
+      let remaining = principalUnits;
+      const updStmt = this.sqlite.prepare('UPDATE deposits SET remaining_amount = remaining_amount - ? WHERE id = ?');
+      for (const lot of lots) {
+        if (remaining <= 0) break;
+        const take = Math.min(Number(lot.remaining_amount), remaining);
+        if (take > 0) {
+          updStmt.run(take, lot.id);
+          remaining -= take;
+        }
+      }
+
+      const res = this.sqlite
+        .prepare(
+          `INSERT INTO bonds (
+             clod_owner, term_days, principal, locked_daily_rate_bps, face_value,
+             status, purchased_at, maturity_at
+           ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?)`,
+        )
+        .run(
+          params.clodOwner,
+          params.termDays,
+          principalUnits,
+          lockedDailyRateBps,
+          faceValueUnits,
+          purchasedAtIso,
+          maturityAtIso,
+        );
+
+      const bond = this.getBondById(Number(res.lastInsertRowid))!;
+      return {
+        ok: true,
+        bond: {
+          ...bond,
+          valuation: evaluateBondMarkToMarket(bond, curve, now),
+        },
+        curve,
+      };
+    });
+  }
+
+  /**
+   * Credits a bond settlement payout into the user's deposits (eligible immediately since the
+   * principal was already held in GoonBank), or garnishes into a defaulted loan if present.
+   */
+  private creditBondSettlementUnits(clodOwner: string, payoutUnits: number, now: Date): void {
+    if (payoutUnits <= 0) return;
+    const cutoffIso = new Date(now.getTime() - LOCKUP_MS).toISOString();
+    const defaulted = this.sqlite
+      .prepare(
+        `SELECT id, remaining_principal, accrued_interest
+         FROM loans
+         WHERE clod_owner = ? AND status = 'defaulted'
+         ORDER BY id ASC LIMIT 1`,
+      )
+      .get(clodOwner) as
+      | { id: number; remaining_principal: number; accrued_interest: number }
+      | undefined;
+
+    let remainder = payoutUnits;
+    if (defaulted) {
+      const accInt = Number(defaulted.accrued_interest);
+      const remPrin = Number(defaulted.remaining_principal);
+      const totalOwed = accInt + remPrin;
+      const applied = Math.min(remainder, totalOwed);
+      if (applied > 0) {
+        const appliedInt = Math.min(applied, accInt);
+        const appliedPrin = applied - appliedInt;
+        const nextInt = accInt - appliedInt;
+        const nextPrin = remPrin - appliedPrin;
+        const closed = nextInt + nextPrin <= 0;
+        const nowIso = now.toISOString();
+        if (closed) {
+          this.sqlite
+            .prepare(
+              `UPDATE loans SET accrued_interest = 0, remaining_principal = 0, collateral_required = 0, status = 'repaid', closed_at = ? WHERE id = ?`,
+            )
+            .run(nowIso, defaulted.id);
+        } else {
+          this.sqlite
+            .prepare(`UPDATE loans SET accrued_interest = ?, remaining_principal = ? WHERE id = ?`)
+            .run(nextInt, nextPrin, defaulted.id);
+        }
+        this.sqlite
+          .prepare(
+            `INSERT INTO loan_repayments (loan_id, clod_entry_id, clod_owner, source, amount, applied_interest, applied_principal, created_at)
+             VALUES (?, NULL, ?, 'garnishment', ?, ?, ?, ?)`,
+          )
+          .run(defaulted.id, clodOwner, applied, appliedInt, appliedPrin, nowIso);
+        remainder -= applied;
+      }
+    }
+
+    if (remainder > 0) {
+      this.sqlite
+        .prepare(
+          `INSERT INTO deposits (clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at)
+           VALUES (?, NULL, ?, ?, 'deposit', ?)`,
+        )
+        .run(clodOwner, remainder, remainder, cutoffIso);
+    }
+  }
+
+  public settleMaturedBonds(now: Date = new Date()): Array<{
+    bondId: number;
+    clodOwner: string;
+    termDays: BondTermDays;
+    principal: number;
+    faceValue: number;
+    creditPointsAwarded: number;
+  }> {
+    const nowIso = now.toISOString();
+    return this.transaction(() => {
+      const maturedRows = this.sqlite
+        .prepare(
+          `SELECT * FROM bonds
+           WHERE status = 'active' AND maturity_at <= ?
+           ORDER BY maturity_at ASC, id ASC`,
+        )
+        .all(nowIso) as Array<Parameters<GoonBankDB['mapBondRow']>[0]>;
+
+      const settled: Array<{
+        bondId: number;
+        clodOwner: string;
+        termDays: BondTermDays;
+        principal: number;
+        faceValue: number;
+        creditPointsAwarded: number;
+      }> = [];
+
+      for (const raw of maturedRows) {
+        const bond = this.mapBondRow(raw);
+        const faceUnits = Number(raw.face_value);
+        this.sqlite
+          .prepare(
+            `UPDATE bonds
+             SET status = 'matured',
+                 settled_at = ?,
+                 settlement_payout = ?,
+                 settlement_market_rate_bps = locked_daily_rate_bps
+             WHERE id = ? AND status = 'active'`,
+          )
+          .run(nowIso, faceUnits, bond.id);
+
+        this.creditBondSettlementUnits(bond.clodOwner, faceUnits, now);
+
+        const profit = Math.max(0, bond.faceValue - bond.principal);
+        const pts = computeBondMaturityCreditPoints({
+          termDays: bond.termDays,
+          principal: bond.principal,
+          profit,
+        });
+        if (pts > 0) {
+          this.recordCreditEventInternal({
+            eventKey: `bond-mature-${bond.id}`,
+            clodOwner: bond.clodOwner,
+            eventType: 'bond_matured',
+            pointsDelta: pts,
+            amountUnits: toUnits(profit),
+            detail: `Matured ${bond.termDays}d GoonBond #${bond.id} (+${profit.toFixed(2)} CC yield)`,
+            createdAt: nowIso,
+          });
+        }
+
+        settled.push({
+          bondId: bond.id,
+          clodOwner: bond.clodOwner,
+          termDays: bond.termDays,
+          principal: bond.principal,
+          faceValue: bond.faceValue,
+          creditPointsAwarded: pts,
+        });
+      }
+
+      return settled;
+    });
+  }
+
+  /**
+   * "The cool part": Mark-to-Market Early Redemption (Secondary Buyback by GoonBank).
+   * Discounts the bond's maturity face value at today's live GoonFed curve rate for the
+   * remaining time to maturity, minus a transparent 0.50% exit spread.
+   */
+  public redeemBondEarly(params: {
+    bondId: number;
+    clodOwner: string;
+    now?: Date;
+    spreadBps?: number;
+  }):
+    | { ok: true; bond: BondRecord; valuation: BondValuation; payout: number }
+    | { ok: false; error: string } {
+    const now = params.now ?? new Date();
+    const nowIso = now.toISOString();
+    const curve = this.ensureFedDecisionForDate({ now });
+
+    return this.transaction(() => {
+      const bond = this.getBondById(params.bondId);
+      if (!bond || bond.clodOwner !== params.clodOwner) {
+        return { ok: false, error: 'GoonBond not found.' };
+      }
+      if (bond.status !== 'active') {
+        return { ok: false, error: `GoonBond #${bond.id} is already ${bond.status}.` };
+      }
+
+      const valuation = evaluateBondMarkToMarket(
+        bond,
+        curve,
+        now,
+        params.spreadBps ?? BOND_EARLY_EXIT_SPREAD_BPS,
+      );
+
+      if (valuation.isMatured) {
+        // Already matured: settle at full face value!
+        const faceUnits = toUnits(bond.faceValue);
+        this.sqlite
+          .prepare(
+            `UPDATE bonds
+             SET status = 'matured', settled_at = ?, settlement_payout = ?, settlement_market_rate_bps = locked_daily_rate_bps
+             WHERE id = ?`,
+          )
+          .run(nowIso, faceUnits, bond.id);
+        this.creditBondSettlementUnits(bond.clodOwner, faceUnits, now);
+        const profit = Math.max(0, bond.faceValue - bond.principal);
+        const pts = computeBondMaturityCreditPoints({
+          termDays: bond.termDays,
+          principal: bond.principal,
+          profit,
+        });
+        if (pts > 0) {
+          this.recordCreditEventInternal({
+            eventKey: `bond-mature-${bond.id}`,
+            clodOwner: bond.clodOwner,
+            eventType: 'bond_matured',
+            pointsDelta: pts,
+            amountUnits: toUnits(profit),
+            detail: `Matured ${bond.termDays}d GoonBond #${bond.id} (+${profit.toFixed(2)} CC yield)`,
+            createdAt: nowIso,
+          });
+        }
+        return {
+          ok: true,
+          bond: this.getBondById(bond.id)!,
+          valuation,
+          payout: bond.faceValue,
+        };
+      }
+
+      const payoutUnits = toUnits(valuation.netBuybackPayout);
+      this.sqlite
+        .prepare(
+          `UPDATE bonds
+           SET status = 'redeemed_early',
+               settled_at = ?,
+               settlement_payout = ?,
+               settlement_market_rate_bps = ?
+           WHERE id = ? AND status = 'active'`,
+        )
+        .run(nowIso, payoutUnits, Math.round(valuation.marketDiscountRateBps), bond.id);
+
+      this.creditBondSettlementUnits(bond.clodOwner, payoutUnits, now);
+
+      return {
+        ok: true,
+        bond: this.getBondById(bond.id)!,
+        valuation,
+        payout: valuation.netBuybackPayout,
+      };
+    });
+  }
+
+  // ---- Opt-In Cross-Collateral (ClodStreet <-> GoonBank Deposits) ----
+
+  public getCrossCollateralPledgedUnits(clodOwner: string): number {
+    const row = this.sqlite
+      .prepare('SELECT enabled, pledged_units FROM cross_collateral_pledges WHERE clod_owner = ?')
+      .get(clodOwner) as { enabled: number; pledged_units: number } | undefined;
+    if (!row) return 0;
+    return Math.max(0, Number(row.pledged_units));
+  }
+
+  public getCrossCollateralState(clodOwner: string): CrossCollateralState {
+    const row = this.sqlite
+      .prepare('SELECT * FROM cross_collateral_pledges WHERE clod_owner = ?')
+      .get(clodOwner) as
+      | {
+          clod_owner: string;
+          enabled: number;
+          pledged_units: number;
+          total_seized_units: number;
+          updated_at: string;
+        }
+      | undefined;
+    if (!row) {
+      return {
+        clodOwner,
+        enabled: false,
+        pledgedAmount: 0,
+        totalSeized: 0,
+        updatedAt: null,
+      };
+    }
+    return {
+      clodOwner: row.clod_owner,
+      enabled: Number(row.enabled) === 1,
+      pledgedAmount: fromUnits(Number(row.pledged_units)),
+      totalSeized: fromUnits(Number(row.total_seized_units)),
+      updatedAt: row.updated_at,
+    };
+  }
+
+  public setCrossCollateralOptIn(
+    clodOwner: string,
+    enabled: boolean,
+    now: Date = new Date(),
+  ): { ok: true; state: CrossCollateralState } | { ok: false; error: string } {
+    const nowIso = now.toISOString();
+    return this.transaction(() => {
+      const current = this.getCrossCollateralState(clodOwner);
+      if (!enabled && current.pledgedAmount > 0.005) {
+        return {
+          ok: false,
+          error: `Cannot disable Cross-Collateral while ${current.pledgedAmount.toLocaleString('en-US')} ClodCoins are actively pledged to open ClodStreet positions.`,
+        };
+      }
+      this.sqlite
+        .prepare(
+          `INSERT INTO cross_collateral_pledges (clod_owner, enabled, pledged_units, total_seized_units, updated_at)
+           VALUES (?, ?, 0, 0, ?)
+           ON CONFLICT(clod_owner) DO UPDATE SET
+             enabled = excluded.enabled,
+             updated_at = excluded.updated_at`,
+        )
+        .run(clodOwner, enabled ? 1 : 0, nowIso);
+      return { ok: true, state: this.getCrossCollateralState(clodOwner) };
+    });
+  }
+
+  /**
+   * Atomically updates the user's pledged cross-collateral lock in GoonBank.
+   * Pledged deposits remain in `deposits` (continuing to earn GoonFed daily savings interest)
+   * while being blocked from withdrawal, bond purchase, or loan collateral reuse.
+   */
+  public syncCrossCollateralLock(params: {
+    clodOwner: string;
+    pledgedAmount: number;
+    now?: Date;
+  }):
+    | { ok: true; state: CrossCollateralState; maxPledgeable: number }
+    | { ok: false; error: string; maxPledgeable: number } {
+    const now = params.now ?? new Date();
+    const nowIso = now.toISOString();
+    const requestedUnits = Math.max(0, toUnits(params.pledgedAmount));
+
+    return this.transaction(() => {
+      const current = this.getCrossCollateralState(params.clodOwner);
+      if (requestedUnits > 0 && !current.enabled) {
+        return {
+          ok: false,
+          error: 'GoonBank Cross-Collateral is opt-in only. Enable it first.',
+          maxPledgeable: 0,
+        };
+      }
+
+      const openLoan = this.getOpenLoanByOwner(params.clodOwner);
+      if (requestedUnits > 0 && openLoan?.status === 'defaulted') {
+        return {
+          ok: false,
+          error: 'Cross-Collateral is unavailable while you have a defaulted GoonBank loan.',
+          maxPledgeable: 0,
+        };
+      }
+
+      const sumRow = this.sqlite
+        .prepare(
+          `SELECT COALESCE(SUM(remaining_amount), 0) AS total
+           FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0`,
+        )
+        .get(params.clodOwner) as { total: number };
+      const totalUnits = Number(sumRow.total);
+      const loanLockUnits = openLoan ? Math.min(totalUnits, toUnits(openLoan.collateralRequired)) : 0;
+      const maxPledgeableUnits = openLoan?.status === 'defaulted' ? 0 : Math.max(0, totalUnits - loanLockUnits);
+
+      if (requestedUnits > maxPledgeableUnits) {
+        return {
+          ok: false,
+          error: `Requested cross-collateral (${fromUnits(requestedUnits)}) exceeds available GoonBank deposits (${fromUnits(maxPledgeableUnits)}).`,
+          maxPledgeable: fromUnits(maxPledgeableUnits),
+        };
+      }
+
+      this.sqlite
+        .prepare(
+          `INSERT INTO cross_collateral_pledges (clod_owner, enabled, pledged_units, total_seized_units, updated_at)
+           VALUES (?, ?, ?, 0, ?)
+           ON CONFLICT(clod_owner) DO UPDATE SET
+             pledged_units = excluded.pledged_units,
+             updated_at = excluded.updated_at`,
+        )
+        .run(params.clodOwner, current.enabled ? 1 : 0, requestedUnits, nowIso);
+
+      return {
+        ok: true,
+        state: this.getCrossCollateralState(params.clodOwner),
+        maxPledgeable: fromUnits(maxPledgeableUnits),
+      };
+    });
+  }
+
+  /**
+   * Idempotently seizes deposits to settle a ClodStreet cross-collateral loss/liquidation,
+   * reducing pledged_units by `releasePledgeAmount` (or the seized amount) and deducting lots.
+   */
+  public seizeCrossCollateral(params: {
+    seizureKey: string;
+    clodOwner: string;
+    seizeAmount: number;
+    nextPledgedAmount: number;
+    detail?: string;
+    order?: WithdrawalOrder;
+    now?: Date;
+  }): {
+    ok: true;
+    duplicate: boolean;
+    seizedAmount: number;
+    deductedLots: Array<{ depositId: number; amountUnits: number }>;
+    state: CrossCollateralState;
+  } {
+    const now = params.now ?? new Date();
+    const nowIso = now.toISOString();
+    const order = params.order ?? 'LIFO';
+    const reqSeizeUnits = Math.max(0, toUnits(params.seizeAmount));
+    const nextPledgedUnits = Math.max(0, toUnits(params.nextPledgedAmount));
+
+    return this.transaction(() => {
+      const existing = this.sqlite
+        .prepare('SELECT amount FROM cross_collateral_seizures WHERE seizure_key = ?')
+        .get(params.seizureKey) as { amount: number } | undefined;
+      if (existing) {
+        return {
+          ok: true,
+          duplicate: true,
+          seizedAmount: fromUnits(Number(existing.amount)),
+          deductedLots: [],
+          state: this.getCrossCollateralState(params.clodOwner),
+        };
+      }
+
+      const orderClause = order === 'LIFO' ? 'created_at DESC, id DESC' : 'created_at ASC, id ASC';
+      const lots = this.sqlite
+        .prepare(
+          `SELECT id, remaining_amount
+           FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0
+           ORDER BY ${orderClause}`,
+        )
+        .all(params.clodOwner) as Array<{ id: number; remaining_amount: number }>;
+
+      let remaining = reqSeizeUnits;
+      let actualSeizedUnits = 0;
+      const deductedLots: Array<{ depositId: number; amountUnits: number }> = [];
+      const updStmt = this.sqlite.prepare('UPDATE deposits SET remaining_amount = remaining_amount - ? WHERE id = ?');
+      for (const lot of lots) {
+        if (remaining <= 0) break;
+        const take = Math.min(Number(lot.remaining_amount), remaining);
+        if (take > 0) {
+          updStmt.run(take, lot.id);
+          deductedLots.push({ depositId: Number(lot.id), amountUnits: take });
+          actualSeizedUnits += take;
+          remaining -= take;
+        }
+      }
+
+      if (actualSeizedUnits > 0) {
+        this.sqlite
+          .prepare(
+            `INSERT INTO cross_collateral_seizures (seizure_key, clod_owner, amount, detail, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+          )
+          .run(
+            params.seizureKey,
+            params.clodOwner,
+            actualSeizedUnits,
+            params.detail ?? 'ClodStreet cross-collateral settlement',
+            nowIso,
+          );
+      }
+
+      const current = this.getCrossCollateralState(params.clodOwner);
+      // Cap remaining pledge to whatever deposits remain
+      const remRow = this.sqlite
+        .prepare('SELECT COALESCE(SUM(remaining_amount), 0) AS total FROM deposits WHERE clod_owner = ? AND remaining_amount > 0')
+        .get(params.clodOwner) as { total: number };
+      const cappedNextPledge = Math.min(nextPledgedUnits, Number(remRow.total));
+
+      this.sqlite
+        .prepare(
+          `INSERT INTO cross_collateral_pledges (clod_owner, enabled, pledged_units, total_seized_units, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(clod_owner) DO UPDATE SET
+             pledged_units = excluded.pledged_units,
+             total_seized_units = cross_collateral_pledges.total_seized_units + ?,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          params.clodOwner,
+          current.enabled ? 1 : 0,
+          cappedNextPledge,
+          actualSeizedUnits,
+          nowIso,
+          actualSeizedUnits,
+        );
+
+      return {
+        ok: true,
+        duplicate: false,
+        seizedAmount: fromUnits(actualSeizedUnits),
+        deductedLots,
+        state: this.getCrossCollateralState(params.clodOwner),
+      };
+    });
+  }
+
+  // ---- Two-Way GoonScore Credit Events ----
+
+  private recordCreditEventInternal(params: {
+    eventKey: string;
+    clodOwner: string;
+    eventType: CreditEventType;
+    pointsDelta: number;
+    amountUnits: number;
+    detail?: string | null;
+    createdAt: string;
+  }): boolean {
+    const res = this.sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO credit_events (
+           event_key, clod_owner, event_type, points_delta, amount_units, detail, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        params.eventKey,
+        params.clodOwner,
+        params.eventType,
+        Math.trunc(params.pointsDelta),
+        Math.max(0, Math.round(params.amountUnits)),
+        params.detail ?? null,
+        params.createdAt,
+      );
+    return Number(res.changes) > 0;
+  }
+
+  public recordCreditEvent(params: {
+    eventKey: string;
+    clodOwner: string;
+    eventType: CreditEventType;
+    pointsDelta: number;
+    amount?: number;
+    detail?: string | null;
+    now?: Date;
+  }): { inserted: boolean } {
+    const createdAt = (params.now ?? new Date()).toISOString();
+    const inserted = this.recordCreditEventInternal({
+      eventKey: params.eventKey,
+      clodOwner: params.clodOwner,
+      eventType: params.eventType,
+      pointsDelta: params.pointsDelta,
+      amountUnits: toUnits(Math.max(0, params.amount ?? 0)),
+      detail: params.detail ?? null,
+      createdAt,
+    });
+    return { inserted };
+  }
+
+  public getCreditEventsByOwner(clodOwner: string, limit = 30): CreditEventRecord[] {
+    const rows = this.sqlite
+      .prepare(
+        `SELECT id, event_key, clod_owner, event_type, points_delta, amount_units, detail, created_at
+         FROM credit_events
+         WHERE clod_owner = ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`,
+      )
+      .all(clodOwner, limit) as Array<{
+      id: number;
+      event_key: string;
+      clod_owner: string;
+      event_type: CreditEventType;
+      points_delta: number;
+      amount_units: number;
+      detail: string | null;
+      created_at: string;
+    }>;
+
+    return rows.map((r) => ({
+      id: Number(r.id),
+      eventKey: r.event_key,
+      clodOwner: r.clod_owner,
+      eventType: r.event_type,
+      pointsDelta: Number(r.points_delta),
+      amount: fromUnits(Number(r.amount_units)),
+      detail: r.detail,
+      createdAt: r.created_at,
+    }));
   }
 }

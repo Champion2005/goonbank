@@ -12,16 +12,19 @@ export interface LoanInterestTickResult {
   loansTicked: number;
   loansAccrued: number;
   loanInterestAdded: number;
+  bondsMatured: number;
 }
 
 export interface InterestJobResult {
   executed: boolean;
   runDate: string;
+  rateBps: number;
   totalPaid: number;
   accountsPaid: number;
   loansDefaulted: number;
   loansAccrued: number;
   loanInterestAdded: number;
+  bondsMatured: number;
   underfundedWarning: boolean;
   totalLiabilities: number;
   liveVaultBalance: number | null;
@@ -58,12 +61,21 @@ export function tickLoanInterestOnce(deps: {
   // 2. Continuously compound interest on all currently active & defaulted loans up to `now`.
   const loanInterest = db.accrueContinuousLoanInterest(now, runDate);
 
+  // 3. Auto-settle any GoonBonds that have reached maturity.
+  const maturedBonds = db.settleMaturedBonds(now);
+  for (const b of maturedBonds) {
+    logger.info(
+      `[bonds] Matured ${b.termDays}d GoonBond #${b.bondId} (${b.clodOwner}): principal=${b.principal} -> payout=${b.faceValue} (+${b.creditPointsAwarded} GoonScore pts)`,
+    );
+  }
+
   return {
     runDate,
     loansDefaulted: defaults.length,
     loansTicked: loanInterest.loansTicked,
     loansAccrued: loanInterest.loansAccrued,
     loanInterestAdded: loanInterest.totalInterestAdded,
+    bondsMatured: maturedBonds.length,
   };
 }
 
@@ -91,8 +103,10 @@ export async function runDailyInterestOnce(deps: {
     );
   }
 
-  // 3. Pay 1% daily compounding savings interest on >= 24h eligible deposits (idempotent per runDate).
-  const execution = db.executeDailyInterest(runDate, now);
+  // 3. Publish today's GoonFed daily policy rate & bond curve from live Research telemetry,
+  //    then pay daily compounding savings interest on >= 24h eligible deposits (idempotent per runDate).
+  const fedDecision = db.ensureFedDecisionForDate({ runDate, now });
+  const execution = db.executeDailyInterest(runDate, now, fedDecision.baseDailyRateBps);
   const liabilities = db.getTotalLiabilities(now).total;
 
   if (!execution.executed) {
@@ -100,11 +114,13 @@ export async function runDailyInterestOnce(deps: {
     return {
       executed: false,
       runDate,
+      rateBps: execution.rateBps,
       totalPaid: 0,
       accountsPaid: 0,
       loansDefaulted: loanTick.loansDefaulted,
       loansAccrued: loanTick.loansAccrued,
       loanInterestAdded: loanTick.loanInterestAdded,
+      bondsMatured: loanTick.bondsMatured,
       underfundedWarning: false,
       totalLiabilities: liabilities,
       liveVaultBalance: null,
@@ -112,7 +128,7 @@ export async function runDailyInterestOnce(deps: {
   }
 
   logger.info(
-    `[interest] Executed ${runDate}: paid ${execution.totalPaid} savings interest across ${execution.accountsPaid} account(s). Total liabilities: ${liabilities}.`,
+    `[interest] Executed ${runDate} @ ${(execution.rateBps / 100).toFixed(2)}%/day (GoonFed ${fedDecision.stance}): paid ${execution.totalPaid} savings interest across ${execution.accountsPaid} account(s). Total liabilities: ${liabilities}.`,
   );
 
   let liveVaultBalance: number | null = null;
@@ -144,11 +160,13 @@ export async function runDailyInterestOnce(deps: {
   return {
     executed: true,
     runDate,
+    rateBps: execution.rateBps,
     totalPaid: execution.totalPaid,
     accountsPaid: execution.accountsPaid,
     loansDefaulted: loanTick.loansDefaulted,
     loansAccrued: loanTick.loansAccrued,
     loanInterestAdded: loanTick.loanInterestAdded,
+    bondsMatured: loanTick.bondsMatured,
     underfundedWarning,
     totalLiabilities: liabilities,
     liveVaultBalance,
@@ -222,7 +240,7 @@ export function startInterestScheduler(deps: {
 
   const nextIso = job.nextDate().toISO();
   logger.info(
-    `[interest] Scheduled daily savings (1%) at 00:00 ${INTEREST_TIMEZONE} (next: ${nextIso}) & continuous loan interest ticker (${config.loans.dailyRateBps / 100}%/day active, ${config.loans.defaultDailyRateBps / 100}%/day default) every ${tickIntervalMs}ms`,
+    `[interest] Scheduled GoonFed daily savings at 00:00 ${INTEREST_TIMEZONE} (next: ${nextIso}) & continuous loan/bond ticker (${config.loans.dailyRateBps / 100}%/day active, ${config.loans.defaultDailyRateBps / 100}%/day default) every ${tickIntervalMs}ms`,
   );
 
   return {

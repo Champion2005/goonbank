@@ -21,6 +21,10 @@ export const ACTIVITY_PAGE_HTML = `    <!-- PAGE 3: ACTIVITY -->
                 <option value="borrow">Loan: Borrow</option>
                 <option value="repayment">Loan: Repayment</option>
                 <option value="collateral_seizure">Collateral Seizure</option>
+                <option value="bond_buy">GoonBond: Buy</option>
+                <option value="bond_mature">GoonBond: Matured</option>
+                <option value="bond_redeem">GoonBond: Early Sell</option>
+                <option value="cross_collateral_seizure">Cross-Collateral Seizure</option>
                 <option value="interest">Interest</option>
                 <option value="seed">Seeds</option>
               </select>
@@ -69,12 +73,13 @@ export const ACTIVITY_PAGE_HTML = `    <!-- PAGE 3: ACTIVITY -->
               <thead>
                 <tr>
                   <th>Date (ET)</th>
+                  <th class="num">GoonFed Rate</th>
                   <th class="num">Total Paid</th>
                   <th class="num">Executed (UTC)</th>
                 </tr>
               </thead>
               <tbody id="interestRunsBody">
-                <tr><td colspan="3" class="empty">No interest runs yet.</td></tr>
+                <tr><td colspan="4" class="empty">No interest runs yet.</td></tr>
               </tbody>
             </table>
           </div>
@@ -102,6 +107,10 @@ export const ACTIVITY_CLIENT_SCRIPT = `    if (!state.activity) {
       if (type === 'borrow') return 'borrow';
       if (type === 'repayment') return 'repayment';
       if (type === 'collateral_seizure') return 'collateral seizure';
+      if (type === 'bond_buy') return 'bond buy';
+      if (type === 'bond_mature') return 'bond mature';
+      if (type === 'bond_redeem') return 'bond sell';
+      if (type === 'cross_collateral_seizure') return 'xc seizure';
       return String(type || '').replace(/_/g, ' ');
     }
 
@@ -152,10 +161,10 @@ export const ACTIVITY_CLIENT_SCRIPT = `    if (!state.activity) {
         } else {
           tbody.innerHTML = items.map((item) => {
             const label = activityTypeLabel(item.type);
-            const sign = item.type === 'withdrawal' || item.type === 'borrow' ? '−' : '+';
-            const cls = item.type === 'withdrawal' || item.type === 'collateral_seizure'
+            const sign = item.type === 'withdrawal' || item.type === 'borrow' || item.type === 'bond_buy' || item.type === 'cross_collateral_seizure' ? '−' : '+';
+            const cls = item.type === 'withdrawal' || item.type === 'collateral_seizure' || item.type === 'cross_collateral_seizure'
               ? 'neg'
-              : item.type === 'interest' || item.type === 'borrow'
+              : item.type === 'interest' || item.type === 'borrow' || item.type === 'bond_buy' || item.type === 'bond_mature' || item.type === 'bond_redeem'
                 ? 'gold'
                 : item.type === 'seed'
                   ? ''

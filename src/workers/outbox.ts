@@ -94,6 +94,7 @@ export async function syncVaultSnapshotOnce(deps: {
       now,
     });
     db.saveMacroSnapshot(macro);
+    db.ensureFedDecisionForDate({ now, liveVaultBalance: snapshot.vaultBalance });
   }
 
   return snapshot;

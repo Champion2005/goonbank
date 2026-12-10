@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AppConfig } from '../config.js';
-import { getLoanTiers } from '../credit.js';
+import { getLoanTiers, type CreditEventType } from '../credit.js';
+import { BOND_EARLY_EXIT_SPREAD_BPS, BOND_MIN_PRINCIPAL } from '../bonds.js';
 import type { MacroTelemetrySnapshot } from '../macro.js';
 import {
   ClodClient,
@@ -81,6 +82,17 @@ const VALID_ACTIVITY_TYPES = new Set<ActivityFilterType>([
   'collateral_seizure',
   'interest',
   'seed',
+  'bond_buy',
+  'bond_mature',
+  'bond_redeem',
+  'cross_collateral_seizure',
+]);
+
+const VALID_CREDIT_EVENT_TYPES = new Set<CreditEventType>([
+  'clodstreet_liquidation',
+  'cross_collateral_seizure',
+  'cross_collateral_clean_close',
+  'bond_matured',
 ]);
 
 function verifySameOriginBrowserRequest(
@@ -413,9 +425,16 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             return;
           }
           const now = new Date();
+          db.settleMaturedBonds(now);
+          const fed = db.ensureFedDecisionForDate({ now });
           const balance = db.getBalanceBreakdown(discordId, now);
           const goonScore = db.getGoonScore(discordId, config.loans);
+          const cc = db.getCrossCollateralState(discordId);
           const ownerMap = db.getKnownOwnersMap();
+          const maxPledgeable =
+            balance.activeLoanStatus === 'defaulted'
+              ? 0
+              : Math.max(0, Math.round((balance.total - balance.collateralLocked) * 100) / 100);
           sendJson(
             res,
             200,
@@ -424,10 +443,171 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               displayName: ownerMap.get(discordId) ?? discordId,
               balance,
               goonScore,
+              crossCollateral: {
+                ...cc,
+                maxPledgeable,
+              },
+              fed: {
+                runDate: fed.runDate,
+                baseDailyRateBps: fed.baseDailyRateBps,
+                baseDailyRatePct: fed.baseDailyRatePct,
+                stance: fed.stance,
+              },
               hasClodToken: Boolean(db.getEncryptedClodToken(discordId)),
             },
             isHead,
           );
+          return;
+        }
+
+        if (url.pathname === '/api/internal/cross-collateral/opt-in' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const discordId = typeof body.discordId === 'string' ? body.discordId.trim() : '';
+          const enabled = Boolean(body.enabled);
+          if (!discordId) {
+            sendJson(res, 400, { error: 'Missing discordId' });
+            return;
+          }
+          const resOpt = db.setCrossCollateralOptIn(discordId, enabled, new Date());
+          if (!resOpt.ok) {
+            sendJson(res, 422, { ok: false, error: resOpt.error });
+            return;
+          }
+          const balance = db.getBalanceBreakdown(discordId);
+          const maxPledgeable =
+            balance.activeLoanStatus === 'defaulted'
+              ? 0
+              : Math.max(0, Math.round((balance.total - balance.collateralLocked) * 100) / 100);
+          logger.info(`[bridge] Cross-collateral opt-in user=${discordId} enabled=${enabled}`);
+          sendJson(res, 200, {
+            ok: true,
+            crossCollateral: { ...resOpt.state, maxPledgeable },
+            balance,
+          });
+          return;
+        }
+
+        if (url.pathname === '/api/internal/cross-collateral/sync-lock' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const discordId = typeof body.discordId === 'string' ? body.discordId.trim() : '';
+          const pledgedAmount = Number(body.pledgedAmount);
+          if (!discordId || !Number.isFinite(pledgedAmount) || pledgedAmount < 0) {
+            sendJson(res, 400, { error: 'Invalid sync-lock parameters' });
+            return;
+          }
+          const result = db.syncCrossCollateralLock({
+            clodOwner: discordId,
+            pledgedAmount,
+            now: new Date(),
+          });
+          if (!result.ok) {
+            sendJson(res, 422, { ok: false, error: result.error, maxPledgeable: result.maxPledgeable });
+            return;
+          }
+          sendJson(res, 200, {
+            ok: true,
+            crossCollateral: { ...result.state, maxPledgeable: result.maxPledgeable },
+          });
+          return;
+        }
+
+        if (url.pathname === '/api/internal/cross-collateral/seize' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const seizureKey = typeof body.seizureKey === 'string' ? body.seizureKey.trim() : '';
+          const discordId = typeof body.discordId === 'string' ? body.discordId.trim() : '';
+          const seizeAmount = Number(body.seizeAmount);
+          const nextPledgedAmount = Number(body.nextPledgedAmount ?? 0);
+          const toWalletName = typeof body.toWalletName === 'string' ? body.toWalletName.trim() : '';
+          const toWalletOwner = typeof body.toWalletOwner === 'string' ? body.toWalletOwner.trim() : '';
+          const detail =
+            typeof body.detail === 'string' && body.detail.trim()
+              ? body.detail.trim()
+              : 'ClodStreet cross-collateral settlement';
+          if (
+            !seizureKey ||
+            !discordId ||
+            !Number.isFinite(seizeAmount) ||
+            seizeAmount < 0 ||
+            !Number.isFinite(nextPledgedAmount) ||
+            nextPledgedAmount < 0
+          ) {
+            sendJson(res, 400, { error: 'Invalid seize parameters' });
+            return;
+          }
+
+          const outcome = db.seizeCrossCollateral({
+            seizureKey,
+            clodOwner: discordId,
+            seizeAmount,
+            nextPledgedAmount,
+            detail,
+            order: config.withdrawalOrder,
+            now: new Date(),
+          });
+
+          let entryId: string | null = null;
+          if (!outcome.duplicate && outcome.seizedAmount > 0 && clod && toWalletName && toWalletOwner) {
+            try {
+              const transfer = await clod.send({
+                from: { name: config.bankWalletName, owner: config.bankClodOwner },
+                to: { name: toWalletName, owner: toWalletOwner },
+                amount: outcome.seizedAmount,
+                memo: `SEED ClodStreet cross-collateral seizure [for:${discordId}] [${seizureKey}]`,
+              });
+              entryId = extractClodEntryId(transfer.entry);
+            } catch (err) {
+              logger.warn(
+                `[bridge] Cross-collateral Clod transfer deferred (${seizureKey}, ${outcome.seizedAmount}): ${err instanceof Error ? err.message : String(err)}`,
+              );
+            }
+          }
+
+          triggerBackgroundRefresh();
+          logger.warn(
+            `[bridge] Cross-collateral seizure user=${discordId} key=${seizureKey} seized=${outcome.seizedAmount} nextPledged=${outcome.state.pledgedAmount}`,
+          );
+          sendJson(res, 200, {
+            ok: true,
+            duplicate: outcome.duplicate,
+            seizedAmount: outcome.seizedAmount,
+            entryId,
+            crossCollateral: outcome.state,
+          });
+          return;
+        }
+
+        if (url.pathname === '/api/internal/credit-event' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const eventKey = typeof body.eventKey === 'string' ? body.eventKey.trim() : '';
+          const discordId = typeof body.discordId === 'string' ? body.discordId.trim() : '';
+          const eventType = typeof body.eventType === 'string' ? (body.eventType.trim() as CreditEventType) : null;
+          const pointsDelta = Number(body.pointsDelta);
+          const amount = Number(body.amount ?? 0);
+          const detail = typeof body.detail === 'string' ? body.detail.trim() : null;
+          if (
+            !eventKey ||
+            !discordId ||
+            !eventType ||
+            !VALID_CREDIT_EVENT_TYPES.has(eventType) ||
+            !Number.isFinite(pointsDelta)
+          ) {
+            sendJson(res, 400, { error: 'Invalid credit-event parameters' });
+            return;
+          }
+          const rec = db.recordCreditEvent({
+            eventKey,
+            clodOwner: discordId,
+            eventType,
+            pointsDelta,
+            amount: Number.isFinite(amount) ? amount : 0,
+            detail,
+            now: new Date(),
+          });
+          const goonScore = db.getGoonScore(discordId, config.loans);
+          logger.info(
+            `[bridge] Credit event user=${discordId} type=${eventType} delta=${pointsDelta} inserted=${rec.inserted} score=${goonScore.score}`,
+          );
+          sendJson(res, 200, { ok: true, inserted: rec.inserted, goonScore });
           return;
         }
 
@@ -553,7 +733,14 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
       // ---- Read-Only / Scoped GET APIs (100% Non-Blocking!) ----
       if (url.pathname === '/api/overview' && (method === 'GET' || isHead)) {
         const now = new Date();
+        db.settleMaturedBonds(now);
         const vaultState = getNonBlockingVaultState(now);
+        const fedDecision = db.ensureFedDecisionForDate({
+          now,
+          liveVaultBalance: vaultState.vaultBalance,
+          poolUtilizationCap: config.loans.poolUtilizationCap,
+        });
+        const bondMarket = db.getBondMarketSummary();
         const ownerDisplayMap = db.getKnownOwnersMap();
         const liabilities = db.getTotalLiabilities(now);
         const interestRuns = db.getInterestRuns(30);
@@ -628,7 +815,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }));
         }
 
-        const estNextTotalInterest = Math.floor(liabilities.eligible * 100 * 0.01) / 100;
+        const estNextTotalInterest =
+          Math.floor(liabilities.eligible * 100 * (fedDecision.baseDailyRateBps / 10_000)) / 100;
 
         sendJson(
           res,
@@ -659,6 +847,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               loanTiers: getLoanTiers(config.loans),
             },
             clod: vaultState,
+            fed: fedDecision,
+            bondMarket,
             liabilities,
             estNextTotalInterest,
             loanPool,
@@ -713,6 +903,62 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             tiers: getLoanTiers(config.loans),
             loanPool,
             loans: loansList,
+          },
+          isHead,
+        );
+        return;
+      }
+
+      if (url.pathname === '/api/fed' && (method === 'GET' || isHead)) {
+        const now = new Date();
+        db.settleMaturedBonds(now);
+        const vaultState = getNonBlockingVaultState(now);
+        const current = db.ensureFedDecisionForDate({
+          now,
+          liveVaultBalance: vaultState.vaultBalance,
+          poolUtilizationCap: config.loans.poolUtilizationCap,
+        });
+        const projected = db.computeProjectedFedDecision({
+          runDate: current.runDate,
+          liveVaultBalance: vaultState.vaultBalance,
+          poolUtilizationCap: config.loans.poolUtilizationCap,
+          now,
+        });
+        const history = db.listFedDecisions(14);
+        const bondMarket = db.getBondMarketSummary();
+        const ownerDisplayMap = db.getKnownOwnersMap();
+
+        const myBonds = session ? db.getBondsByOwner(session.discordId, current, now) : [];
+        const allBonds =
+          session?.isAdmin || !oauthEnabled
+            ? db.listAllBonds(current, now, 100).map((b) => ({
+                ...b,
+                displayName: ownerDisplayMap.get(b.clodOwner) ?? b.clodOwner,
+              }))
+            : [];
+        const myBalance = session ? db.getBalanceBreakdown(session.discordId, now) : null;
+        const myCrossCollateral = session ? db.getCrossCollateralState(session.discordId) : null;
+        const myGoonScore = session ? db.getGoonScore(session.discordId, config.loans) : null;
+
+        sendJson(
+          res,
+          200,
+          {
+            generatedAt: now.toISOString(),
+            current,
+            projected,
+            projectedDeltaBps: projected.baseDailyRateBps - current.baseDailyRateBps,
+            history,
+            bondMarket,
+            bondRules: {
+              minPrincipal: BOND_MIN_PRINCIPAL,
+              earlyExitSpreadBps: BOND_EARLY_EXIT_SPREAD_BPS,
+            },
+            myBonds,
+            allBonds,
+            myBalance,
+            myCrossCollateral,
+            myGoonScore,
           },
           isHead,
         );
@@ -1388,6 +1634,57 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }
         }
 
+        if (method === 'POST' && url.pathname === '/api/bonds/buy') {
+          const body = await readJsonBody(req);
+          const termDays = Number(body.termDays);
+          const amount = Number(body.amount);
+          const now = new Date();
+          db.settleMaturedBonds(now);
+          const result = db.purchaseBond({
+            clodOwner: session.discordId,
+            termDays,
+            amount,
+            order: config.withdrawalOrder,
+            now,
+          });
+          if (!result.ok) {
+            sendJson(res, 422, { ok: false, error: result.error });
+            return;
+          }
+          const balance = db.getBalanceBreakdown(session.discordId, now);
+          logger.info(
+            `[bonds] Bought ${result.bond.termDays}d GoonBond #${result.bond.id} user=${session.discordId} principal=${result.bond.principal} @ ${(result.bond.lockedDailyRateBps / 100).toFixed(2)}%/d -> face=${result.bond.faceValue}`,
+          );
+          sendJson(res, 200, { ok: true, bond: result.bond, curve: result.curve, balance });
+          return;
+        }
+
+        if (method === 'POST' && /^\/api\/bonds\/\d+\/redeem$/.test(url.pathname)) {
+          const bondId = Number(url.pathname.split('/')[3]);
+          const now = new Date();
+          const result = db.redeemBondEarly({
+            bondId,
+            clodOwner: session.discordId,
+            now,
+          });
+          if (!result.ok) {
+            sendJson(res, 422, { ok: false, error: result.error });
+            return;
+          }
+          const balance = db.getBalanceBreakdown(session.discordId, now);
+          logger.info(
+            `[bonds] Early buyback GoonBond #${result.bond.id} user=${session.discordId} status=${result.bond.status} payout=${result.payout}`,
+          );
+          sendJson(res, 200, {
+            ok: true,
+            bond: result.bond,
+            valuation: result.valuation,
+            payout: result.payout,
+            balance,
+          });
+          return;
+        }
+
         sendJson(res, 404, { error: 'Not found' });
         return;
       }
@@ -1404,6 +1701,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         (url.pathname === '/' ||
           url.pathname === '/index.html' ||
           url.pathname === '/loans' ||
+          url.pathname === '/fed' ||
+          url.pathname === '/bonds' ||
           url.pathname === '/research' ||
           url.pathname === '/activity' ||
           url.pathname === '/guide')

@@ -1,5 +1,6 @@
 import { DASHBOARD_STYLES } from './styles.js';
 import { ACTIVITY_CLIENT_SCRIPT, ACTIVITY_PAGE_HTML } from './activity-view.js';
+import { FED_CLIENT_SCRIPT, FED_PAGE_HTML } from './fed-view.js';
 import { RESEARCH_CLIENT_SCRIPT, RESEARCH_PAGE_HTML } from './research-view.js';
 
 export function renderDashboardHtml(): string {
@@ -27,6 +28,7 @@ ${DASHBOARD_STYLES}
       <nav class="nav" id="mainNav">
         <a href="/" data-route="/">Overview</a>
         <a href="/loans" data-route="/loans">Loans</a>
+        <a href="/fed" data-route="/fed">Fed &amp; Bonds</a>
         <a href="/research" data-route="/research">Research</a>
         <a href="/activity" data-route="/activity">Activity</a>
         <a href="/guide" data-route="/guide">Guide</a>
@@ -85,12 +87,13 @@ ${DASHBOARD_STYLES}
       <div class="grid-2" style="margin-bottom:24px;">
         <section class="card">
           <div class="metric-label">
-            <span>Next Interest Payment (1% / day)</span>
-            <span class="mono muted">12:00 AM ET</span>
+            <span id="kpiInterestHeading">Next Interest Payment (1.00% / day · GoonFed)</span>
+            <a href="/fed" data-route="/fed" style="color:var(--gold);text-decoration:none;font-size:12px;">GoonFed &amp; Bonds →</a>
           </div>
           <div class="metric-val sm gold" id="kpiNextPayout">+0</div>
           <div class="metric-foot">
             <span>Paid to date: <strong id="kpiTotalInterest">0</strong></span>
+            <span>Active bonds: <strong class="gold" id="kpiActiveBonds">0</strong></span>
             <span>Last run: <strong id="kpiLastRun">none</strong></span>
           </div>
         </section>
@@ -446,6 +449,8 @@ ${DASHBOARD_STYLES}
       </div>
     </main>
 
+${FED_PAGE_HTML}
+
 ${RESEARCH_PAGE_HTML}
 
 ${ACTIVITY_PAGE_HTML}
@@ -514,8 +519,10 @@ ${ACTIVITY_PAGE_HTML}
             <h3>Borrowing, Loans &amp; GoonScore™ (300–900)</h3>
             <ul>
               <li><strong>How Loans Work:</strong> Sign in and click <strong>Borrow Now</strong> on the <strong>Loans</strong> tab (1 open loan per user, 75% global pool cap). Interest compounds <strong>continuously</strong> for a <strong>7-day term</strong>; use <strong>Repay</strong> or <strong>Pay Full</strong> on your active loan anytime (payments cover interest first, then principal; any overpayment credits to savings). Borrowing above your uncollateralized cap locks <span class="mono">loan ÷ multiplier</span> of your GoonBank deposits as collateral until repaid.</li>
-              <li><strong>GoonScore™ Progression:</strong> Starts at <strong>500</strong> (<span class="mono">401–600</span> Standard: 12%/day, 5× deposits, 50k uncollateralized). Repaying a loan on time that stayed <strong>open &gt;4 hours</strong> awards up to <strong>+50 pts</strong> plus <strong>+10 pts/hr</strong> past 4h — capped by actual interest paid (<strong>1 pt per 250 ClodCoins</strong> of real interest) and <strong>125 pts max per loan / rolling 24h</strong>, preventing dust-loan or partial-repay farming while unlocking <strong>Prime</strong> (601–800: 10% / 10× / 200k) and <strong>Apex</strong> (801–900: 6% / 20× / 500k).</li>
-              <li><strong>Default (&gt;7d unpaid):</strong> Drops GoonScore by <strong>−150</strong> (into <span class="mono">300–400</span> Restricted: 18%/day, 2× deposits, no uncollateralized loans), seizes collateral, raises interest to <strong>100%/day</strong> continuous, and garnishes 100% of incoming deposits.</li>
+              <li><strong>GoonScore™ Progression:</strong> Starts at <strong>500</strong> (<span class="mono">401–600</span> Standard: 12%/day, 5× deposits, 50k uncollateralized). Earn points by repaying loans held <strong>&gt;4h</strong> (up to +50 base + 10/hr, capped at 1 pt per 250 interest paid), holding <strong>GoonBonds (3d/7d/30d)</strong> to maturity (+10 / +20 / +45 pts), or cleanly closing <strong>Cross-Collateral</strong> ClodStreet trades held &gt;4h (up to +30 pts) — all subject to a unified <strong>125 pts rolling 24h cap</strong>.</li>
+              <li><strong>GoonScore™ Penalties:</strong> Loan default (&gt;7d unpaid) drops <strong>−150 pts</strong> (plus collateral seizure &amp; 100%/day default interest). ClodStreet margin liquidations deduct <strong>−25 pts</strong>, and liquidations triggering a <strong>Cross-Collateral GoonBank seizure</strong> deduct <strong>−50 pts</strong>.</li>
+              <li><strong>GoonFed &amp; GoonBonds:</strong> Every day at 12:00 AM ET, <strong>GoonFed</strong> publishes the official daily savings rate (<span class="mono">0.25%–2.00%/day</span>) and fixed-rate <strong>1d / 3d / 7d / 30d GoonBond</strong> yield curve derived from live GoonBank Research data (issuance, bank share, velocity, credit utilization). Hold bonds to maturity for 100% Face Value, or <strong>Sell Early</strong> back to GoonBank at live Mark-to-Market PV (0.50% spread) to capture bond price gains when GoonFed cuts rates!</li>
+              <li><strong>Opt-In Cross-Collateral (ClodStreet):</strong> Strictly opt-in on ClodStreet Portfolio. Lets your unlocked GoonBank deposits back up to <strong>80% LTV</strong> of ClodStreet leveraged margin while continuing to earn daily GoonFed savings interest in GoonBank. Losses/liquidations settle automatically from your pledged GoonBank deposit.</li>
             </ul>
           </section>
 
@@ -528,7 +535,7 @@ ${ACTIVITY_PAGE_HTML}
             <h3>Reserve Seeding &amp; Read APIs</h3>
             <p>Transfers with memo <span class="mono">SEED</span> (or from treasury owners) fund vault reserves &amp; loan capacity without creating customer liabilities.</p>
             <div class="code-row">
-              <div class="code" id="docApiEndpoints">GET /api/overview · /api/loans · /api/activity · /api/research</div>
+              <div class="code" id="docApiEndpoints">GET /api/overview · /api/fed · /api/loans · /api/activity · /api/research</div>
               <button type="button" class="btn ghost" data-copy-target="docApiEndpoints">Copy</button>
             </div>
           </section>
@@ -570,6 +577,8 @@ ${ACTIVITY_PAGE_HTML}
     const ROUTES = {
       '/': 'page-overview',
       '/loans': 'page-loans',
+      '/fed': 'page-fed',
+      '/bonds': 'page-fed',
       '/research': 'page-research',
       '/activity': 'page-activity',
       '/guide': 'page-guide',
@@ -677,8 +686,12 @@ ${ACTIVITY_PAGE_HTML}
         document.getElementById(id).classList.toggle('active', r === normalized);
       });
       document.querySelectorAll('#mainNav a').forEach((a) => {
-        a.classList.toggle('active', a.dataset.route === normalized);
+        const matchRoute = normalized === '/bonds' ? '/fed' : normalized;
+        a.classList.toggle('active', a.dataset.route === matchRoute);
       });
+      if ((normalized === '/fed' || normalized === '/bonds') && typeof loadFed === 'function') {
+        void loadFed();
+      }
       if (normalized === '/research' && typeof loadResearch === 'function') {
         void loadResearch();
       }
@@ -1162,6 +1175,8 @@ ${ACTIVITY_PAGE_HTML}
 
 ${ACTIVITY_CLIENT_SCRIPT}
 
+${FED_CLIENT_SCRIPT}
+
 ${RESEARCH_CLIENT_SCRIPT}
 
     function renderAuthState(d) {
@@ -1222,7 +1237,13 @@ ${RESEARCH_CLIENT_SCRIPT}
         }
 
         document.getElementById('myAccountTitle').textContent = 'My Account · ' + displayUser;
-        document.getElementById('myWithdrawableLabel').textContent = 'Withdrawable: ' + fmtNum(d.me.account.withdrawable);
+        const extraLock = d.me.account.crossCollateralLocked > 0
+          ? ' · XC pledged: ' + fmtNum(d.me.account.crossCollateralLocked)
+          : '';
+        const bondsNote = d.me.account.activeBondsPrincipal > 0
+          ? ' · Bonds: ' + fmtNum(d.me.account.activeBondsPrincipal)
+          : '';
+        document.getElementById('myWithdrawableLabel').textContent = 'Withdrawable: ' + fmtNum(d.me.account.withdrawable) + extraLock + bondsNote;
         document.getElementById('meTotal').textContent = fmtNum(d.me.account.total);
         document.getElementById('meClodWalletLabel').textContent = walletTag;
         document.getElementById('meClodWallet').textContent = walletBalText;
@@ -1418,8 +1439,18 @@ ${RESEARCH_CLIENT_SCRIPT}
       document.getElementById('kpiEligible').textContent = fmtNum(d.liabilities.eligible);
       document.getElementById('kpiLocked').textContent = fmtNum(d.liabilities.locked);
 
+      const fedRateBps = d.fed?.baseDailyRateBps ?? 100;
+      const fedStance = d.fed?.stance ? (' · ' + d.fed.stance) : '';
+      const intHeadEl = document.getElementById('kpiInterestHeading');
+      if (intHeadEl) {
+        intHeadEl.textContent = 'Next Interest Payment (' + (fedRateBps / 100).toFixed(2) + '% / day · GoonFed' + fedStance + ')';
+      }
       document.getElementById('kpiNextPayout').textContent = '+' + fmtNum(d.estNextTotalInterest ?? 0);
       document.getElementById('kpiTotalInterest').textContent = fmtNum(d.counters.cumulativeInterestPaid);
+      const activeBondsEl = document.getElementById('kpiActiveBonds');
+      if (activeBondsEl) {
+        activeBondsEl.textContent = fmtNum(d.bondMarket?.activePrincipal ?? 0);
+      }
       document.getElementById('kpiLastRun').textContent = d.interestRuns[0] ? d.interestRuns[0].run_date : 'none';
 
       // Loan Pool Metrics
@@ -1501,11 +1532,12 @@ ${RESEARCH_CLIENT_SCRIPT}
 
       const runsBody = document.getElementById('interestRunsBody');
       if (!d.interestRuns || d.interestRuns.length === 0) {
-        runsBody.innerHTML = '<tr><td colspan="3" class="empty">No interest runs yet.</td></tr>';
+        runsBody.innerHTML = '<tr><td colspan="4" class="empty">No interest runs yet.</td></tr>';
       } else {
         runsBody.innerHTML = d.interestRuns.map((r) => \`
           <tr>
             <td class="mono">\${esc(r.run_date)}</td>
+            <td class="num muted">\${((r.rate_bps ?? 100) / 100).toFixed(2)}%/d</td>
             <td class="num gold">+\${fmtNum(r.total_paid)}</td>
             <td class="num muted">\${fmtUtc(r.executed_at)}</td>
           </tr>
@@ -1517,6 +1549,7 @@ ${RESEARCH_CLIENT_SCRIPT}
       renderAuthState(d);
       renderAccounts();
       renderLoans();
+      void loadFed();
       void loadActivity();
       void loadResearch();
       updateCalculator();

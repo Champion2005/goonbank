@@ -661,8 +661,10 @@ export const DASHBOARD_STYLES = `
     .loan-masthead-title em { font-style: italic; color: var(--gold); }
 
     #page-loans .card,
+    #page-fed .card,
     #page-research .card { position: relative; overflow: hidden; }
     #page-loans .card::before,
+    #page-fed .card::before,
     #page-research .card::before {
       content: '';
       position: absolute;
@@ -1341,6 +1343,109 @@ export const DASHBOARD_STYLES = `
       .pagination-controls {
         justify-content: center;
         width: 100%;
+      }
+    }
+
+    /* GoonFed & GoonBonds */
+    .flow-swatch.proj {
+      background: var(--sky);
+    }
+    .fed-curve-wrap {
+      padding: 12px 14px 8px;
+      border-radius: 9px;
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+    }
+    .fed-curve-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+      max-height: 190px;
+    }
+    .bond-tenor-card {
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 14px;
+      border-radius: 9px;
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      color: var(--text-0);
+      transition: border-color 0.15s, background 0.15s, transform 0.12s;
+    }
+    .bond-tenor-card:hover {
+      border-color: var(--border-gold);
+      background: rgba(212, 168, 67, 0.05);
+      transform: translateY(-1px);
+    }
+    .bond-tenor-card.is-selected {
+      border-color: var(--gold);
+      background: rgba(212, 168, 67, 0.1);
+      box-shadow: 0 0 0 1px rgba(212, 168, 67, 0.25);
+    }
+    .bond-tenor-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .bond-tenor-name {
+      font-family: var(--font-serif);
+      font-size: 1.25rem;
+      line-height: 1.1;
+      color: var(--text-0);
+    }
+    .bond-tenor-name em {
+      font-style: italic;
+      color: var(--gold);
+    }
+    .bond-tenor-rate {
+      font-family: var(--font-mono);
+      font-size: 1.35rem;
+      font-weight: 600;
+      color: var(--gold);
+      font-variant-numeric: tabular-nums;
+    }
+    .bond-tenor-rate span {
+      font-size: 0.72rem;
+      font-weight: 400;
+      color: var(--text-2);
+      margin-left: 3px;
+    }
+    .bond-tenor-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .bond-ticket {
+      padding: 16px;
+      border-radius: 9px;
+      background: var(--bg-0);
+      border: 1px solid var(--border-gold);
+    }
+    .bond-ticket-row {
+      display: grid;
+      grid-template-columns: minmax(150px, 210px) minmax(180px, 1fr) auto;
+      gap: 12px;
+      align-items: end;
+    }
+    .bond-label {
+      display: block;
+      font-size: 11.5px;
+      color: var(--text-1);
+      margin-bottom: 5px;
+    }
+    .section-title em {
+      font-style: italic;
+      color: var(--gold);
+    }
+    @media (max-width: 760px) {
+      .bond-ticket-row {
+        grid-template-columns: 1fr;
       }
     }
 

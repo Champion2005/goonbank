@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { GoonBankDB } from '../src/db.js';
 import { DEFAULT_LOAN_CONFIG } from '../src/config.js';
 import { computeMacroSnapshot } from '../src/macro.js';
+import { computeFedDecision } from '../src/fed.js';
+import { evaluateBondMarkToMarket } from '../src/bonds.js';
+import { renderDashboardHtml } from '../src/web/dashboard.js';
 import { AuthCrypto } from '../src/web/auth.js';
 import {
   ClodApiError,
@@ -2015,5 +2018,298 @@ describe('GoonBank Loan Repayment from Deposits (Collateral-Aware)', () => {
     } finally {
       db.close();
     }
+  });
+});
+
+describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early Buyback', () => {
+  it('derives daily rates & yield curve from GoonBank Research data and pays dynamic GoonFed savings interest', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const now = new Date('2026-07-10T04:00:00.000Z');
+      // High-issuance macro snapshot -> hawkish hike & flatter/inverted long end
+      const hawkMacro = computeMacroSnapshot({
+        wallets: [
+          { owner: 'treasury', name: 'wallet', balance: 5_000_000 },
+          { owner: 'GoonBank', name: 'goonbank', balance: 150_000 },
+          { owner: 'alice', name: 'wallet', balance: 850_000 },
+        ],
+        entries: [
+          {
+            id: 'm1',
+            ts: new Date(now.getTime() - 2 * 3600_000).toISOString(),
+            from: 'wallet@treasury',
+            to: 'wallet@alice',
+            amount: 200_000,
+          },
+          {
+            id: 'm2',
+            ts: new Date(now.getTime() - 1 * 3600_000).toISOString(),
+            from: 'wallet@alice',
+            to: 'wallet@bob',
+            amount: 400_000,
+          },
+        ],
+        treasuryOwners: ['treasury'],
+        bankClodOwner: 'GoonBank',
+        bankWalletName: 'goonbank',
+        now,
+      });
+
+      const hawk = computeFedDecision({ runDate: '2026-07-10', macro: hawkMacro, loanUtilizationPct: 60, now });
+      assert.equal(hawk.stance, 'hawkish');
+      assert.ok(hawk.baseDailyRateBps > 125, `Expected hawkish rate > 125 bps, got ${hawk.baseDailyRateBps}`);
+      assert.equal(hawk.curve.length, 4);
+      assert.deepEqual(
+        hawk.curve.map((c) => c.termDays),
+        [1, 3, 7, 30],
+      );
+
+      // High bank hoarding + dormant/contractionary macro -> dovish cut & normal upward-sloping curve
+      const doveMacro = computeMacroSnapshot({
+        wallets: [
+          { owner: 'treasury', name: 'wallet', balance: 5_000_000 },
+          { owner: 'GoonBank', name: 'goonbank', balance: 800_000 },
+          { owner: 'alice', name: 'wallet', balance: 200_000 },
+        ],
+        entries: [
+          {
+            id: 'c1',
+            ts: new Date(now.getTime() - 2 * 3600_000).toISOString(),
+            from: 'wallet@alice',
+            to: 'wallet@treasury',
+            amount: 10_000,
+          },
+        ],
+        treasuryOwners: ['treasury'],
+        bankClodOwner: 'GoonBank',
+        bankWalletName: 'goonbank',
+        now,
+      });
+
+      const dove = computeFedDecision({ runDate: '2026-07-10', macro: doveMacro, loanUtilizationPct: 0, now });
+      assert.equal(dove.stance, 'dovish');
+      assert.ok(dove.baseDailyRateBps < 75, `Expected dovish rate < 75 bps, got ${dove.baseDailyRateBps}`);
+      assert.equal(dove.curveShape, 'normal');
+      assert.ok(dove.bond30dRateBps > dove.bond1dRateBps);
+
+      // Save hawkish macro into DB and verify daily interest pays exact GoonFed base rate
+      db.saveMacroSnapshot(hawkMacro);
+      const decision = db.ensureFedDecisionForDate({ runDate: '2026-07-10', now });
+      assert.ok(decision.baseDailyRateBps > 125);
+
+      const depAt = new Date(now.getTime() - 25 * 3600_000);
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'fed-dep-1',
+        amount: 10_000,
+        isRepaymentMemo: false,
+        createdAt: depAt,
+      });
+
+      const run = db.executeDailyInterest('2026-07-10', now);
+      assert.equal(run.executed, true);
+      assert.equal(run.rateBps, decision.baseDailyRateBps);
+      assert.equal(run.totalPaid, Math.floor(10_000 * 100 * (decision.baseDailyRateBps / 10_000)) / 100);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('supports 1d/3d/7d/30d GoonBonds, Mark-to-Market capital gains on rate cuts, duration losses on rate hikes, and maturity GoonScore bonus', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const t0 = new Date('2026-07-10T12:00:00.000Z');
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'b-dep-1',
+        amount: 50_000,
+        isRepaymentMemo: false,
+        createdAt: new Date(t0.getTime() - 48 * 3600_000),
+      });
+
+      // Seed a high-rate GoonFed curve on Day 0 (30d locked @ 1.80%/day)
+      const highCurve = computeFedDecision({ runDate: '2026-07-10', macro: null, now: t0 });
+      highCurve.baseDailyRateBps = 160;
+      highCurve.bond1dRateBps = 165;
+      highCurve.bond3dRateBps = 170;
+      highCurve.bond7dRateBps = 175;
+      highCurve.bond30dRateBps = 180;
+      db.saveFedDecisionForTest(highCurve);
+
+      // Buy a 30-day GoonBond (10,000 CC) and a 7-day GoonBond (10,000 CC) and a 1-day GoonBond (5,000 CC)
+      const buy30 = db.purchaseBond({ clodOwner: 'alice', termDays: 30, amount: 10_000, now: t0 });
+      assert.equal(buy30.ok, true);
+      const buy7 = db.purchaseBond({ clodOwner: 'alice', termDays: 7, amount: 10_000, now: t0 });
+      assert.equal(buy7.ok, true);
+      const buy1 = db.purchaseBond({ clodOwner: 'alice', termDays: 1, amount: 5_000, now: t0 });
+      assert.equal(buy1.ok, true);
+      if (!buy30.ok || !buy7.ok || !buy1.ok) throw new Error('Bond buys failed');
+
+      assert.equal(db.getBalanceBreakdown('alice', t0).total, 25_000);
+      assert.equal(db.getBalanceBreakdown('alice', t0).activeBondsPrincipal, 25_000);
+      assert.equal(db.getBalanceBreakdown('alice', t0).activeBondsCount, 3);
+
+      // 2 days later, GoonFed CUTS rates sharply (30d drops to 0.90%/day)!
+      const t2 = new Date(t0.getTime() + 2 * 24 * 3600_000);
+      const lowCurve = computeFedDecision({ runDate: '2026-07-12', macro: null, now: t2 });
+      lowCurve.baseDailyRateBps = 60;
+      lowCurve.bond1dRateBps = 65;
+      lowCurve.bond3dRateBps = 75;
+      lowCurve.bond7dRateBps = 80;
+      lowCurve.bond30dRateBps = 90;
+      db.saveFedDecisionForTest(lowCurve);
+
+      // Verify MTM valuation on 30d bond shows massive positive rate-cut capital gain above accrued book value!
+      const valCut = evaluateBondMarkToMarket(buy30.bond, lowCurve, t2);
+      assert.ok(valCut.rateDeltaBps > 80);
+      assert.ok(valCut.rateGainPnl > 2_000, `Expected big rate-cut gain, got ${valCut.rateGainPnl}`);
+      assert.ok(valCut.netBuybackPayout > valCut.bookValue + 1_500);
+      assert.ok(valCut.netBuybackPayout < buy30.bond.faceValue);
+
+      // Verify if GoonFed instead HIKED rates (30d to 2.30%/day), MTM shows a duration loss below principal!
+      const hikeCurve = { ...lowCurve, bond30dRateBps: 230, bond7dRateBps: 225, bond3dRateBps: 220, bond1dRateBps: 215 };
+      const valHike = evaluateBondMarkToMarket(buy30.bond, hikeCurve, t2);
+      assert.ok(valHike.rateDeltaBps < 0);
+      assert.ok(valHike.rateGainPnl < 0);
+      assert.ok(valHike.netBuybackPayout < buy30.bond.principal);
+
+      // Alice sells her 30d bond early into the rate cut to lock in the capital gain!
+      const redeem = db.redeemBondEarly({ bondId: buy30.bond.id, clodOwner: 'alice', now: t2 });
+      assert.equal(redeem.ok, true);
+      if (redeem.ok) {
+        assert.equal(redeem.bond.status, 'redeemed_early');
+        assert.ok(redeem.payout > 12_500, `Expected >12,500 early buyback payout, got ${redeem.payout}`);
+      }
+
+      // Meanwhile, 1d bond has matured by t2 -> settles at full face value with 0 GoonScore bonus (1d anti-farm)
+      const matured1 = db.settleMaturedBonds(t2);
+      assert.equal(matured1.length, 1);
+      assert.equal(matured1[0]!.bondId, buy1.bond.id);
+      assert.equal(matured1[0]!.creditPointsAwarded, 0);
+      assert.equal(db.getGoonScore('alice', DEFAULT_LOAN_CONFIG).score, 500);
+
+      // At day 8, the 7-day bond matures -> settles full face value AND boosts GoonScore!
+      const t8 = new Date(t0.getTime() + 8 * 24 * 3600_000);
+      const matured7 = db.settleMaturedBonds(t8);
+      assert.equal(matured7.length, 1);
+      assert.equal(matured7[0]!.bondId, buy7.bond.id);
+      assert.ok(matured7[0]!.creditPointsAwarded > 0);
+      const gsAfter = db.getGoonScore('alice', DEFAULT_LOAN_CONFIG);
+      assert.ok(gsAfter.score > 500);
+      assert.equal(gsAfter.breakdown.bondsMaturedCount, 1);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('enforces opt-in cross-collateral locks while keeping daily interest intact, handles seizures, and updates two-way GoonScore', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const t0 = new Date('2026-07-10T12:00:00.000Z');
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'xc-dep-1',
+        amount: 100_000,
+        isRepaymentMemo: false,
+        createdAt: new Date(t0.getTime() - 25 * 3600_000),
+      });
+
+      // Disabled by default (strictly opt-in!)
+      assert.equal(db.getCrossCollateralState('alice').enabled, false);
+      const lockBeforeOptIn = db.syncCrossCollateralLock({ clodOwner: 'alice', pledgedAmount: 50_000, now: t0 });
+      assert.equal(lockBeforeOptIn.ok, false);
+
+      // Opt in and pledge 60,000 CC
+      const optIn = db.setCrossCollateralOptIn('alice', true, t0);
+      assert.equal(optIn.ok, true);
+      const lockOk = db.syncCrossCollateralLock({ clodOwner: 'alice', pledgedAmount: 60_000, now: t0 });
+      assert.equal(lockOk.ok, true);
+
+      // Withdrawable drops to 40,000, cannot withdraw 50,000, cannot buy 50,000 bond, cannot disable while pledged
+      const bal = db.getBalanceBreakdown('alice', t0);
+      assert.equal(bal.total, 100_000);
+      assert.equal(bal.crossCollateralLocked, 60_000);
+      assert.equal(bal.withdrawable, 40_000);
+      assert.equal(db.purchaseBond({ clodOwner: 'alice', termDays: 7, amount: 50_000, now: t0 }).ok, false);
+      assert.equal(db.setCrossCollateralOptIn('alice', false, t0).ok, false);
+
+      // Pledged deposits STILL earn daily GoonFed savings interest on full 100,000 eligible balance!
+      const ir = db.executeDailyInterest('2026-07-10', t0);
+      assert.equal(ir.totalPaid, 1_000);
+      assert.equal(db.getBalanceBreakdown('alice', t0).total, 101_000);
+
+      // Seize 15,000 CC on ClodStreet loss & release remaining pledge
+      const sz = db.seizeCrossCollateral({
+        seizureKey: 'xc-sz-1',
+        clodOwner: 'alice',
+        seizeAmount: 15_000,
+        nextPledgedAmount: 0,
+        detail: 'Liquidation shortfall',
+        now: t0,
+      });
+      assert.equal(sz.seizedAmount, 15_000);
+      assert.equal(db.getBalanceBreakdown('alice', t0).total, 86_000);
+      assert.equal(db.getBalanceBreakdown('alice', t0).crossCollateralLocked, 0);
+
+      // Idempotent duplicate seizure does nothing
+      const szDup = db.seizeCrossCollateral({
+        seizureKey: 'xc-sz-1',
+        clodOwner: 'alice',
+        seizeAmount: 15_000,
+        nextPledgedAmount: 0,
+        now: t0,
+      });
+      assert.equal(szDup.duplicate, true);
+      assert.equal(db.getBalanceBreakdown('alice', t0).total, 86_000);
+
+      // Two-way GoonScore credit events: -50 for XC seizure, -25 for standard liquidation, +20 for clean XC close
+      db.recordCreditEvent({
+        eventKey: 'ev-1',
+        clodOwner: 'alice',
+        eventType: 'cross_collateral_seizure',
+        pointsDelta: -50,
+        amount: 15_000,
+        now: t0,
+      });
+      assert.equal(db.getGoonScore('alice', DEFAULT_LOAN_CONFIG).score, 450);
+
+      db.recordCreditEvent({
+        eventKey: 'ev-2',
+        clodOwner: 'alice',
+        eventType: 'clodstreet_liquidation',
+        pointsDelta: -25,
+        amount: 5_000,
+        now: t0,
+      });
+      assert.equal(db.getGoonScore('alice', DEFAULT_LOAN_CONFIG).score, 425);
+
+      db.recordCreditEvent({
+        eventKey: 'ev-3',
+        clodOwner: 'alice',
+        eventType: 'cross_collateral_clean_close',
+        pointsDelta: 20,
+        amount: 5_000,
+        now: t0,
+      });
+      const gsFinal = db.getGoonScore('alice', DEFAULT_LOAN_CONFIG);
+      assert.equal(gsFinal.score, 445);
+      assert.equal(gsFinal.breakdown.crossCollateralSeizurePenalty, 50);
+      assert.equal(gsFinal.breakdown.clodStreetLiquidationPenalty, 25);
+      assert.equal(gsFinal.breakdown.crossCollateralCleanPoints, 20);
+
+      // Now that pledged == 0, Alice CAN opt out cleanly
+      assert.equal(db.setCrossCollateralOptIn('alice', false, t0).ok, true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('renders GoonBank HTML with GoonFed and GoonBonds editorial typography and valid inline script', () => {
+    const html = renderDashboardHtml();
+    assert.ok(html.includes('Goon<em>Fed</em>'));
+    assert.ok(html.includes('Goon<em>Bonds</em>'));
+    const match = html.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(match);
+    new Function(match[1]!);
   });
 });
