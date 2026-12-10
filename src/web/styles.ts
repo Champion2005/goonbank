@@ -662,10 +662,10 @@ export const DASHBOARD_STYLES = `
 
     #page-loans .card,
     #page-fed .card,
-    #page-research .card { position: relative; overflow: hidden; }
+    #page-bonds .card { position: relative; overflow: hidden; }
     #page-loans .card::before,
     #page-fed .card::before,
-    #page-research .card::before {
+    #page-bonds .card::before {
       content: '';
       position: absolute;
       top: 0; left: 0; right: 0;
@@ -1392,14 +1392,11 @@ export const DASHBOARD_STYLES = `
       gap: 6px;
     }
     .bond-tenor-name {
-      font-family: var(--font-serif);
-      font-size: 1.25rem;
-      line-height: 1.1;
+      font-family: var(--font-sans);
+      font-size: 0.95rem;
+      font-weight: 600;
+      line-height: 1.2;
       color: var(--text-0);
-    }
-    .bond-tenor-name em {
-      font-style: italic;
-      color: var(--gold);
     }
     .bond-tenor-rate {
       font-family: var(--font-mono);
@@ -1438,10 +1435,6 @@ export const DASHBOARD_STYLES = `
       font-size: 11.5px;
       color: var(--text-1);
       margin-bottom: 5px;
-    }
-    .section-title em {
-      font-style: italic;
-      color: var(--gold);
     }
     @media (max-width: 760px) {
       .bond-ticket-row {

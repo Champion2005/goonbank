@@ -1,7 +1,7 @@
 import { DASHBOARD_STYLES } from './styles.js';
 import { ACTIVITY_CLIENT_SCRIPT, ACTIVITY_PAGE_HTML } from './activity-view.js';
+import { BONDS_CLIENT_SCRIPT, BONDS_PAGE_HTML } from './bonds-view.js';
 import { FED_CLIENT_SCRIPT, FED_PAGE_HTML } from './fed-view.js';
-import { RESEARCH_CLIENT_SCRIPT, RESEARCH_PAGE_HTML } from './research-view.js';
 
 export function renderDashboardHtml(): string {
   return `<!DOCTYPE html>
@@ -28,8 +28,8 @@ ${DASHBOARD_STYLES}
       <nav class="nav" id="mainNav">
         <a href="/" data-route="/">Overview</a>
         <a href="/loans" data-route="/loans">Loans</a>
-        <a href="/fed" data-route="/fed">Fed &amp; Bonds</a>
-        <a href="/research" data-route="/research">Research</a>
+        <a href="/fed" data-route="/fed">Fed</a>
+        <a href="/bonds" data-route="/bonds">Bonds</a>
         <a href="/activity" data-route="/activity">Activity</a>
         <a href="/guide" data-route="/guide">Guide</a>
       </nav>
@@ -88,7 +88,7 @@ ${DASHBOARD_STYLES}
         <section class="card">
           <div class="metric-label">
             <span id="kpiInterestHeading">Next Interest Payment (1.00% / day · GoonFed)</span>
-            <a href="/fed" data-route="/fed" style="color:var(--gold);text-decoration:none;font-size:12px;">GoonFed &amp; Bonds →</a>
+            <a href="/fed" data-route="/fed" style="color:var(--gold);text-decoration:none;font-size:12px;">GoonFed →</a>
           </div>
           <div class="metric-val sm gold" id="kpiNextPayout">+0</div>
           <div class="metric-foot">
@@ -451,7 +451,7 @@ ${DASHBOARD_STYLES}
 
 ${FED_PAGE_HTML}
 
-${RESEARCH_PAGE_HTML}
+${BONDS_PAGE_HTML}
 
 ${ACTIVITY_PAGE_HTML}
 
@@ -578,8 +578,8 @@ ${ACTIVITY_PAGE_HTML}
       '/': 'page-overview',
       '/loans': 'page-loans',
       '/fed': 'page-fed',
-      '/bonds': 'page-fed',
-      '/research': 'page-research',
+      '/research': 'page-fed',
+      '/bonds': 'page-bonds',
       '/activity': 'page-activity',
       '/guide': 'page-guide',
     };
@@ -687,13 +687,13 @@ ${ACTIVITY_PAGE_HTML}
         document.getElementById(id).classList.toggle('active', id === activePageId);
       });
       document.querySelectorAll('#mainNav a').forEach((a) => {
-        const matchRoute = normalized === '/bonds' ? '/fed' : normalized;
+        const matchRoute = normalized === '/research' ? '/fed' : normalized;
         a.classList.toggle('active', a.dataset.route === matchRoute);
       });
-      if ((normalized === '/fed' || normalized === '/bonds') && typeof loadFed === 'function') {
+      if ((normalized === '/fed' || normalized === '/research' || normalized === '/bonds') && typeof loadFed === 'function') {
         void loadFed();
       }
-      if (normalized === '/research' && typeof loadResearch === 'function') {
+      if ((normalized === '/fed' || normalized === '/research') && typeof loadResearch === 'function') {
         void loadResearch();
       }
     }
@@ -1178,7 +1178,7 @@ ${ACTIVITY_CLIENT_SCRIPT}
 
 ${FED_CLIENT_SCRIPT}
 
-${RESEARCH_CLIENT_SCRIPT}
+${BONDS_CLIENT_SCRIPT}
 
     function renderAuthState(d) {
       const authArea = document.getElementById('authArea');
