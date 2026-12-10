@@ -682,8 +682,9 @@ ${ACTIVITY_PAGE_HTML}
       if (push && window.location.pathname !== normalized) {
         window.history.pushState({}, '', normalized);
       }
-      Object.entries(ROUTES).forEach(([r, id]) => {
-        document.getElementById(id).classList.toggle('active', r === normalized);
+      const activePageId = ROUTES[normalized];
+      new Set(Object.values(ROUTES)).forEach((id) => {
+        document.getElementById(id).classList.toggle('active', id === activePageId);
       });
       document.querySelectorAll('#mainNav a').forEach((a) => {
         const matchRoute = normalized === '/bonds' ? '/fed' : normalized;

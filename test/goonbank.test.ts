@@ -2308,6 +2308,8 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     const html = renderDashboardHtml();
     assert.ok(html.includes('Goon<em>Fed</em>'));
     assert.ok(html.includes('Goon<em>Bonds</em>'));
+    // Ensure setRoute deduplicates shared page IDs (so /fed and /bonds both activate #page-fed)
+    assert.ok(html.includes('new Set(Object.values(ROUTES))'));
     const match = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(match);
     new Function(match[1]!);

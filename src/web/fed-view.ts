@@ -380,8 +380,8 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       }
 
       // Auth & buy ticket visibility
-      const isAuthed = Boolean(state.data?.auth?.authenticated);
-      const oauthOn = Boolean(state.data?.auth?.enabled);
+      const isAuthed = Boolean(state.data?.auth?.authenticated || data.myBalance);
+      const oauthOn = state.data?.auth ? Boolean(state.data.auth.enabled) : true;
       const canTrade = isAuthed;
       document.getElementById('bondsAuthGate')?.classList.toggle('hidden', canTrade || !oauthOn);
       document.getElementById('buyBondForm')?.classList.toggle('hidden', !canTrade);
