@@ -3340,7 +3340,7 @@ export class GoonBankDB {
         velocity24hPct: 0,
         loanUtilizationPct: 0,
         reserveRatio: null,
-        rationale: 'Daily GoonFed policy decision.',
+        rationale: 'Daily GoonBank Federal Reserve policy decision.',
       };
     }
     return {
@@ -3641,11 +3641,11 @@ export class GoonBankDB {
     const now = params.now ?? new Date();
     const order = params.order ?? 'LIFO';
     if (!isValidBondTermDays(params.termDays)) {
-      return { ok: false, error: 'Unsupported GoonBond term. Choose 1, 3, 7, or 30 days.' };
+      return { ok: false, error: 'Unsupported GoonBank Bond term. Choose 1, 3, 7, or 30 days.' };
     }
     const principalUnits = toUnits(params.amount);
     if (principalUnits < toUnits(BOND_MIN_PRINCIPAL)) {
-      return { ok: false, error: `Minimum GoonBond purchase is ${BOND_MIN_PRINCIPAL} ClodCoins.` };
+      return { ok: false, error: `Minimum GoonBank Bond purchase is ${BOND_MIN_PRINCIPAL} ClodCoins.` };
     }
 
     const curve = this.ensureFedDecisionForDate({ now });
@@ -3666,7 +3666,7 @@ export class GoonBankDB {
         .get(params.clodOwner) as { status: LoanStatus; collateral_required: number } | undefined;
 
       if (openLoan?.status === 'defaulted') {
-        return { ok: false, error: 'Cannot buy GoonBonds while you have an unpaid defaulted loan.' };
+        return { ok: false, error: 'Cannot buy GoonBank Bonds while you have an unpaid defaulted loan.' };
       }
 
       const sumRow = this.sqlite
@@ -3856,7 +3856,7 @@ export class GoonBankDB {
             eventType: 'bond_matured',
             pointsDelta: pts,
             amountUnits: toUnits(profit),
-            detail: `Matured ${bond.termDays}d GoonBond #${bond.id} (+${profit.toFixed(2)} CC yield)`,
+            detail: `Matured ${bond.termDays}d GoonBank Bond #${bond.id} (+${profit.toFixed(2)} CC yield)`,
             createdAt: nowIso,
           });
         }
@@ -3895,10 +3895,10 @@ export class GoonBankDB {
     return this.transaction(() => {
       const bond = this.getBondById(params.bondId);
       if (!bond || bond.clodOwner !== params.clodOwner) {
-        return { ok: false, error: 'GoonBond not found.' };
+        return { ok: false, error: 'GoonBank Bond not found.' };
       }
       if (bond.status !== 'active') {
-        return { ok: false, error: `GoonBond #${bond.id} is already ${bond.status}.` };
+        return { ok: false, error: `GoonBank Bond #${bond.id} is already ${bond.status}.` };
       }
 
       const valuation = evaluateBondMarkToMarket(
@@ -3932,7 +3932,7 @@ export class GoonBankDB {
             eventType: 'bond_matured',
             pointsDelta: pts,
             amountUnits: toUnits(profit),
-            detail: `Matured ${bond.termDays}d GoonBond #${bond.id} (+${profit.toFixed(2)} CC yield)`,
+            detail: `Matured ${bond.termDays}d GoonBank Bond #${bond.id} (+${profit.toFixed(2)} CC yield)`,
             createdAt: nowIso,
           });
         }

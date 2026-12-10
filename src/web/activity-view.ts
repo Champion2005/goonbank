@@ -21,9 +21,9 @@ export const ACTIVITY_PAGE_HTML = `    <!-- PAGE 3: ACTIVITY -->
                 <option value="borrow">Loan: Borrow</option>
                 <option value="repayment">Loan: Repayment</option>
                 <option value="collateral_seizure">Collateral Seizure</option>
-                <option value="bond_buy">GoonBond: Buy</option>
-                <option value="bond_mature">GoonBond: Matured</option>
-                <option value="bond_redeem">GoonBond: Early Sell</option>
+                <option value="bond_buy">GoonBank Bond: Buy</option>
+                <option value="bond_mature">GoonBank Bond: Matured</option>
+                <option value="bond_redeem">GoonBank Bond: Early Sell</option>
                 <option value="cross_collateral_seizure">Cross-Collateral Seizure</option>
                 <option value="interest">Interest</option>
                 <option value="seed">Seeds</option>
@@ -73,7 +73,7 @@ export const ACTIVITY_PAGE_HTML = `    <!-- PAGE 3: ACTIVITY -->
               <thead>
                 <tr>
                   <th>Date (ET)</th>
-                  <th class="num">GoonFed Rate</th>
+                  <th class="num">Federal Reserve Rate</th>
                   <th class="num">Total Paid</th>
                   <th class="num">Executed (UTC)</th>
                 </tr>

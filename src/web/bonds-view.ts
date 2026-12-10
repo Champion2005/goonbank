@@ -1,8 +1,8 @@
-export const BONDS_PAGE_HTML = `    <!-- PAGE: GOONBONDS MARKET -->
+export const BONDS_PAGE_HTML = `    <!-- PAGE: GOONBANK BONDS MARKET -->
     <main id="page-bonds" class="page">
       <div class="loan-masthead">
-        <h1 class="loan-masthead-title">Goon<em>Bonds</em></h1>
-        <a href="/fed" data-route="/fed" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">GoonFed Policy &amp; Research →</a>
+        <h1 class="loan-masthead-title">GoonBank <em>Bonds</em></h1>
+        <a href="/fed" data-route="/fed" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">GoonBank Federal Reserve →</a>
       </div>
 
       <div class="grid-3" style="margin-bottom:20px;">
@@ -23,7 +23,7 @@ export const BONDS_PAGE_HTML = `    <!-- PAGE: GOONBONDS MARKET -->
         </section>
       </div>
 
-      <!-- Fixed-Rate GoonBonds Market (1d, 3d, 7d, 30d) -->
+      <!-- Fixed-Rate GoonBank Bonds Market (1d, 3d, 7d, 30d) -->
       <section class="card highlight" style="margin-bottom:20px;">
         <div class="section-head">
           <h2 class="section-title">Fixed-Rate Market</h2>
@@ -36,7 +36,7 @@ export const BONDS_PAGE_HTML = `    <!-- PAGE: GOONBONDS MARKET -->
 
         <!-- Logged-out Bond Gate -->
         <div id="bondsAuthGate" class="gate-card hidden" style="padding:18px 0 4px;">
-          <p style="margin-bottom:12px;">Sign in with Discord to lock fixed-rate GoonBonds or sell active bonds early at live mark-to-market yield.</p>
+          <p style="margin-bottom:12px;">Sign in with Discord to lock fixed-rate GoonBank Bonds or sell active bonds early at live mark-to-market yield.</p>
           <div class="gate-actions">
             <a href="https://discord.gg/DKbT7mYXW" target="_blank" rel="noopener noreferrer" class="btn">Join Doom Core Discord ↗</a>
             <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
@@ -77,7 +77,7 @@ export const BONDS_PAGE_HTML = `    <!-- PAGE: GOONBONDS MARKET -->
         </form>
       </section>
 
-      <!-- Active & Historical GoonBonds Portfolio (Mark-to-Market Buyback) -->
+      <!-- Active & Historical GoonBank Bonds Portfolio (Mark-to-Market Buyback) -->
       <section id="myBondsCard" class="card hidden">
         <div class="section-head">
           <div>
@@ -299,7 +299,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
           document.getElementById('bondAmountInput').value = '';
           showInlineStatus(
             'buyBondFeedback',
-            'Locked ' + res.bond.termDays + 'd GoonBond #' + res.bond.id + ' (' + fmtNum(res.bond.principal) + ' @ ' + fedFmtPct2(res.bond.lockedDailyRateBps) + '/d -> ' + fmtNum(res.bond.faceValue) + ' at maturity).',
+            'Locked ' + res.bond.termDays + 'd GoonBank Bond #' + res.bond.id + ' (' + fmtNum(res.bond.principal) + ' @ ' + fedFmtPct2(res.bond.lockedDailyRateBps) + '/d -> ' + fmtNum(res.bond.faceValue) + ' at maturity).',
             'ok',
           );
           await Promise.all([loadFed(), load()]);
@@ -316,7 +316,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
         const bondId = Number(btn.dataset.bondId);
         const payout = Number(btn.dataset.payout);
         const face = Number(btn.dataset.face);
-        if (!window.confirm('Sell GoonBond #' + bondId + ' early to GoonBank for ~' + fmtNum(payout) + ' ClodCoins (vs ' + fmtNum(face) + ' at maturity)?')) {
+        if (!window.confirm('Sell GoonBank Bond #' + bondId + ' early to GoonBank for ~' + fmtNum(payout) + ' ClodCoins (vs ' + fmtNum(face) + ' at maturity)?')) {
           return;
         }
         btn.disabled = true;
@@ -324,7 +324,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
           const res = await apiMutate('POST', '/api/bonds/' + bondId + '/redeem');
           showInlineStatus(
             'redeemBondFeedback',
-            'Sold GoonBond #' + bondId + ' back to GoonBank for ' + fmtNum(res.payout) + ' ClodCoins (credited to your balance).',
+            'Sold GoonBank Bond #' + bondId + ' back to GoonBank for ' + fmtNum(res.payout) + ' ClodCoins (credited to your balance).',
             'ok',
           );
           await Promise.all([loadFed(), load()]);

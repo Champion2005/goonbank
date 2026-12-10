@@ -1653,7 +1653,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }
           const balance = db.getBalanceBreakdown(session.discordId, now);
           logger.info(
-            `[bonds] Bought ${result.bond.termDays}d GoonBond #${result.bond.id} user=${session.discordId} principal=${result.bond.principal} @ ${(result.bond.lockedDailyRateBps / 100).toFixed(2)}%/d -> face=${result.bond.faceValue}`,
+            `[bonds] Bought ${result.bond.termDays}d GoonBank Bond #${result.bond.id} user=${session.discordId} principal=${result.bond.principal} @ ${(result.bond.lockedDailyRateBps / 100).toFixed(2)}%/d -> face=${result.bond.faceValue}`,
           );
           sendJson(res, 200, { ok: true, bond: result.bond, curve: result.curve, balance });
           return;
@@ -1673,7 +1673,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }
           const balance = db.getBalanceBreakdown(session.discordId, now);
           logger.info(
-            `[bonds] Early buyback GoonBond #${result.bond.id} user=${session.discordId} status=${result.bond.status} payout=${result.payout}`,
+            `[bonds] Early buyback GoonBank Bond #${result.bond.id} user=${session.discordId} status=${result.bond.status} payout=${result.payout}`,
           );
           sendJson(res, 200, {
             ok: true,

@@ -1346,7 +1346,7 @@ export const DASHBOARD_STYLES = `
       }
     }
 
-    /* GoonFed & GoonBonds */
+    /* GoonBank Federal Reserve & GoonBank Bonds */
     .flow-swatch.proj {
       background: var(--sky);
     }

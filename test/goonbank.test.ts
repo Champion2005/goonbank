@@ -2304,14 +2304,17 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     }
   });
 
-  it('renders GoonBank HTML with separate Fed (merged Research) and Bonds pages, clean typography, and valid inline script', () => {
+  it('renders GoonBank HTML with separate Federal Reserve, Treasury, and Bonds pages, clean typography, and valid inline script', () => {
     const html = renderDashboardHtml();
-    assert.ok(html.includes('<h1 class="loan-masthead-title">Goon<em>Fed</em></h1>'));
-    assert.ok(html.includes('<h1 class="loan-masthead-title">Goon<em>Bonds</em></h1>'));
+    assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Federal Reserve</em></h1>'));
+    assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Treasury</em></h1>'));
+    assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Bonds</em></h1>'));
     assert.ok(html.includes('id="page-fed"'));
     assert.ok(html.includes('id="page-bonds"'));
     // Ensure smaller section titles stay normal font (not italic gold <em>)
-    assert.ok(!html.includes('<h2 class="section-title">My Goon<em>Bonds</em>'));
+    assert.ok(!html.includes('<h2 class="section-title">My Goon'));
+    assert.ok(!html.includes('GoonFed'));
+    assert.ok(!html.includes('GoonBond'));
     // Ensure setRoute deduplicates shared page IDs (so /fed and /research both activate #page-fed)
     assert.ok(html.includes('new Set(Object.values(ROUTES))'));
     const match = html.match(/<script>([\s\S]*?)<\/script>/);

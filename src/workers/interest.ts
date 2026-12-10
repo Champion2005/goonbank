@@ -65,7 +65,7 @@ export function tickLoanInterestOnce(deps: {
   const maturedBonds = db.settleMaturedBonds(now);
   for (const b of maturedBonds) {
     logger.info(
-      `[bonds] Matured ${b.termDays}d GoonBond #${b.bondId} (${b.clodOwner}): principal=${b.principal} -> payout=${b.faceValue} (+${b.creditPointsAwarded} GoonScore pts)`,
+      `[bonds] Matured ${b.termDays}d GoonBank Bond #${b.bondId} (${b.clodOwner}): principal=${b.principal} -> payout=${b.faceValue} (+${b.creditPointsAwarded} GoonScore pts)`,
     );
   }
 
@@ -128,7 +128,7 @@ export async function runDailyInterestOnce(deps: {
   }
 
   logger.info(
-    `[interest] Executed ${runDate} @ ${(execution.rateBps / 100).toFixed(2)}%/day (GoonFed ${fedDecision.stance}): paid ${execution.totalPaid} savings interest across ${execution.accountsPaid} account(s). Total liabilities: ${liabilities}.`,
+    `[interest] Executed ${runDate} @ ${(execution.rateBps / 100).toFixed(2)}%/day (GoonBank Federal Reserve ${fedDecision.stance}): paid ${execution.totalPaid} savings interest across ${execution.accountsPaid} account(s). Total liabilities: ${liabilities}.`,
   );
 
   let liveVaultBalance: number | null = null;
@@ -240,7 +240,7 @@ export function startInterestScheduler(deps: {
 
   const nextIso = job.nextDate().toISO();
   logger.info(
-    `[interest] Scheduled GoonFed daily savings at 00:00 ${INTEREST_TIMEZONE} (next: ${nextIso}) & continuous loan/bond ticker (${config.loans.dailyRateBps / 100}%/day active, ${config.loans.defaultDailyRateBps / 100}%/day default) every ${tickIntervalMs}ms`,
+    `[interest] Scheduled GoonBank Federal Reserve daily savings at 00:00 ${INTEREST_TIMEZONE} (next: ${nextIso}) & continuous loan/bond ticker (${config.loans.dailyRateBps / 100}%/day active, ${config.loans.defaultDailyRateBps / 100}%/day default) every ${tickIntervalMs}ms`,
   );
 
   return {

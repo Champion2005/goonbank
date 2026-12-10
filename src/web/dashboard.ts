@@ -87,8 +87,8 @@ ${DASHBOARD_STYLES}
       <div class="grid-2" style="margin-bottom:24px;">
         <section class="card">
           <div class="metric-label">
-            <span id="kpiInterestHeading">Next Interest Payment (1.00% / day · GoonFed)</span>
-            <a href="/fed" data-route="/fed" style="color:var(--gold);text-decoration:none;font-size:12px;">GoonFed →</a>
+            <span id="kpiInterestHeading">Next Interest Payment (1.00% / day · Federal Reserve)</span>
+            <a href="/fed" data-route="/fed" style="color:var(--gold);text-decoration:none;font-size:12px;">Federal Reserve →</a>
           </div>
           <div class="metric-val sm gold" id="kpiNextPayout">+0</div>
           <div class="metric-foot">
@@ -231,7 +231,7 @@ ${DASHBOARD_STYLES}
     <!-- PAGE 2: LOANS -->
     <main id="page-loans" class="page">
       <div class="loan-masthead">
-        <h1 class="loan-masthead-title">GoonBank <em>Reserve</em></h1>
+        <h1 class="loan-masthead-title">GoonBank <em>Treasury</em></h1>
         <form id="loanLookupForm" class="inline-form hidden">
           <input type="search" id="loanLookupInput" class="search" placeholder="Admin lookup: username or ID..." autocomplete="off" />
           <button type="submit" class="btn">Inspect</button>
@@ -332,7 +332,7 @@ ${DASHBOARD_STYLES}
         <!-- Authenticated Member: 1-Click Borrow or Repay Panel -->
         <section id="myLoanActionCard" class="card highlight hidden">
           <div class="section-head">
-            <h2 class="section-title" id="myLoanActionTitle">Borrow from Reserve</h2>
+            <h2 class="section-title" id="myLoanActionTitle">Borrow from Treasury</h2>
             <span class="mono gold" id="myLoanLimitLabel">Max borrowable: 0</span>
           </div>
           <div id="myLoanActionBody"></div>
@@ -519,10 +519,10 @@ ${ACTIVITY_PAGE_HTML}
             <h3>Borrowing, Loans &amp; GoonScore™ (300–900)</h3>
             <ul>
               <li><strong>How Loans Work:</strong> Sign in and click <strong>Borrow Now</strong> on the <strong>Loans</strong> tab (1 open loan per user, 75% global pool cap). Interest compounds <strong>continuously</strong> for a <strong>7-day term</strong>; use <strong>Repay</strong> or <strong>Pay Full</strong> on your active loan anytime (payments cover interest first, then principal; any overpayment credits to savings). Borrowing above your uncollateralized cap locks <span class="mono">loan ÷ multiplier</span> of your GoonBank deposits as collateral until repaid.</li>
-              <li><strong>GoonScore™ Progression:</strong> Starts at <strong>500</strong> (<span class="mono">401–600</span> Standard: 12%/day, 5× deposits, 50k uncollateralized). Earn points by repaying loans held <strong>&gt;4h</strong> (up to +50 base + 10/hr, capped at 1 pt per 250 interest paid), holding <strong>GoonBonds (3d/7d/30d)</strong> to maturity (+10 / +20 / +45 pts), or cleanly closing <strong>Cross-Collateral</strong> ClodStreet trades held &gt;4h (up to +30 pts) — all subject to a unified <strong>125 pts rolling 24h cap</strong>.</li>
+              <li><strong>GoonScore™ Progression:</strong> Starts at <strong>500</strong> (<span class="mono">401–600</span> Standard: 12%/day, 5× deposits, 50k uncollateralized). Earn points by repaying loans held <strong>&gt;4h</strong> (up to +50 base + 10/hr, capped at 1 pt per 250 interest paid), holding <strong>GoonBank Bonds (3d/7d/30d)</strong> to maturity (+10 / +20 / +45 pts), or cleanly closing <strong>Cross-Collateral</strong> ClodStreet trades held &gt;4h (up to +30 pts) — all subject to a unified <strong>125 pts rolling 24h cap</strong>.</li>
               <li><strong>GoonScore™ Penalties:</strong> Loan default (&gt;7d unpaid) drops <strong>−150 pts</strong> (plus collateral seizure &amp; 100%/day default interest). ClodStreet margin liquidations deduct <strong>−25 pts</strong>, and liquidations triggering a <strong>Cross-Collateral GoonBank seizure</strong> deduct <strong>−50 pts</strong>.</li>
-              <li><strong>GoonFed &amp; GoonBonds:</strong> Every day at 12:00 AM ET, <strong>GoonFed</strong> publishes the official daily savings rate (<span class="mono">0.25%–2.00%/day</span>) and fixed-rate <strong>1d / 3d / 7d / 30d GoonBond</strong> yield curve derived from live GoonBank Research data (issuance, bank share, velocity, credit utilization). Hold bonds to maturity for 100% Face Value, or <strong>Sell Early</strong> back to GoonBank at live Mark-to-Market PV (0.50% spread) to capture bond price gains when GoonFed cuts rates!</li>
-              <li><strong>Opt-In Cross-Collateral (ClodStreet):</strong> Strictly opt-in on ClodStreet Portfolio. Lets your unlocked GoonBank deposits back up to <strong>80% LTV</strong> of ClodStreet leveraged margin while continuing to earn daily GoonFed savings interest in GoonBank. Losses/liquidations settle automatically from your pledged GoonBank deposit.</li>
+              <li><strong>GoonBank Federal Reserve &amp; GoonBank Bonds:</strong> Every day at 12:00 AM ET, the <strong>GoonBank Federal Reserve</strong> publishes the official daily savings rate (<span class="mono">0.25%–2.00%/day</span>) and fixed-rate <strong>1d / 3d / 7d / 30d GoonBank Bond</strong> yield curve derived from live macro data (issuance, bank share, velocity, credit utilization). Hold bonds to maturity for 100% Face Value, or <strong>Sell Early</strong> back to GoonBank at live Mark-to-Market PV (0.50% spread) to capture bond price gains when the Federal Reserve cuts rates!</li>
+              <li><strong>Opt-In Cross-Collateral (ClodStreet):</strong> Strictly opt-in on ClodStreet Portfolio. Lets your unlocked GoonBank deposits back up to <strong>80% LTV</strong> of ClodStreet leveraged margin while continuing to earn daily GoonBank Federal Reserve savings interest in GoonBank. Losses/liquidations settle automatically from your pledged GoonBank deposit.</li>
             </ul>
           </section>
 
@@ -1032,7 +1032,7 @@ ${ACTIVITY_PAGE_HTML}
         });
       } else {
         const clodOffline = d.clod.circuitState && d.clod.circuitState !== 'closed';
-        title.textContent = 'Borrow from Reserve';
+        title.textContent = 'Borrow from Treasury';
         limitLabel.textContent = clodOffline
           ? 'Paused during Clod outage'
           : 'Max borrowable: ' + fmtNum(d.me.account.maxBorrowable);
@@ -1444,7 +1444,7 @@ ${BONDS_CLIENT_SCRIPT}
       const fedStance = d.fed?.stance ? (' · ' + d.fed.stance) : '';
       const intHeadEl = document.getElementById('kpiInterestHeading');
       if (intHeadEl) {
-        intHeadEl.textContent = 'Next Interest Payment (' + (fedRateBps / 100).toFixed(2) + '% / day · GoonFed' + fedStance + ')';
+        intHeadEl.textContent = 'Next Interest Payment (' + (fedRateBps / 100).toFixed(2) + '% / day · Federal Reserve' + fedStance + ')';
       }
       document.getElementById('kpiNextPayout').textContent = '+' + fmtNum(d.estNextTotalInterest ?? 0);
       document.getElementById('kpiTotalInterest').textContent = fmtNum(d.counters.cumulativeInterestPaid);

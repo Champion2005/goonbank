@@ -1,11 +1,11 @@
-export const FED_PAGE_HTML = `    <!-- PAGE: GOONFED & MACRO RESEARCH -->
+export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RESEARCH -->
     <main id="page-fed" class="page">
       <div class="loan-masthead">
-        <h1 class="loan-masthead-title">Goon<em>Fed</em></h1>
+        <h1 class="loan-masthead-title">GoonBank <em>Federal Reserve</em></h1>
         <span class="mono muted" id="fedDecisionDate" style="font-size:12px;">Syncing daily policy...</span>
       </div>
 
-      <!-- GoonFed Policy & Yield Curve -->
+      <!-- Federal Reserve Policy & Yield Curve -->
       <section class="card highlight" style="margin-bottom:20px;">
         <div class="section-head">
           <h2 class="section-title">Daily Policy Rate</h2>
@@ -56,13 +56,13 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONFED & MACRO RESEARCH -->
 
         <div class="fed-curve-wrap">
           <div class="section-head" style="margin-bottom:8px;">
-            <span class="mono muted" style="font-size:11.5px;text-transform:uppercase;letter-spacing:0.08em;">GoonBond Yield Curve (1D · 3D · 7D · 30D)</span>
+            <span class="mono muted" style="font-size:11.5px;text-transform:uppercase;letter-spacing:0.08em;">GoonBank Bonds Yield Curve (1D · 3D · 7D · 30D)</span>
             <div class="flow-legend">
               <span class="flow-legend-item"><span class="flow-swatch out"></span>Today&rsquo;s Locked Curve</span>
               <span class="flow-legend-item"><span class="flow-swatch proj"></span>Live Projection</span>
             </div>
           </div>
-          <svg id="fedCurveSvg" viewBox="0 0 640 180" class="fed-curve-svg" role="img" aria-label="GoonBond Yield Curve"></svg>
+          <svg id="fedCurveSvg" viewBox="0 0 640 180" class="fed-curve-svg" role="img" aria-label="GoonBank Bonds Yield Curve"></svg>
         </div>
       </section>
 
@@ -149,7 +149,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONFED & MACRO RESEARCH -->
         </section>
       </div>
 
-      <!-- GoonFed Daily Policy History -->
+      <!-- Federal Reserve Daily Policy History -->
       <section class="card">
         <div class="section-head">
           <h2 class="section-title">Daily Policy History</h2>
