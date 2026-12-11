@@ -356,6 +356,9 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       if (typeof renderBondsPage === 'function') {
         renderBondsPage(data);
       }
+      if (typeof renderCommandRunner === 'function') {
+        renderCommandRunner(false);
+      }
     }
 
     function renderResearchSection(data) {

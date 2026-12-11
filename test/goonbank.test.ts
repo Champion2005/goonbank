@@ -2304,13 +2304,24 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     }
   });
 
-  it('renders GoonBank HTML with separate Federal Reserve, Treasury, and Bonds pages, clean typography, and valid inline script', () => {
+  it('renders GoonBank HTML with separate Federal Reserve, Treasury, Bonds, and Guide pages, strict Command Runner, clean typography, and valid inline script', () => {
     const html = renderDashboardHtml();
     assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Federal Reserve</em></h1>'));
     assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Treasury</em></h1>'));
     assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Bonds</em></h1>'));
+    assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Guide</em></h1>'));
     assert.ok(html.includes('id="page-fed"'));
     assert.ok(html.includes('id="page-bonds"'));
+    assert.ok(html.includes('id="page-guide"'));
+    assert.ok(html.includes('id="commandRunnerForm"'));
+    for (const cmd of ['deposit', 'withdraw', 'borrow', 'repay', 'bond_buy', 'bond_redeem', 'seed']) {
+      assert.ok(html.includes(`data-rcmd="${cmd}"`), `expected runner tab for ${cmd}`);
+    }
+    // Command Builder and custom command/memo inputs must be completely removed
+    assert.ok(!html.includes('Command Builder'));
+    assert.ok(!html.includes('builderOutput'));
+    assert.ok(!html.includes('builderMemo'));
+    assert.ok(!html.includes('builderOwner'));
     // Ensure smaller section titles stay normal font (not italic gold <em>)
     assert.ok(!html.includes('<h2 class="section-title">My Goon'));
     assert.ok(!html.includes('GoonFed'));

@@ -256,7 +256,11 @@ export const DASHBOARD_STYLES = `
     .grid-4 > *,
     .calc-grid > *,
     .action-grid > *,
-    .builder-grid > *,
+    .runner-grid-2 > *,
+    .runner-grid-3 > *,
+    .doc-cols > *,
+    .doc-tri > *,
+    .doc-steps > *,
     .code-row .code,
     .copy-row .code {
       min-width: 0;
@@ -662,10 +666,12 @@ export const DASHBOARD_STYLES = `
 
     #page-loans .card,
     #page-fed .card,
-    #page-bonds .card { position: relative; overflow: hidden; }
+    #page-bonds .card,
+    #page-guide .card { position: relative; overflow: hidden; }
     #page-loans .card::before,
     #page-fed .card::before,
-    #page-bonds .card::before {
+    #page-bonds .card::before,
+    #page-guide .card::before {
       content: '';
       position: absolute;
       top: 0; left: 0; right: 0;
@@ -1141,11 +1147,253 @@ export const DASHBOARD_STYLES = `
       color: var(--text-0);
     }
 
-    /* Docs */
-    .doc-card { display: flex; flex-direction: column; gap: 10px; }
-    .doc-card h3 { font-size: 15px; font-weight: 600; color: var(--text-0); }
-    .doc-card p, .doc-card li { font-size: 13px; color: var(--text-1); }
-    .doc-card ul { padding-left: 16px; display: flex; flex-direction: column; gap: 4px; }
+    /* Command Runner & Guide Docs */
+    .runner-card {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .runner-tabs {
+      width: 100%;
+    }
+    .runner-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      padding: 16px;
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+    }
+    .runner-cmd-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .runner-cmd-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px 12px;
+      min-width: 0;
+    }
+    .runner-cmd-name {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: var(--gold);
+    }
+    .runner-grid-2 {
+      display: grid;
+      grid-template-columns: minmax(190px, 260px) minmax(0, 1fr);
+      gap: 12px;
+      align-items: end;
+    }
+    .runner-grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+    .runner-quick-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .runner-qf {
+      padding: 2px 7px;
+      font-size: 10.5px;
+      border-radius: 5px;
+    }
+    .runner-exec-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .runner-preview {
+      flex: 1 1 280px;
+      min-width: 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-1);
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px dashed rgba(255, 255, 255, 0.12);
+      border-radius: 7px;
+      padding: 8px 11px;
+      overflow-x: auto;
+      white-space: nowrap;
+      user-select: all;
+    }
+    .runner-exec-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .runner-prereq {
+      font-size: 12px;
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.08);
+      border: 1px solid rgba(245, 158, 11, 0.28);
+      border-radius: 7px;
+      padding: 8px 11px;
+    }
+    .runner-log-wrap {
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .runner-log-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .runner-log-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .runner-log-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 10px;
+      padding: 7px 10px;
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      font-size: 12px;
+    }
+    .runner-log-msg {
+      color: var(--text-1);
+      flex: 1 1 200px;
+      min-width: 0;
+    }
+
+    /* Clean Documentation Structure */
+    .doc-nav-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 14px;
+      padding-top: 4px;
+    }
+    .doc-nav-heading {
+      font-family: var(--font-serif);
+      font-size: 1.55rem;
+      font-weight: 400;
+      color: var(--text-0);
+      line-height: 1.1;
+    }
+    .doc-section {
+      display: flex;
+      flex-direction: column;
+    }
+    .doc-stat-strip {
+      margin-bottom: 16px;
+    }
+    .doc-steps {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .doc-step {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .doc-step-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--gold);
+      letter-spacing: 0.08em;
+    }
+    .doc-step h3 {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-0);
+    }
+    .doc-step p {
+      font-size: 12.5px;
+      color: var(--text-1);
+      line-height: 1.55;
+    }
+    .doc-cols {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      align-items: stretch;
+    }
+    .doc-tri {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      align-items: stretch;
+    }
+    .doc-pane {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .doc-pane h4 {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-0);
+    }
+    .doc-pane p,
+    .doc-pane li {
+      font-size: 12.5px;
+      color: var(--text-1);
+      line-height: 1.55;
+    }
+    .doc-pane ul {
+      padding-left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .doc-rule-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .doc-rule-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 7px;
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--text-1);
+    }
+    .doc-rule-item .tag {
+      flex-shrink: 0;
+    }
     .doc-link {
       color: var(--gold);
       text-decoration: underline;
@@ -1174,12 +1422,6 @@ export const DASHBOARD_STYLES = `
     .code-row .code {
       flex: 1;
       min-width: 0;
-    }
-    .builder-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 12px;
-      margin-bottom: 12px;
     }
     .token-reveal-box {
       margin-top: 10px;
@@ -1248,7 +1490,11 @@ export const DASHBOARD_STYLES = `
       }
       .loan-masthead .inline-form { width: 100%; }
       .loan-masthead .search { flex: 1; min-width: 0; }
-      .builder-grid { grid-template-columns: 1fr; }
+      .runner-grid-2,
+      .runner-grid-3,
+      .doc-steps,
+      .doc-cols,
+      .doc-tri { grid-template-columns: 1fr; }
     }
 
     @media (max-width: 680px) {
@@ -1267,6 +1513,11 @@ export const DASHBOARD_STYLES = `
       .btn {
         min-height: 40px;
         padding: 8px 12px;
+      }
+      .btn.runner-qf {
+        min-height: 26px;
+        padding: 3px 8px;
+        font-size: 11px;
       }
       .action-row { flex-wrap: wrap; }
       .action-row input { flex: 1 1 160px; }

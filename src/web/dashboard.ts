@@ -2,6 +2,7 @@ import { DASHBOARD_STYLES } from './styles.js';
 import { ACTIVITY_CLIENT_SCRIPT, ACTIVITY_PAGE_HTML } from './activity-view.js';
 import { BONDS_CLIENT_SCRIPT, BONDS_PAGE_HTML } from './bonds-view.js';
 import { FED_CLIENT_SCRIPT, FED_PAGE_HTML } from './fed-view.js';
+import { GUIDE_CLIENT_SCRIPT, GUIDE_PAGE_HTML } from './guide-view.js';
 
 export function renderDashboardHtml(): string {
   return `<!DOCTYPE html>
@@ -455,93 +456,7 @@ ${BONDS_PAGE_HTML}
 
 ${ACTIVITY_PAGE_HTML}
 
-    <!-- PAGE 5: GUIDE -->
-    <main id="page-guide" class="page">
-      <div class="stack">
-        <!-- Interactive Command Builder -->
-        <section class="card highlight">
-          <div class="section-head">
-            <h2 class="section-title">Command Builder</h2>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-              <div class="tabs" id="builderActionTabs">
-                <button class="tab active" data-bact="deposit" type="button">Deposit</button>
-                <button class="tab" data-bact="withdraw" type="button">Withdraw</button>
-                <button class="tab" data-bact="loan" type="button">Borrow</button>
-                <button class="tab" data-bact="repay" type="button">Repay</button>
-                <button class="tab" data-bact="seed" type="button">Seed</button>
-              </div>
-              <div class="tabs" id="builderFormatTabs">
-                <button class="tab active" data-bfmt="json" type="button">API</button>
-                <button class="tab" data-bfmt="curl" type="button">cURL</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="builder-grid">
-            <div class="field" style="margin-bottom:0;">
-              <label for="builderAmount">
-                <span>Amount</span>
-                <button type="button" id="builderQuickFill" class="btn ghost hidden" style="padding:1px 7px;font-size:10.5px;">Auto-fill</button>
-              </label>
-              <input type="number" id="builderAmount" min="0.01" step="any" value="100" />
-            </div>
-            <div class="field" style="margin-bottom:0;">
-              <label for="builderOwner">
-                <span>Your Clod User ID</span>
-                <span class="muted" id="builderOwnerHint">Auto-filled when signed in</span>
-              </label>
-              <input type="text" id="builderOwner" class="input" placeholder="e.g. 673358575506292746" autocomplete="off" />
-            </div>
-            <div class="field" style="margin-bottom:0;">
-              <label for="builderMemo"><span>Memo (optional note)</span></label>
-              <input type="text" id="builderMemo" class="input" placeholder="Auto-prefixed for LOAN / REPAY / SEED" autocomplete="off" />
-            </div>
-          </div>
-
-          <div class="code-row">
-            <div class="code" id="builderOutput">POST /send ...</div>
-            <button type="button" class="btn" data-copy-target="builderOutput">Copy</button>
-          </div>
-          <p class="muted" id="builderNote" style="font-size:12px;margin-top:8px;"></p>
-        </section>
-
-        <!-- Clean Reference Cards -->
-        <div class="grid-2" style="margin-bottom:0;">
-          <section class="card doc-card">
-            <h3>Deposit &amp; Withdraw</h3>
-            <ul>
-              <li><strong>Deposit:</strong> Use <strong>Deposit</strong> in <strong>My Account</strong> on Overview (or transfer to <span class="mono" id="docVault">goonbank@Champion</span>). 24h lockup, then <strong>1%/day</strong> compounding at 12:00 AM ET.</li>
-              <li><strong>Withdraw:</strong> Use <strong>Withdraw</strong> in <strong>My Account</strong> on Overview anytime to pull your unlocked balance back to your Clod wallet.</li>
-            </ul>
-          </section>
-
-          <section class="card doc-card">
-            <h3>Borrowing, Loans &amp; GoonScore™ (300–900)</h3>
-            <ul>
-              <li><strong>How Loans Work:</strong> Sign in and click <strong>Borrow Now</strong> on the <strong>Loans</strong> tab (1 open loan per user, 75% global pool cap). Interest compounds <strong>continuously</strong> for a <strong>7-day term</strong>; use <strong>Repay</strong> or <strong>Pay Full</strong> on your active loan anytime (payments cover interest first, then principal; any overpayment credits to savings). Borrowing above your uncollateralized cap locks <span class="mono">loan ÷ multiplier</span> of your GoonBank deposits as collateral until repaid.</li>
-              <li><strong>GoonScore™ Progression:</strong> Starts at <strong>500</strong> (<span class="mono">401–600</span> Standard: 12%/day, 5× deposits, 50k uncollateralized). Earn points by repaying loans held <strong>&gt;4h</strong> (up to +50 base + 10/hr, capped at 1 pt per 250 interest paid), holding <strong>GoonBank Bonds (3d/7d/30d)</strong> to maturity (+10 / +20 / +45 pts), or cleanly closing <strong>Cross-Collateral</strong> ClodStreet trades held &gt;4h (up to +30 pts) — all subject to a unified <strong>125 pts rolling 24h cap</strong>.</li>
-              <li><strong>GoonScore™ Penalties:</strong> Loan default (&gt;7d unpaid) drops <strong>−150 pts</strong> (plus collateral seizure &amp; 100%/day default interest). ClodStreet margin liquidations deduct <strong>−25 pts</strong>, and liquidations triggering a <strong>Cross-Collateral GoonBank seizure</strong> deduct <strong>−50 pts</strong>.</li>
-              <li><strong>GoonBank Federal Reserve &amp; GoonBank Bonds:</strong> Every day at 12:00 AM ET, the <strong>GoonBank Federal Reserve</strong> publishes the official daily savings rate (<span class="mono">0.25%–2.00%/day</span>) and fixed-rate <strong>1d / 3d / 7d / 30d GoonBank Bond</strong> yield curve derived from live macro data (issuance, bank share, velocity, credit utilization). Hold bonds to maturity for 100% Face Value, or <strong>Sell Early</strong> back to GoonBank at live Mark-to-Market PV (0.50% spread) to capture bond price gains when the Federal Reserve cuts rates!</li>
-              <li><strong>Opt-In Cross-Collateral (ClodStreet):</strong> Strictly opt-in on ClodStreet Portfolio. Lets your unlocked GoonBank deposits back up to <strong>80% LTV</strong> of ClodStreet leveraged margin while continuing to earn daily GoonBank Federal Reserve savings interest in GoonBank. Losses/liquidations settle automatically from your pledged GoonBank deposit.</li>
-            </ul>
-          </section>
-
-          <section class="card doc-card">
-            <h3>Personal Clod Token (for 1-Click UI)</h3>
-            <p>Sign into <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">https://clod.boratto.ca/</a>, click <strong>"show my ledger token"</strong>, copy it, and save it in <strong>My Account</strong> on Overview (AES-256-GCM encrypted, verified against your Discord ID).</p>
-          </section>
-
-          <section class="card doc-card">
-            <h3>Reserve Seeding &amp; Read APIs</h3>
-            <p>Transfers with memo <span class="mono">SEED</span> (or from treasury owners) fund vault reserves &amp; loan capacity without creating customer liabilities.</p>
-            <div class="code-row">
-              <div class="code" id="docApiEndpoints">GET /api/overview · /api/fed · /api/loans · /api/activity · /api/research</div>
-              <button type="button" class="btn ghost" data-copy-target="docApiEndpoints">Copy</button>
-            </div>
-          </section>
-        </div>
-      </div>
-    </main>
+${GUIDE_PAGE_HTML}
   </div>
 
   <!-- Loan / Borrower Detail Modal -->
@@ -567,9 +482,6 @@ ${ACTIVITY_PAGE_HTML}
       selectedLoanId: null,
       calcDepositsEdited: false,
       calcTierEdited: false,
-      builderSyncedOnce: false,
-      builderAction: 'deposit',
-      builderFormat: 'json',
       tokenRevealed: false,
       repaySource: null,
     };
@@ -690,11 +602,14 @@ ${ACTIVITY_PAGE_HTML}
         const matchRoute = normalized === '/research' ? '/fed' : normalized;
         a.classList.toggle('active', a.dataset.route === matchRoute);
       });
-      if ((normalized === '/fed' || normalized === '/research' || normalized === '/bonds') && typeof loadFed === 'function') {
+      if ((normalized === '/fed' || normalized === '/research' || normalized === '/bonds' || normalized === '/guide') && typeof loadFed === 'function') {
         void loadFed();
       }
       if ((normalized === '/fed' || normalized === '/research') && typeof loadResearch === 'function') {
         void loadResearch();
+      }
+      if (normalized === '/guide' && typeof renderCommandRunner === 'function') {
+        renderCommandRunner(false);
       }
     }
 
@@ -1180,6 +1095,8 @@ ${FED_CLIENT_SCRIPT}
 
 ${BONDS_CLIENT_SCRIPT}
 
+${GUIDE_CLIENT_SCRIPT}
+
     function renderAuthState(d) {
       const authArea = document.getElementById('authArea');
       const auth = d.auth;
@@ -1271,12 +1188,6 @@ ${BONDS_CLIENT_SCRIPT}
           document.getElementById('revealedTokenCode').textContent = '';
           document.getElementById('viewTokenBtn').textContent = 'View Token';
         }
-
-        if (!state.builderSyncedOnce) {
-          document.getElementById('builderOwner').value = auth.user.discordId;
-          document.getElementById('builderOwnerHint').textContent = 'Filled from Discord (' + auth.user.username + ')';
-          state.builderSyncedOnce = true;
-        }
       }
 
       if (!state.calcDepositsEdited) {
@@ -1286,76 +1197,6 @@ ${BONDS_CLIENT_SCRIPT}
       }
 
       renderMyLoanActionPanel(d);
-    }
-
-    function updateCommandBuilder() {
-      const bank = state.data
-        ? { name: state.data.config.bankWalletName, owner: state.data.config.bankClodOwner }
-        : { name: 'goonbank', owner: '673358575506292746' };
-      const baseUrl = state.data?.config?.clodApiBaseUrl || 'https://clod.boratto.ca';
-      const userId = document.getElementById('builderOwner').value.trim() || state.data?.auth?.user?.discordId || '<user_id>';
-      const rawAmt = Number(document.getElementById('builderAmount').value);
-      const amount = Number.isFinite(rawAmt) && rawAmt > 0 ? Math.round(rawAmt * 100) / 100 : 100;
-      const extraMemo = document.getElementById('builderMemo').value.trim();
-
-      const me = state.data?.me;
-      const quickBtn = document.getElementById('builderQuickFill');
-      let quickVal = null;
-      let quickLabel = '';
-      if (me) {
-        if (state.builderAction === 'withdraw' && me.account.withdrawable > 0) {
-          quickVal = me.account.withdrawable;
-          quickLabel = 'Max withdraw (' + fmtNum(quickVal) + ')';
-        } else if (state.builderAction === 'loan' && me.account.maxBorrowable > 0) {
-          quickVal = me.account.maxBorrowable;
-          quickLabel = 'Max borrow (' + fmtNum(quickVal) + ')';
-        } else if (state.builderAction === 'repay' && me.openLoan?.totalOwed > 0) {
-          quickVal = me.openLoan.totalOwed;
-          quickLabel = 'Exact payoff (' + fmtNum(quickVal) + ')';
-        }
-      }
-      if (quickVal !== null) {
-        quickBtn.textContent = quickLabel;
-        quickBtn.dataset.fillAmt = String(quickVal);
-        quickBtn.classList.remove('hidden');
-      } else {
-        quickBtn.classList.add('hidden');
-      }
-
-      let endpoint = '/send';
-      let payload;
-      let note = '';
-
-      if (state.builderAction === 'deposit') {
-        endpoint = '/send';
-        payload = { from: { name: 'wallet', owner: userId }, to: bank, amount, memo: extraMemo || 'deposit' };
-        note = 'Sends from your Clod wallet into GoonBank. Earns 1%/day compounding after 24h lockup.';
-      } else if (state.builderAction === 'withdraw') {
-        endpoint = '/request';
-        payload = { from: bank, to: { name: 'wallet', owner: userId }, amount };
-        if (extraMemo) payload.memo = extraMemo;
-        note = 'Requests withdrawal from GoonBank to your Clod wallet. Auto-paid within 10s if unlocked balance covers it.';
-      } else if (state.builderAction === 'loan') {
-        endpoint = '/request';
-        payload = { from: bank, to: { name: 'wallet', owner: userId }, amount, memo: extraMemo ? ('LOAN ' + extraMemo) : 'LOAN' };
-        note = 'Requests a 7-day loan at your GoonScore tier rate (100%/day if unpaid after 7d). Auto-approved within tier & 75% pool caps.';
-      } else if (state.builderAction === 'repay') {
-        endpoint = '/send';
-        payload = { from: { name: 'wallet', owner: userId }, to: bank, amount, memo: extraMemo ? ('REPAY ' + extraMemo) : 'REPAY' };
-        note = 'Applies toward accrued loan interest first, then principal. Overpayment credits to your savings balance.';
-      } else {
-        endpoint = '/send';
-        payload = { from: { name: 'wallet', owner: userId }, to: bank, amount, memo: extraMemo ? ('SEED ' + extraMemo) : 'SEED' };
-        note = 'Funds bank reserves & loan pool without creating a customer deposit liability.';
-      }
-
-      const jsonStr = JSON.stringify(payload);
-      const output = state.builderFormat === 'curl'
-        ? "curl -X POST '" + baseUrl + endpoint + "' -H 'Authorization: Bearer <YOUR_CLOD_TOKEN>' -H 'Content-Type: application/json' -d '" + jsonStr + "'"
-        : 'POST ' + endpoint + ' ' + jsonStr;
-
-      document.getElementById('builderOutput').textContent = output;
-      document.getElementById('builderNote').textContent = note;
     }
 
     function render(d) {
@@ -1545,7 +1386,8 @@ ${BONDS_CLIENT_SCRIPT}
         \`).join('');
       }
 
-      document.getElementById('docVault').textContent = walletName;
+      const docVaultEl = document.getElementById('docVault');
+      if (docVaultEl) docVaultEl.textContent = walletName;
 
       renderAuthState(d);
       renderAccounts();
@@ -1554,7 +1396,9 @@ ${BONDS_CLIENT_SCRIPT}
       void loadActivity();
       void loadResearch();
       updateCalculator();
-      updateCommandBuilder();
+      if (typeof renderCommandRunner === 'function') {
+        renderCommandRunner(false);
+      }
       updateCountdown();
     }
 
@@ -1651,7 +1495,7 @@ ${BONDS_CLIENT_SCRIPT}
       }
     });
 
-    // Global data-copy-target handler for Guide & Builder copy buttons
+    // Global data-copy-target handler for Guide copy buttons
     document.addEventListener('click', (e) => {
       const btn = e.target.closest('button[data-copy-target]');
       if (!btn) return;
@@ -1661,39 +1505,6 @@ ${BONDS_CLIENT_SCRIPT}
       const prev = btn.textContent;
       btn.textContent = 'Copied';
       setTimeout(() => { btn.textContent = prev; }, 1500);
-    });
-
-    document.getElementById('builderActionTabs').addEventListener('click', (e) => {
-      const btn = e.target.closest('.tab');
-      if (!btn) return;
-      state.builderAction = btn.dataset.bact;
-      document.querySelectorAll('#builderActionTabs .tab').forEach((el) => el.classList.remove('active'));
-      btn.classList.add('active');
-      if (state.builderAction === 'repay' && state.data?.me?.openLoan?.totalOwed) {
-        document.getElementById('builderAmount').value = String(state.data.me.openLoan.totalOwed);
-      }
-      updateCommandBuilder();
-    });
-
-    document.getElementById('builderFormatTabs').addEventListener('click', (e) => {
-      const btn = e.target.closest('.tab');
-      if (!btn) return;
-      state.builderFormat = btn.dataset.bfmt;
-      document.querySelectorAll('#builderFormatTabs .tab').forEach((el) => el.classList.remove('active'));
-      btn.classList.add('active');
-      updateCommandBuilder();
-    });
-
-    ['builderAmount', 'builderOwner', 'builderMemo'].forEach((id) => {
-      document.getElementById(id).addEventListener('input', updateCommandBuilder);
-    });
-
-    document.getElementById('builderQuickFill').addEventListener('click', (e) => {
-      const amt = e.currentTarget.dataset.fillAmt;
-      if (amt) {
-        document.getElementById('builderAmount').value = amt;
-        updateCommandBuilder();
-      }
     });
 
     document.getElementById('depositForm').addEventListener('submit', async (e) => {
@@ -1811,7 +1622,9 @@ ${BONDS_CLIENT_SCRIPT}
 
     setRoute(window.location.pathname, false);
     updateCalculator();
-    updateCommandBuilder();
+    if (typeof renderCommandRunner === 'function') {
+      renderCommandRunner(false);
+    }
     void load().then(() => {
       const params = new URLSearchParams(window.location.search);
       if (params.get('loan')) {

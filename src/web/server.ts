@@ -1634,6 +1634,76 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }
         }
 
+        // 1-click Reserve Seed (strict fixed SEED memo, never creates customer deposit liability)
+        if (url.pathname === '/api/actions/seed') {
+          const body = await readJsonBody(req);
+          const amount = Number(body.amount);
+          if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+            sendJson(res, 400, { error: 'Enter a valid seed amount' });
+            return;
+          }
+          const normalizedAmount = toUnits(amount) / 100;
+          const stored = db.getEncryptedClodToken(session.discordId);
+          if (!stored) {
+            sendJson(res, 400, {
+              error: 'Save your personal Clod API token in My Account first to seed vault reserves',
+            });
+            return;
+          }
+          const decryptedToken = authCrypto.decryptSecret(stored.encryptedToken);
+          if (!decryptedToken) {
+            sendJson(res, 500, {
+              error: 'Saved Clod token could not be decrypted — please re-save your token',
+            });
+            return;
+          }
+
+          const clodHealth = clod?.getHealth?.();
+          if (clodHealth && clodHealth.circuitState !== 'closed') {
+            sendJson(res, 503, {
+              error: 'Clod API is currently offline — try seeding reserves again once Clod recovers.',
+            });
+            return;
+          }
+
+          const correlationTag = makeCorrelationTag();
+          const actionNow = new Date();
+          const seedMemo = `SEED [${correlationTag}]`;
+          const userClod = new ClodClient({
+            baseUrl: config.clodApiBaseUrl,
+            token: decryptedToken,
+          });
+
+          try {
+            const transfer = await userClod.send({
+              from: { name: 'wallet', owner: session.discordId },
+              to: { name: config.bankWalletName, owner: config.bankClodOwner },
+              amount: normalizedAmount,
+              memo: seedMemo,
+            });
+            const entryId = extractClodEntryId(transfer.entry);
+            db.insertTreasurySeedIfNew({
+              clodOwner: session.discordId,
+              clodEntryId: entryId,
+              amount: normalizedAmount,
+              memo: seedMemo,
+              createdAt: actionNow,
+            });
+            triggerBackgroundRefresh();
+            logger.info(
+              `[actions] UI reserve seed user=${session.discordId} amount=${normalizedAmount} entry=${entryId}`,
+            );
+            sendJson(res, 200, { ok: true, entryId, amount: normalizedAmount });
+            return;
+          } catch (error) {
+            const status = isTransientClodError(error) ? 503 : 422;
+            sendJson(res, status, {
+              error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+        }
+
         if (method === 'POST' && url.pathname === '/api/bonds/buy') {
           const body = await readJsonBody(req);
           const termDays = Number(body.termDays);
