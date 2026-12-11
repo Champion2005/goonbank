@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AppConfig } from '../config.js';
-import { getLoanTiers, type CreditEventType } from '../credit.js';
+import {
+  computeLoanUtilizationSurchargeBps,
+  getLoanTiers,
+  type CreditEventType,
+  type LoanRateContext,
+} from '../credit.js';
 import { BOND_EARLY_EXIT_SPREAD_BPS, BOND_MIN_PRINCIPAL } from '../bonds.js';
 import type { MacroTelemetrySnapshot } from '../macro.js';
 import {
@@ -278,16 +283,25 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     vaultState: VaultStateSnapshot,
     ownerDisplayMap: Map<string, string>,
     now: Date,
+    rateContext?: LoanRateContext,
   ) {
     const breakdown = db.getBalanceBreakdown(session.discordId, now);
-    const goonScore = db.getGoonScore(session.discordId, config.loans, now);
-    const openLoan = db.getOpenLoanByOwner(session.discordId);
-    const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
-    const tokenRow = db.getEncryptedClodToken(session.discordId);
     const loanPool = db.getLoanPoolMetrics(
       vaultState.vaultBalance,
       config.loans.poolUtilizationCap,
     );
+    const effectiveRateContext: LoanRateContext = rateContext ?? {
+      fedBaseDailyRateBps: db.ensureFedDecisionForDate({
+        now,
+        liveVaultBalance: vaultState.vaultBalance,
+        poolUtilizationCap: config.loans.poolUtilizationCap,
+      }).baseDailyRateBps,
+      utilizationPct: loanPool.utilizationPct,
+    };
+    const goonScore = db.getGoonScore(session.discordId, config.loans, now, effectiveRateContext);
+    const openLoan = db.getOpenLoanByOwner(session.discordId);
+    const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
+    const tokenRow = db.getEncryptedClodToken(session.discordId);
     const personalCap = Math.max(
       goonScore.tier.uncollateralizedCap,
       Math.floor(breakdown.total * goonScore.tier.collateralMultiplier * 100) / 100,
@@ -430,9 +444,28 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }
           const now = new Date();
           db.settleMaturedBonds(now);
-          const fed = db.ensureFedDecisionForDate({ now });
+          const vaultState = getNonBlockingVaultState(now);
+          const fed = db.ensureFedDecisionForDate({
+            now,
+            liveVaultBalance: vaultState.vaultBalance,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+          });
+          const projectedFed = db.computeProjectedFedDecision({
+            runDate: fed.runDate,
+            liveVaultBalance: vaultState.vaultBalance,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+            now,
+          });
+          const loanPool = db.getLoanPoolMetrics(
+            vaultState.vaultBalance,
+            config.loans.poolUtilizationCap,
+          );
+          const rateContext: LoanRateContext = {
+            fedBaseDailyRateBps: fed.baseDailyRateBps,
+            utilizationPct: loanPool.utilizationPct,
+          };
           const balance = db.getBalanceBreakdown(discordId, now);
-          const goonScore = db.getGoonScore(discordId, config.loans);
+          const goonScore = db.getGoonScore(discordId, config.loans, now, rateContext);
           const cc = db.getCrossCollateralState(discordId);
           const ownerMap = db.getKnownOwnersMap();
           const maxPledgeable =
@@ -455,6 +488,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 runDate: fed.runDate,
                 baseDailyRateBps: fed.baseDailyRateBps,
                 baseDailyRatePct: fed.baseDailyRatePct,
+                projectedBaseDailyRateBps: projectedFed.baseDailyRateBps,
+                projectedBaseDailyRatePct: projectedFed.baseDailyRatePct,
                 stance: fed.stance,
               },
               hasClodToken: Boolean(db.getEncryptedClodToken(discordId)),
@@ -753,6 +788,11 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           vaultState.vaultBalance,
           config.loans.poolUtilizationCap,
         );
+        const rateContext: LoanRateContext = {
+          fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+          utilizationPct: loanPool.utilizationPct,
+        };
+        const utilizationSurchargeBps = computeLoanUtilizationSurchargeBps(loanPool.utilizationPct);
 
         let accounts: Array<ReturnType<GoonBankDB['getBalanceBreakdown']> & { displayName: string }> =
           [];
@@ -767,7 +807,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         let me: ReturnType<typeof buildPersonalSnapshot> | null = null;
 
         if (session) {
-          me = buildPersonalSnapshot(session, vaultState, ownerDisplayMap, now);
+          me = buildPersonalSnapshot(session, vaultState, ownerDisplayMap, now, rateContext);
           if (session.isAdmin) {
             accounts = db.getAllAccountBalances(now).map((a) => ({
               ...a,
@@ -848,7 +888,12 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               loanInterestTickMs: config.loanInterestTickMs,
               clodApiBaseUrl: config.clodApiBaseUrl,
               loans: config.loans,
-              loanTiers: getLoanTiers(config.loans),
+              loanTiers: getLoanTiers(config.loans, rateContext),
+              loanPricing: {
+                fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+                utilizationPct: loanPool.utilizationPct,
+                utilizationSurchargeBps,
+              },
             },
             clod: vaultState,
             fed: fedDecision,
@@ -883,6 +928,16 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           vaultState.vaultBalance,
           config.loans.poolUtilizationCap,
         );
+        const fedDecision = db.ensureFedDecisionForDate({
+          now,
+          liveVaultBalance: vaultState.vaultBalance,
+          poolUtilizationCap: config.loans.poolUtilizationCap,
+        });
+        const rateContext: LoanRateContext = {
+          fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+          utilizationPct: loanPool.utilizationPct,
+        };
+        const utilizationSurchargeBps = computeLoanUtilizationSurchargeBps(loanPool.utilizationPct);
         const loansList = session
           ? (session.isAdmin
               ? db.getAllLoans(100)
@@ -904,7 +959,12 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           {
             generatedAt: now.toISOString(),
             terms: config.loans,
-            tiers: getLoanTiers(config.loans),
+            tiers: getLoanTiers(config.loans, rateContext),
+            loanPricing: {
+              fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+              utilizationPct: loanPool.utilizationPct,
+              utilizationSurchargeBps,
+            },
             loanPool,
             loans: loansList,
           },
@@ -1150,16 +1210,24 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           return;
         }
 
-        const breakdown = db.getBalanceBreakdown(resolvedOwner, now);
-        const goonScore = db.getGoonScore(resolvedOwner, config.loans);
-        const openLoan = db.getOpenLoanByOwner(resolvedOwner);
-        const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
-        const loans = db.getLoansByOwner(resolvedOwner, 25);
-        const history = db.getUserHistory(resolvedOwner, 25);
         const loanPool = db.getLoanPoolMetrics(
           vaultState.vaultBalance,
           config.loans.poolUtilizationCap,
         );
+        const fedDecision = db.ensureFedDecisionForDate({
+          now,
+          liveVaultBalance: vaultState.vaultBalance,
+          poolUtilizationCap: config.loans.poolUtilizationCap,
+        });
+        const breakdown = db.getBalanceBreakdown(resolvedOwner, now);
+        const goonScore = db.getGoonScore(resolvedOwner, config.loans, now, {
+          fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+          utilizationPct: loanPool.utilizationPct,
+        });
+        const openLoan = db.getOpenLoanByOwner(resolvedOwner);
+        const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
+        const loans = db.getLoansByOwner(resolvedOwner, 25);
+        const history = db.getUserHistory(resolvedOwner, 25);
         const personalCap = Math.max(
           goonScore.tier.uncollateralizedCap,
           Math.floor(breakdown.total * goonScore.tier.collateralMultiplier * 100) / 100,

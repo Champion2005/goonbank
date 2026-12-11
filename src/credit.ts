@@ -17,6 +17,30 @@ export const GOONSCORE_DEFAULT_PENALTY = 150;
 export const GOONSCORE_LIQUIDATION_PENALTY = 25;
 export const GOONSCORE_CROSS_COLLATERAL_SEIZURE_PENALTY = 50;
 export const GOONSCORE_MAX_CLEAN_CC_CLOSE_POINTS = 30;
+export const LOAN_NEUTRAL_FED_RATE_BPS = 100; // 1.00%/day baseline
+export const LOAN_UTILIZATION_SURCHARGE_THRESHOLD_PCT = 50; // Surcharge activates above 50% global loan pool utilization
+export const LOAN_UTILIZATION_SURCHARGE_BPS_PER_PCT = 10; // +0.10%/day per 1% above 50%
+export const LOAN_UTILIZATION_SURCHARGE_MAX_BPS = 250; // +2.50%/day cap (at 75% pool cap)
+
+export interface LoanRateContext {
+  fedBaseDailyRateBps?: number;
+  utilizationPct?: number;
+}
+
+/**
+ * Computes the global loan pool utilization surcharge in bps/day.
+ * Zero at or below 50% pool utilization; +10 bps (+0.10%/day) per 1% above 50%, capped at +250 bps (+2.50%/day).
+ */
+export function computeLoanUtilizationSurchargeBps(utilizationPct: number = 0): number {
+  if (!Number.isFinite(utilizationPct) || utilizationPct <= LOAN_UTILIZATION_SURCHARGE_THRESHOLD_PCT) {
+    return 0;
+  }
+  const excessPct = utilizationPct - LOAN_UTILIZATION_SURCHARGE_THRESHOLD_PCT;
+  return Math.min(
+    LOAN_UTILIZATION_SURCHARGE_MAX_BPS,
+    Math.round(excessPct * LOAN_UTILIZATION_SURCHARGE_BPS_PER_PCT),
+  );
+}
 
 const CREDIT_DAY_FORMATTER = new Intl.DateTimeFormat('en-CA', {
   timeZone: GOONSCORE_TIMEZONE,
@@ -50,6 +74,9 @@ export interface GoonScoreTier {
   minScore: number;
   maxScore: number;
   dailyRateBps: number;
+  fedBaseDailyRateBps: number;
+  spreadOverFedBps: number;
+  utilizationSurchargeBps: number;
   collateralMultiplier: number;
   uncollateralizedCap: number;
 }
@@ -140,49 +167,60 @@ export interface CreditDistribution {
   }>;
 }
 
-export function getLoanTiers(baseLoanConfig: LoanConfig): GoonScoreTier[] {
+export function getLoanTiers(
+  baseLoanConfig: LoanConfig,
+  rateContext?: LoanRateContext,
+): GoonScoreTier[] {
+  const fedBaseDailyRateBps =
+    typeof rateContext?.fedBaseDailyRateBps === 'number' && Number.isFinite(rateContext.fedBaseDailyRateBps)
+      ? Math.max(0, Math.round(rateContext.fedBaseDailyRateBps))
+      : LOAN_NEUTRAL_FED_RATE_BPS;
+  const utilizationSurchargeBps = computeLoanUtilizationSurchargeBps(rateContext?.utilizationPct ?? 0);
+  const standardSpreadBps = Math.max(100, Math.round(baseLoanConfig.dailyRateBps - LOAN_NEUTRAL_FED_RATE_BPS));
+
+  const build = (
+    id: GoonScoreTier['id'],
+    name: string,
+    minScore: number,
+    maxScore: number,
+    spreadOverFedBps: number,
+    collateralMultiplier: number,
+    uncollateralizedCap: number,
+  ): GoonScoreTier => ({
+    id,
+    name,
+    minScore,
+    maxScore,
+    dailyRateBps: fedBaseDailyRateBps + spreadOverFedBps + utilizationSurchargeBps,
+    fedBaseDailyRateBps,
+    spreadOverFedBps,
+    utilizationSurchargeBps,
+    collateralMultiplier,
+    uncollateralizedCap,
+  });
+
   return [
-    {
-      id: 'restricted',
-      name: 'Restricted',
-      minScore: 300,
-      maxScore: 400,
-      dailyRateBps: 1800,
-      collateralMultiplier: 2,
-      uncollateralizedCap: 0,
-    },
-    {
-      id: 'standard',
-      name: 'Standard',
-      minScore: 401,
-      maxScore: 600,
-      dailyRateBps: baseLoanConfig.dailyRateBps,
-      collateralMultiplier: baseLoanConfig.collateralMultiplier,
-      uncollateralizedCap: baseLoanConfig.uncollateralizedCap,
-    },
-    {
-      id: 'prime',
-      name: 'Prime',
-      minScore: 601,
-      maxScore: 800,
-      dailyRateBps: 1000,
-      collateralMultiplier: 10,
-      uncollateralizedCap: 200_000,
-    },
-    {
-      id: 'apex',
-      name: 'Apex',
-      minScore: 801,
-      maxScore: 900,
-      dailyRateBps: 600,
-      collateralMultiplier: 20,
-      uncollateralizedCap: 500_000,
-    },
+    build('restricted', 'Restricted', 300, 400, 1700, 2, 0),
+    build(
+      'standard',
+      'Standard',
+      401,
+      600,
+      standardSpreadBps,
+      baseLoanConfig.collateralMultiplier,
+      baseLoanConfig.uncollateralizedCap,
+    ),
+    build('prime', 'Prime', 601, 800, 900, 10, 200_000),
+    build('apex', 'Apex', 801, 900, 500, 20, 500_000),
   ];
 }
 
-export function getTierForScore(score: number, baseLoanConfig: LoanConfig): GoonScoreTier {
-  const tiers = getLoanTiers(baseLoanConfig);
+export function getTierForScore(
+  score: number,
+  baseLoanConfig: LoanConfig,
+  rateContext?: LoanRateContext,
+): GoonScoreTier {
+  const tiers = getLoanTiers(baseLoanConfig, rateContext);
   const clamped = Math.max(GOONSCORE_MIN, Math.min(GOONSCORE_MAX, Math.floor(score)));
   for (const tier of tiers) {
     if (clamped >= tier.minScore && clamped <= tier.maxScore) {
@@ -223,6 +261,7 @@ export function computeGoonScore(
   baseLoanConfig: LoanConfig,
   creditEvents: GoonScoreCreditEventInput[] = [],
   now: Date = new Date(),
+  rateContext?: LoanRateContext,
 ): GoonScoreProfile {
   let eligibleOnTimeCount = 0;
   let eligibleExtraHoursTotal = 0;
@@ -345,8 +384,8 @@ export function computeGoonScore(
   const rawScore = GOONSCORE_BASE + earnedTotal - penaltiesTotal;
   const score = Math.max(GOONSCORE_MIN, Math.min(GOONSCORE_MAX, rawScore));
 
-  const tiers = getLoanTiers(baseLoanConfig);
-  const tier = getTierForScore(score, baseLoanConfig);
+  const tiers = getLoanTiers(baseLoanConfig, rateContext);
+  const tier = getTierForScore(score, baseLoanConfig, rateContext);
   const tierIdx = tiers.findIndex((t) => t.id === tier.id);
   const next = tierIdx >= 0 && tierIdx + 1 < tiers.length ? tiers[tierIdx + 1]! : null;
 

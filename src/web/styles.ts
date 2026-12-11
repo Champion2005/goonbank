@@ -1095,6 +1095,7 @@ export const DASHBOARD_STYLES = `
     }
     .mini-stat .k { font-size: 11px; color: var(--text-2); margin-bottom: 4px; }
     .mini-stat .v { font-family: var(--font-mono); font-size: 1rem; font-weight: 600; color: var(--text-0); }
+    .mini-stat .v.sm-inline { font-size: 0.9rem; }
 
     .detail-box { display: none; margin-bottom: 20px; }
     .detail-box.show { display: block; }
@@ -1147,49 +1148,41 @@ export const DASHBOARD_STYLES = `
       color: var(--text-0);
     }
 
-    /* Command Runner & Guide Docs */
-    .runner-card {
+    /* Overview Account Command Runner */
+    .runner-box {
       display: flex;
       flex-direction: column;
-      gap: 14px;
-    }
-    .runner-tabs {
-      width: 100%;
-    }
-    .runner-panel {
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      padding: 16px;
+      gap: 12px;
+      padding: 14px;
       background: var(--bg-0);
       border: 1px solid var(--border);
       border-radius: 9px;
     }
-    .runner-cmd-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px 14px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--border);
+    .runner-tabs {
+      width: 100%;
     }
-    .runner-cmd-meta {
+    .runner-form {
       display: flex;
-      flex-wrap: wrap;
-      align-items: baseline;
-      gap: 6px 12px;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .runner-fields-row {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+    }
+    .runner-fields {
+      flex: 1;
       min-width: 0;
     }
-    .runner-cmd-name {
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.08em;
-      color: var(--gold);
+    .runner-submit {
+      min-height: 38px;
+      padding: 8px 18px;
+      flex-shrink: 0;
     }
     .runner-grid-2 {
       display: grid;
-      grid-template-columns: minmax(190px, 260px) minmax(0, 1fr);
+      grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
       gap: 12px;
       align-items: end;
     }
@@ -1210,35 +1203,6 @@ export const DASHBOARD_STYLES = `
       font-size: 10.5px;
       border-radius: 5px;
     }
-    .runner-exec-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px 14px;
-      padding-top: 12px;
-      border-top: 1px solid var(--border);
-    }
-    .runner-preview {
-      flex: 1 1 280px;
-      min-width: 0;
-      font-family: var(--font-mono);
-      font-size: 12px;
-      color: var(--text-1);
-      background: rgba(255, 255, 255, 0.025);
-      border: 1px dashed rgba(255, 255, 255, 0.12);
-      border-radius: 7px;
-      padding: 8px 11px;
-      overflow-x: auto;
-      white-space: nowrap;
-      user-select: all;
-    }
-    .runner-exec-actions {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      flex-shrink: 0;
-    }
     .runner-prereq {
       font-size: 12px;
       color: #fde68a;
@@ -1248,11 +1212,11 @@ export const DASHBOARD_STYLES = `
       padding: 8px 11px;
     }
     .runner-log-wrap {
-      padding-top: 12px;
+      padding-top: 10px;
       border-top: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 6px;
     }
     .runner-log-head {
       display: flex;
@@ -1263,15 +1227,15 @@ export const DASHBOARD_STYLES = `
     .runner-log-list {
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 5px;
     }
     .runner-log-row {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       gap: 8px 10px;
-      padding: 7px 10px;
-      background: var(--bg-0);
+      padding: 6px 9px;
+      background: var(--bg-1);
       border: 1px solid var(--border);
       border-radius: 7px;
       font-size: 12px;
@@ -1518,6 +1482,11 @@ export const DASHBOARD_STYLES = `
       }
       .loan-masthead .inline-form { width: 100%; }
       .loan-masthead .search { flex: 1; min-width: 0; }
+      .runner-fields-row {
+        flex-direction: column;
+        align-items: stretch;
+      }
+      .runner-submit { width: 100%; }
       .runner-grid-2,
       .runner-grid-3,
       .doc-steps,

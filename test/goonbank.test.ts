@@ -2313,17 +2313,25 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(html.includes('id="page-fed"'));
     assert.ok(html.includes('id="page-bonds"'));
     assert.ok(html.includes('id="page-guide"'));
-    assert.ok(html.includes('id="commandRunnerForm"'));
+    // Command Runner lives inside Overview My Account, NOT inside Guide (docs only)
+    const overviewSection = html.slice(html.indexOf('id="page-overview"'), html.indexOf('id="page-loans"'));
+    const guideSection = html.slice(html.indexOf('id="page-guide"'));
+    assert.ok(overviewSection.includes('id="commandRunnerForm"'));
+    assert.ok(overviewSection.includes('id="runnerStatStrip"'));
+    assert.ok(!overviewSection.includes('id="depositForm"'));
+    assert.ok(!guideSection.includes('id="commandRunnerForm"'));
+    assert.ok(!html.includes('Custom commands are not allowed'));
     for (const cmd of ['deposit', 'withdraw', 'borrow', 'repay', 'bond_buy', 'bond_redeem', 'seed']) {
-      assert.ok(html.includes(`data-rcmd="${cmd}"`), `expected runner tab for ${cmd}`);
+      assert.ok(overviewSection.includes(`data-rcmd="${cmd}"`), `expected runner tab for ${cmd}`);
     }
     // Command Builder and custom command/memo inputs must be completely removed
     assert.ok(!html.includes('Command Builder'));
     assert.ok(!html.includes('builderOutput'));
     assert.ok(!html.includes('builderMemo'));
     assert.ok(!html.includes('builderOwner'));
-    // Guide docs reflect midnight-ET daily cap reset & repayment GoonScore preview
+    // Guide docs reflect midnight-ET daily cap reset, Fed+spread pricing, utilization surcharge, and repayment preview
     assert.ok(html.includes('resets 12:00 AM ET'));
+    assert.ok(guideSection.includes('Utilization Surcharge'));
     assert.ok(!html.includes('24h rolling cap'));
     assert.ok(html.includes('repayScoreImpactWrap'));
     assert.ok(html.includes('runnerRepayScoreWrap'));
@@ -2457,6 +2465,94 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       const carolFinal = db.getGoonScore('carol', cfg, carolAfterMidnight);
       assert.equal(carolFinal.score, prevAfterMid.projectedScore);
       assert.equal(carolFinal.dailyCap.earnedToday, prevAfterMid.scoreDelta);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('prices loans as Fed + Tier Credit Spread + >50% Utilization Surcharge and locks the rate at origination', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const cfg = DEFAULT_LOAN_CONFIG;
+      const t0 = new Date('2026-07-01T14:00:00.000Z'); // 2026-07-01 ET
+
+      // Publish a hawkish Fed rate of 1.60%/day (160 bps) for 2026-07-01
+      db.saveMacroSnapshot({
+        syncedAt: t0.toISOString(),
+        treasuryBalance: 500_000,
+        circulatingSupply: 1_000_000,
+        bankBalance: 100_000,
+        bankShareOfCirculationPct: 10,
+        top3SharePct: 40,
+        treasuryOutflow24h: 250_000,
+        treasuryInflow24h: 0,
+        treasuryNetFlow24h: 250_000,
+        treasuryOutflow7d: 500_000,
+        treasuryInflow7d: 0,
+        treasuryNetFlow7d: 500_000,
+        inflation24hPct: 25,
+        inflation7dPct: 50,
+        treasuryRunwayDays: 2,
+        velocity24hPct: 45,
+        activeOwners7d: 20,
+        gaugePosition: 90,
+        regime: 'high_issuance',
+        dailyFlows: [],
+      });
+      const fed = db.ensureFedDecisionForDate({ now: t0, liveVaultBalance: 1_000_000 });
+      assert.ok(fed.baseDailyRateBps > 150, `Expected hawkish Fed rate > 150 bps, got ${fed.baseDailyRateBps}`);
+
+      // Borrower #1 (Standard, spread +1100 bps) takes 50,000 when pool util is 0% (<=50% => 0 surcharge)
+      const r1 = db.underwriteAndReserveLoan({
+        clodRequestId: 'fed-loan-1',
+        clodOwner: 'u1',
+        amount: 50_000,
+        liveVaultBalance: 1_000_000,
+        loanConfig: cfg,
+        createdAt: t0,
+        now: t0,
+      });
+      assert.equal(r1.action, 'reserved');
+      if (r1.action === 'reserved') {
+        db.activatePendingLoan('fed-loan-1', t0);
+        const l1 = db.getLoanDetail(r1.loanId)!;
+        assert.equal(l1.dailyRateBps, fed.baseDailyRateBps + 1100);
+      }
+
+      // Now push pool utilization above 50% (e.g. whale borrows 550,000 against 1,000,000 total pool -> ~60% util)
+      db.insertDepositIfNew({ clodOwner: 'whale', clodEntryId: 'dep-w', amount: 200_000, createdAt: t0 });
+      const rWhale = db.underwriteAndReserveLoan({
+        clodRequestId: 'fed-loan-whale',
+        clodOwner: 'whale',
+        amount: 550_000,
+        liveVaultBalance: 1_000_000,
+        loanConfig: cfg,
+        createdAt: t0,
+        now: t0,
+      });
+      assert.equal(rWhale.action, 'reserved');
+      if (rWhale.action === 'reserved') {
+        db.activatePendingLoan('fed-loan-whale', t0);
+      }
+
+      // Borrower #2 takes a loan while pool utilization is 60% (>50% => +100 bps utilization surcharge!)
+      // Pool = 600k vault + 600k outstanding - 200k liabilities = 1,000,000 -> utilization = 60% -> +100 bps surcharge!
+      const r2 = db.underwriteAndReserveLoan({
+        clodRequestId: 'fed-loan-2',
+        clodOwner: 'u2',
+        amount: 50_000,
+        liveVaultBalance: 600_000,
+        loanConfig: cfg,
+        createdAt: t0,
+        now: t0,
+      });
+      assert.equal(r2.action, 'reserved');
+      if (r2.action === 'reserved') {
+        db.activatePendingLoan('fed-loan-2', t0);
+        const l2 = db.getLoanDetail(r2.loanId)!;
+        assert.equal(l2.dailyRateBps, fed.baseDailyRateBps + 1100 + 100);
+        assert.equal(l2.defaultDailyRateBps, 10_000); // Default stays fixed at 100%/day
+      }
     } finally {
       db.close();
     }

@@ -3,6 +3,7 @@ import { ACTIVITY_CLIENT_SCRIPT, ACTIVITY_PAGE_HTML } from './activity-view.js';
 import { BONDS_CLIENT_SCRIPT, BONDS_PAGE_HTML } from './bonds-view.js';
 import { FED_CLIENT_SCRIPT, FED_PAGE_HTML } from './fed-view.js';
 import { GUIDE_CLIENT_SCRIPT, GUIDE_PAGE_HTML } from './guide-view.js';
+import { RUNNER_ACCOUNT_HTML, RUNNER_CLIENT_SCRIPT } from './runner-view.js';
 
 export function renderDashboardHtml(): string {
   return `<!DOCTYPE html>
@@ -123,7 +124,7 @@ ${DASHBOARD_STYLES}
         </div>
       </section>
 
-      <!-- Authenticated Member: My Account + 1-Click Deposit/Withdraw -->
+      <!-- Authenticated Member: My Account + Command Runner -->
       <section id="myAccountCard" class="card highlight hidden" style="margin-bottom:20px;">
         <div class="section-head">
           <h2 class="section-title" id="myAccountTitle">My Account</h2>
@@ -132,38 +133,8 @@ ${DASHBOARD_STYLES}
             <span id="myWithdrawableLabel">Withdrawable: 0</span>
           </div>
         </div>
-        <div class="grid-4" style="margin-bottom:0;">
-          <div class="mini-stat"><div class="k">GoonBank Balance</div><div class="v" id="meTotal">0</div></div>
-          <div class="mini-stat"><div class="k" id="meClodWalletLabel">wallet@user</div><div class="v gold" id="meClodWallet">—</div></div>
-          <div class="mini-stat"><div class="k">Eligible / Locked</div><div class="v" style="font-size:0.95rem;"><span class="pos" id="meEligible">0</span> <span class="muted">/</span> <span class="muted" id="meLocked">0</span></div></div>
-          <div class="mini-stat"><div class="k">Active Loan Owed</div><div class="v gold" id="meLoanOwed">0</div></div>
-        </div>
 
-        <div class="action-grid">
-          <form id="depositForm" class="action-box">
-            <div class="metric-label" style="margin-bottom:0;">
-              <span>Deposit to GoonBank</span>
-              <span class="muted" id="depositTokenHint">Requires Clod token</span>
-            </div>
-            <div class="action-row">
-              <input type="number" id="depositAmount" class="input" min="0.01" step="any" placeholder="Amount" required />
-              <button type="submit" class="btn" id="depositBtn">Deposit</button>
-            </div>
-            <div id="depositFeedback" class="inline-status"></div>
-          </form>
-
-          <form id="withdrawForm" class="action-box">
-            <div class="metric-label" style="margin-bottom:0;">
-              <span>Withdraw to Wallet</span>
-              <span class="muted">Instant 1-click</span>
-            </div>
-            <div class="action-row">
-              <input type="number" id="withdrawAmount" class="input" min="0.01" step="any" placeholder="Amount" required />
-              <button type="submit" class="btn" id="withdrawBtn">Withdraw</button>
-            </div>
-            <div id="withdrawFeedback" class="inline-status"></div>
-          </form>
-        </div>
+${RUNNER_ACCOUNT_HTML}
 
         <div class="token-bar">
           <div id="tokenStatusText">Get your token at <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> → click "show my ledger token" (stored AES-256-GCM encrypted).</div>
@@ -497,10 +468,10 @@ ${GUIDE_PAGE_HTML}
     };
 
     const DEFAULT_LOAN_TIERS = [
-      { id: 'restricted', name: 'Restricted', minScore: 300, maxScore: 400, dailyRateBps: 1800, collateralMultiplier: 2, uncollateralizedCap: 0 },
-      { id: 'standard', name: 'Standard', minScore: 401, maxScore: 600, dailyRateBps: 1200, collateralMultiplier: 5, uncollateralizedCap: 50000 },
-      { id: 'prime', name: 'Prime', minScore: 601, maxScore: 800, dailyRateBps: 1000, collateralMultiplier: 10, uncollateralizedCap: 200000 },
-      { id: 'apex', name: 'Apex', minScore: 801, maxScore: 900, dailyRateBps: 600, collateralMultiplier: 20, uncollateralizedCap: 500000 },
+      { id: 'restricted', name: 'Restricted', minScore: 300, maxScore: 400, dailyRateBps: 1800, fedBaseDailyRateBps: 100, spreadOverFedBps: 1700, utilizationSurchargeBps: 0, collateralMultiplier: 2, uncollateralizedCap: 0 },
+      { id: 'standard', name: 'Standard', minScore: 401, maxScore: 600, dailyRateBps: 1200, fedBaseDailyRateBps: 100, spreadOverFedBps: 1100, utilizationSurchargeBps: 0, collateralMultiplier: 5, uncollateralizedCap: 50000 },
+      { id: 'prime', name: 'Prime', minScore: 601, maxScore: 800, dailyRateBps: 1000, fedBaseDailyRateBps: 100, spreadOverFedBps: 900, utilizationSurchargeBps: 0, collateralMultiplier: 10, uncollateralizedCap: 200000 },
+      { id: 'apex', name: 'Apex', minScore: 801, maxScore: 900, dailyRateBps: 600, fedBaseDailyRateBps: 100, spreadOverFedBps: 500, utilizationSurchargeBps: 0, collateralMultiplier: 20, uncollateralizedCap: 500000 },
     ];
 
     function getLoanTiers() {
@@ -602,14 +573,17 @@ ${GUIDE_PAGE_HTML}
         const matchRoute = normalized === '/research' ? '/fed' : normalized;
         a.classList.toggle('active', a.dataset.route === matchRoute);
       });
-      if ((normalized === '/fed' || normalized === '/research' || normalized === '/bonds' || normalized === '/guide') && typeof loadFed === 'function') {
+      if ((normalized === '/fed' || normalized === '/research' || normalized === '/bonds' || normalized === '/' || normalized === '/guide') && typeof loadFed === 'function') {
         void loadFed();
       }
       if ((normalized === '/fed' || normalized === '/research') && typeof loadResearch === 'function') {
         void loadResearch();
       }
-      if (normalized === '/guide' && typeof renderCommandRunner === 'function') {
+      if (normalized === '/' && typeof renderCommandRunner === 'function') {
         renderCommandRunner(false);
+      }
+      if (normalized === '/guide' && typeof renderGuideDocsDynamic === 'function') {
+        renderGuideDocsDynamic();
       }
     }
 
@@ -1122,12 +1096,18 @@ ${GUIDE_PAGE_HTML}
         : Math.ceil((amt / tier.collateralMultiplier) * 100) / 100;
 
       document.getElementById('calcTierMeta').textContent =
-        tier.minScore + '–' + tier.maxScore + ' · ' + (tier.dailyRateBps / 100) + '%/day · ' + tier.collateralMultiplier + '×';
+        tier.minScore + '–' + tier.maxScore + ' · ' + (tier.dailyRateBps / 100).toFixed(2) + '%/day · ' + tier.collateralMultiplier + '×';
       document.getElementById('calcDepositsLabel').textContent =
         'Your GoonBank Deposits (for ' + tier.collateralMultiplier + '× collateral tier)';
       document.getElementById('calcDaysLabel').textContent = String(days);
+      const calcFedBps = typeof tier.fedBaseDailyRateBps === 'number' ? tier.fedBaseDailyRateBps : (state.data?.config?.loanPricing?.fedBaseDailyRateBps ?? 100);
+      const calcSpreadBps = typeof tier.spreadOverFedBps === 'number' ? tier.spreadOverFedBps : Math.max(0, tier.dailyRateBps - calcFedBps);
+      const calcUtilBps = typeof tier.utilizationSurchargeBps === 'number' ? tier.utilizationSurchargeBps : (state.data?.config?.loanPricing?.utilizationSurchargeBps ?? 0);
+      const calcRateFormula = 'Fed ' + (calcFedBps / 100).toFixed(2) + '% + ' + (calcSpreadBps / 100).toFixed(0) + '%' + (calcUtilBps > 0 ? (' + ' + (calcUtilBps / 100).toFixed(2) + '% util') : '');
       document.getElementById('calcRateLabel').textContent =
-        days > lt.termDays ? (lt.defaultDailyRateBps / 100) + '% / day (default penalty · continuous)' : (tier.dailyRateBps / 100) + '% / day (continuous)';
+        days > lt.termDays
+          ? (lt.defaultDailyRateBps / 100) + '% / day (default penalty · continuous)'
+          : (tier.dailyRateBps / 100).toFixed(2) + '% / day (' + calcRateFormula + ')';
       document.getElementById('calcMaxHint').textContent = 'Max: ' + fmtNum(effectiveMax);
 
       const elig = document.getElementById('calcEligibility');
@@ -1189,6 +1169,8 @@ ${ACTIVITY_CLIENT_SCRIPT}
 ${FED_CLIENT_SCRIPT}
 
 ${BONDS_CLIENT_SCRIPT}
+
+${RUNNER_CLIENT_SCRIPT}
 
 ${GUIDE_CLIENT_SCRIPT}
 
@@ -1257,18 +1239,8 @@ ${GUIDE_CLIENT_SCRIPT}
           ? ' · Bonds: ' + fmtNum(d.me.account.activeBondsPrincipal)
           : '';
         document.getElementById('myWithdrawableLabel').textContent = 'Withdrawable: ' + fmtNum(d.me.account.withdrawable) + extraLock + bondsNote;
-        document.getElementById('meTotal').textContent = fmtNum(d.me.account.total);
-        document.getElementById('meClodWalletLabel').textContent = walletTag;
-        document.getElementById('meClodWallet').textContent = walletBalText;
-        document.getElementById('meEligible').textContent = fmtNum(d.me.account.eligible);
-        document.getElementById('meLocked').textContent = fmtNum(d.me.account.locked);
-        document.getElementById('meLoanOwed').textContent = fmtNum(d.me.account.activeLoanOwed);
 
         const hasToken = d.me.hasClodToken;
-        document.getElementById('depositBtn').disabled = !hasToken;
-        document.getElementById('depositTokenHint').textContent = hasToken
-          ? walletTag + ': ' + walletBalText
-          : 'Save Clod token below';
         const tokenStatusEl = document.getElementById('tokenStatusText');
         if (hasToken) {
           tokenStatusEl.textContent = 'Personal Clod token saved (' + (d.me.clodUsername || auth.user.username) + ', AES-256-GCM encrypted).';
@@ -1433,7 +1405,7 @@ ${GUIDE_CLIENT_SCRIPT}
       document.getElementById('loanTiersList').innerHTML = tiers.map((t) => {
         const isCur = t.id === activeTierId;
         const range = t.minScore + '–' + t.maxScore;
-        const rateStr = (t.dailyRateBps / 100) + '%';
+        const rateStr = (t.dailyRateBps / 100).toFixed(2) + '%';
         const multStr = t.collateralMultiplier + '×';
         const uncolStr = t.uncollateralizedCap > 0 ? fmtNum(t.uncollateralizedCap) : 'None';
         return (
@@ -1447,13 +1419,20 @@ ${GUIDE_CLIENT_SCRIPT}
         );
       }).join('');
 
+      const lpPricing = d.config?.loanPricing || { fedBaseDailyRateBps: d.fed?.baseDailyRateBps ?? 100, utilizationSurchargeBps: 0 };
+      const actFedBps = typeof activeTier.fedBaseDailyRateBps === 'number' ? activeTier.fedBaseDailyRateBps : lpPricing.fedBaseDailyRateBps;
+      const actSpreadBps = typeof activeTier.spreadOverFedBps === 'number' ? activeTier.spreadOverFedBps : Math.max(0, activeTier.dailyRateBps - actFedBps);
+      const actUtilBps = typeof activeTier.utilizationSurchargeBps === 'number' ? activeTier.utilizationSurchargeBps : lpPricing.utilizationSurchargeBps;
+      const rateFormulaSub = 'Fed ' + (actFedBps / 100).toFixed(2) + '% + ' + (actSpreadBps / 100).toFixed(0) + '% spread' +
+        (actUtilBps > 0 ? (' + ' + (actUtilBps / 100).toFixed(2) + '% util') : '') + ' · locked ' + lt.termDays + 'd';
+
       document.getElementById('termsCardHeading').textContent = gs ? 'Your Loan Interest & Limits' : 'Standard Loan Interest & Limits';
       const termsTagEl = document.getElementById('termsTierTag');
       termsTagEl.textContent = activeTier.name + (gs ? ' · ' + gs.score : '');
       termsTagEl.className = 'tag ' + (activeTierId === 'restricted' ? 'defaulted' : activeTierId === 'prime' ? 'credited' : activeTierId === 'apex' ? 'interest' : 'active');
-      document.getElementById('termActiveRate').textContent = (activeTier.dailyRateBps / 100) + '% / day';
+      document.getElementById('termActiveRate').textContent = (activeTier.dailyRateBps / 100).toFixed(2) + '% / day';
       document.getElementById('termActiveRate').className = 'metric-val sm ' + (activeTierId === 'restricted' ? 'neg' : activeTierId === 'apex' || activeTierId === 'prime' ? 'pos' : 'gold');
-      document.getElementById('termWindow').textContent = (gs ? 'Your ' + activeTier.name + ' rate' : 'Standard continuous rate') + ' · ' + lt.termDays + 'd term';
+      document.getElementById('termWindow').textContent = rateFormulaSub;
       document.getElementById('termDefault').textContent = (lt.defaultDailyRateBps / 100) + '% / day';
       document.getElementById('termDefaultSub').textContent = 'After ' + lt.termDays + 'd unpaid · default penalty';
       document.getElementById('termMult').textContent = activeTier.collateralMultiplier + '× deposits';
@@ -1463,7 +1442,7 @@ ${GUIDE_CLIENT_SCRIPT}
       const calcTierEl = document.getElementById('calcTier');
       const prevCalcTier = calcTierEl.value || 'standard';
       calcTierEl.innerHTML = tiers.map((t) => {
-        const label = t.name + ' (' + t.minScore + '–' + t.maxScore + ' · ' + (t.dailyRateBps / 100) + '% · ' + t.collateralMultiplier + '× · ' + fmtCompactCap(t.uncollateralizedCap) + ')';
+        const label = t.name + ' (' + t.minScore + '–' + t.maxScore + ' · ' + (t.dailyRateBps / 100).toFixed(2) + '% · ' + t.collateralMultiplier + '× · ' + fmtCompactCap(t.uncollateralizedCap) + ')';
         return '<option value="' + esc(t.id) + '">' + esc(label) + '</option>';
       }).join('');
       calcTierEl.value = state.calcTierEdited ? prevCalcTier : activeTierId;
@@ -1494,6 +1473,9 @@ ${GUIDE_CLIENT_SCRIPT}
       updateCalculator();
       if (typeof renderCommandRunner === 'function') {
         renderCommandRunner(false);
+      }
+      if (typeof renderGuideDocsDynamic === 'function') {
+        renderGuideDocsDynamic();
       }
       updateCountdown();
     }
@@ -1601,50 +1583,6 @@ ${GUIDE_CLIENT_SCRIPT}
       const prev = btn.textContent;
       btn.textContent = 'Copied';
       setTimeout(() => { btn.textContent = prev; }, 1500);
-    });
-
-    document.getElementById('depositForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById('depositBtn');
-      const input = document.getElementById('depositAmount');
-      const amount = Number(input.value);
-      btn.disabled = true;
-      try {
-        const res = await apiMutate('POST', '/api/actions/deposit', { amount });
-        input.value = '';
-        showInlineStatus(
-          'depositFeedback',
-          res.queued ? res.message : ('Deposited ' + fmtNum(amount) + ' to GoonBank (entry #' + res.entryId + ').'),
-          'ok',
-        );
-        await load();
-      } catch (err) {
-        showInlineStatus('depositFeedback', err.message, 'error');
-      } finally {
-        btn.disabled = !state.data?.me?.hasClodToken;
-      }
-    });
-
-    document.getElementById('withdrawForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById('withdrawBtn');
-      const input = document.getElementById('withdrawAmount');
-      const amount = Number(input.value);
-      btn.disabled = true;
-      try {
-        const res = await apiMutate('POST', '/api/actions/withdraw', { amount });
-        input.value = '';
-        showInlineStatus(
-          'withdrawFeedback',
-          res.queued ? res.message : ('Withdrew ' + fmtNum(amount) + ' to your Clod wallet (entry #' + res.entryId + ').'),
-          'ok',
-        );
-        await load();
-      } catch (err) {
-        showInlineStatus('withdrawFeedback', err.message, 'error');
-      } finally {
-        btn.disabled = false;
-      }
     });
 
     document.getElementById('queuedActionsBox').addEventListener('click', async (e) => {

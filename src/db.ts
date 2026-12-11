@@ -12,6 +12,7 @@ import {
   type CreditEventType,
   type GoonScoreCreditEventInput,
   type GoonScoreProfile,
+  type LoanRateContext,
   type LoanRepaymentGoonScorePreview,
 } from './credit.js';
 import {
@@ -1996,6 +1997,7 @@ export class GoonBankDB {
     clodOwner: string,
     baseLoanConfig: LoanConfig,
     now: Date = new Date(),
+    rateContext?: LoanRateContext,
   ): GoonScoreProfile {
     const rows = this.sqlite
       .prepare(
@@ -2053,6 +2055,7 @@ export class GoonBankDB {
         detail: e.detail,
       })),
       now,
+      rateContext,
     );
   }
 
@@ -2192,6 +2195,11 @@ export class GoonBankDB {
     const createdAtIso = toIsoUtc(params.createdAt);
     const now = params.now ?? new Date();
     const dueAtIso = new Date(now.getTime() + params.loanConfig.termDays * DAY_MS).toISOString();
+    const fedDecision = this.ensureFedDecisionForDate({
+      now,
+      liveVaultBalance: params.liveVaultBalance,
+      poolUtilizationCap: params.loanConfig.poolUtilizationCap,
+    });
 
     return this.transaction(() => {
       const existing = this.sqlite
@@ -2201,7 +2209,14 @@ export class GoonBankDB {
         return { action: 'skip' };
       }
 
-      const credit = this.getGoonScore(params.clodOwner, params.loanConfig);
+      const prePool = this.getLoanPoolMetrics(
+        params.liveVaultBalance,
+        params.loanConfig.poolUtilizationCap,
+      );
+      const credit = this.getGoonScore(params.clodOwner, params.loanConfig, now, {
+        fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+        utilizationPct: prePool.utilizationPct,
+      });
       const tier = credit.tier;
       const effectiveDailyRateBps = tier.dailyRateBps;
       const effectiveMultiplier = tier.collateralMultiplier;
