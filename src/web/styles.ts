@@ -1394,6 +1394,34 @@ export const DASHBOARD_STYLES = `
     .doc-rule-item .tag {
       flex-shrink: 0;
     }
+    .repay-score-impact {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px 12px;
+      padding: 9px 12px;
+      border-radius: 7px;
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-1);
+    }
+    .repay-score-impact.is-gain {
+      border-color: rgba(34, 197, 94, 0.34);
+      background: rgba(34, 197, 94, 0.07);
+      color: var(--text-0);
+    }
+    .repay-score-main {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .repay-score-meta {
+      font-size: 11.5px;
+    }
     .doc-link {
       color: var(--gold);
       text-decoration: underline;

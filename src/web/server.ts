@@ -280,7 +280,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     now: Date,
   ) {
     const breakdown = db.getBalanceBreakdown(session.discordId, now);
-    const goonScore = db.getGoonScore(session.discordId, config.loans);
+    const goonScore = db.getGoonScore(session.discordId, config.loans, now);
     const openLoan = db.getOpenLoanByOwner(session.discordId);
     const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
     const tokenRow = db.getEncryptedClodToken(session.discordId);
@@ -301,6 +301,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     const depositRepayCapacity = openLoan
       ? db.getMaxDepositRepayment(session.discordId, config.loans, now)
       : null;
+    const goonScorePreview = openLoan
+      ? db.getLoanRepaymentGoonScorePreview(session.discordId, config.loans, now)
+      : null;
 
     return {
       account: {
@@ -316,6 +319,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             ...openLoanDetail,
             displayName: ownerDisplayMap.get(session.discordId) ?? session.username,
             depositRepayCapacity,
+            goonScorePreview,
           }
         : null,
       hasClodToken: Boolean(tokenRow),
@@ -1487,6 +1491,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           const body = await readJsonBody(req);
           const payFull = isRepay && body.payFull === true;
           const actionNow = new Date();
+          const scoreBefore = isRepay ? db.getGoonScore(session.discordId, config.loans, actionNow) : null;
           let normalizedAmount: number;
 
           if (isRepay) {
@@ -1504,6 +1509,17 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 sendJson(res, 422, { error: depOutcome.error });
                 return;
               }
+              const scoreAfter = db.getGoonScore(session.discordId, config.loans, actionNow);
+              const goonScoreChange = scoreBefore
+                ? {
+                    before: scoreBefore.score,
+                    after: scoreAfter.score,
+                    delta: scoreAfter.score - scoreBefore.score,
+                    tierBefore: scoreBefore.tier.name,
+                    tierAfter: scoreAfter.tier.name,
+                    dailyCap: scoreAfter.dailyCap,
+                  }
+                : null;
               logger.info(
                 `[actions] UI repay-from-deposits user=${session.discordId} loan=#${depOutcome.loanId} applied=${depOutcome.applied} closed=${depOutcome.loanClosed}`,
               );
@@ -1513,6 +1529,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 source: 'deposits',
                 amount: depOutcome.applied,
                 outcome: depOutcome,
+                goonScoreChange,
               });
               return;
             }
@@ -1604,10 +1621,29 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               createdAt: actionNow,
             });
             triggerBackgroundRefresh();
+            const scoreAfter = isRepay ? db.getGoonScore(session.discordId, config.loans, actionNow) : null;
+            const goonScoreChange =
+              scoreBefore && scoreAfter
+                ? {
+                    before: scoreBefore.score,
+                    after: scoreAfter.score,
+                    delta: scoreAfter.score - scoreBefore.score,
+                    tierBefore: scoreBefore.tier.name,
+                    tierAfter: scoreAfter.tier.name,
+                    dailyCap: scoreAfter.dailyCap,
+                  }
+                : null;
             logger.info(
               `[actions] UI ${isRepay ? 'repay' : 'deposit'} user=${session.discordId} amount=${normalizedAmount} entry=${entryId} action=${outcome.action}`,
             );
-            sendJson(res, 200, { ok: true, queued: false, entryId, amount: normalizedAmount, outcome });
+            sendJson(res, 200, {
+              ok: true,
+              queued: false,
+              entryId,
+              amount: normalizedAmount,
+              outcome,
+              goonScoreChange,
+            });
             return;
           } catch (error) {
             if (isTransientClodError(error)) {

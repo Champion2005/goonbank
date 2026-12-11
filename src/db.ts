@@ -7,10 +7,12 @@ import {
   computeGoonScore,
   getLoanTiers,
   GOONSCORE_BASE,
+  previewLoanRepaymentGoonScore,
   type CreditDistribution,
   type CreditEventType,
   type GoonScoreCreditEventInput,
   type GoonScoreProfile,
+  type LoanRepaymentGoonScorePreview,
 } from './credit.js';
 import {
   buildYieldCurveFromRates,
@@ -1990,10 +1992,15 @@ export class GoonBankDB {
     return rows.map(mapLoanRow);
   }
 
-  public getGoonScore(clodOwner: string, baseLoanConfig: LoanConfig): GoonScoreProfile {
+  public getGoonScore(
+    clodOwner: string,
+    baseLoanConfig: LoanConfig,
+    now: Date = new Date(),
+  ): GoonScoreProfile {
     const rows = this.sqlite
       .prepare(
         `SELECT
+           l.id,
            l.status,
            l.disbursed_at,
            l.closed_at,
@@ -2007,6 +2014,7 @@ export class GoonBankDB {
          ORDER BY COALESCE(l.closed_at, l.created_at) ASC, l.id ASC`,
       )
       .all(clodOwner) as Array<{
+      id: number;
       status: string;
       disbursed_at: string | null;
       closed_at: string | null;
@@ -2030,6 +2038,7 @@ export class GoonBankDB {
 
     return computeGoonScore(
       rows.map((r) => ({
+        id: Number(r.id),
         status: r.status,
         disbursedAt: r.disbursed_at,
         closedAt: r.closed_at,
@@ -2043,7 +2052,77 @@ export class GoonBankDB {
         createdAt: e.created_at,
         detail: e.detail,
       })),
+      now,
     );
+  }
+
+  public getLoanRepaymentGoonScorePreview(
+    clodOwner: string,
+    baseLoanConfig: LoanConfig,
+    now: Date = new Date(),
+  ): LoanRepaymentGoonScorePreview | null {
+    const openLoan = this.getOpenLoanByOwner(clodOwner);
+    if (!openLoan) return null;
+
+    const rows = this.sqlite
+      .prepare(
+        `SELECT
+           l.id,
+           l.status,
+           l.disbursed_at,
+           l.closed_at,
+           l.defaulted_at,
+           COALESCE(
+             (SELECT SUM(r.applied_interest) FROM loan_repayments r WHERE r.loan_id = l.id),
+             0
+           ) AS interest_paid_units
+         FROM loans l
+         WHERE l.clod_owner = ?
+         ORDER BY COALESCE(l.closed_at, l.created_at) ASC, l.id ASC`,
+      )
+      .all(clodOwner) as Array<{
+      id: number;
+      status: string;
+      disbursed_at: string | null;
+      closed_at: string | null;
+      defaulted_at: string | null;
+      interest_paid_units: number;
+    }>;
+
+    const eventRows = this.sqlite
+      .prepare(
+        `SELECT event_type, points_delta, created_at, detail
+         FROM credit_events
+         WHERE clod_owner = ?
+         ORDER BY created_at ASC, id ASC`,
+      )
+      .all(clodOwner) as Array<{
+      event_type: CreditEventType;
+      points_delta: number;
+      created_at: string;
+      detail: string | null;
+    }>;
+
+    return previewLoanRepaymentGoonScore({
+      loans: rows.map((r) => ({
+        id: Number(r.id),
+        status: r.status,
+        disbursedAt: r.disbursed_at,
+        closedAt: r.closed_at,
+        defaultedAt: r.defaulted_at,
+        interestPaid: fromUnits(Number(r.interest_paid_units)),
+      })),
+      openLoanId: openLoan.id,
+      currentAccruedInterest: openLoan.accruedInterest,
+      baseLoanConfig,
+      creditEvents: eventRows.map((e) => ({
+        eventType: e.event_type,
+        pointsDelta: Number(e.points_delta),
+        createdAt: e.created_at,
+        detail: e.detail,
+      })),
+      now,
+    });
   }
 
   public getCreditDistribution(baseLoanConfig: LoanConfig): CreditDistribution {

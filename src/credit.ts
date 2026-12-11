@@ -5,16 +5,31 @@ export const GOONSCORE_MAX = 900;
 export const GOONSCORE_BASE = 500;
 export const GOONSCORE_MIN_HOLD_MS = 4 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const GOONSCORE_TIMEZONE = 'America/New_York';
 export const GOONSCORE_ON_TIME_BONUS = 50;
 export const GOONSCORE_HOURLY_HOLD_BONUS = 10;
 export const GOONSCORE_INTEREST_PER_POINT = 250;
 export const GOONSCORE_MAX_POINTS_PER_LOAN = 125;
-export const GOONSCORE_MAX_POINTS_PER_24H = 125;
+export const GOONSCORE_MAX_POINTS_PER_DAY = 125;
+/** @deprecated Use GOONSCORE_MAX_POINTS_PER_DAY (resets daily at 12:00 AM America/New_York). */
+export const GOONSCORE_MAX_POINTS_PER_24H = GOONSCORE_MAX_POINTS_PER_DAY;
 export const GOONSCORE_DEFAULT_PENALTY = 150;
 export const GOONSCORE_LIQUIDATION_PENALTY = 25;
 export const GOONSCORE_CROSS_COLLATERAL_SEIZURE_PENALTY = 50;
 export const GOONSCORE_MAX_CLEAN_CC_CLOSE_POINTS = 30;
+
+const CREDIT_DAY_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: GOONSCORE_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/** Returns the YYYY-MM-DD calendar date in America/New_York (resets at 12:00 AM ET). */
+export function getCreditDayKey(dateOrMs: Date | number = new Date()): string {
+  const d = typeof dateOrMs === 'number' ? new Date(dateOrMs) : dateOrMs;
+  return CREDIT_DAY_FORMATTER.format(d);
+}
 
 export type CreditEventType =
   | 'clodstreet_liquidation'
@@ -53,6 +68,13 @@ export interface GoonScoreBreakdown {
   cleanCrossCollateralClosesCount: number;
 }
 
+export interface GoonScoreDailyCap {
+  date: string;
+  limit: number;
+  earnedToday: number;
+  remainingToday: number;
+}
+
 export interface GoonScoreProfile {
   score: number;
   minScore: number;
@@ -64,12 +86,44 @@ export interface GoonScoreProfile {
   ineligibleShortCount: number;
   defaultCount: number;
   breakdown: GoonScoreBreakdown;
+  dailyCap: GoonScoreDailyCap;
   nextTier: {
     name: string;
     minScore: number;
     pointsNeeded: number;
     loansNeeded: number;
   } | null;
+}
+
+export type LoanRepaymentPreviewReason =
+  | 'eligible'
+  | 'defaulted'
+  | 'hold_too_short'
+  | 'interest_too_low'
+  | 'daily_cap_reached'
+  | 'max_score_reached'
+  | 'below_floor';
+
+export interface LoanRepaymentGoonScorePreview {
+  currentScore: number;
+  currentTierName: string;
+  currentTierId: GoonScoreTier['id'];
+  projectedScore: number;
+  projectedTierName: string;
+  projectedTierId: GoonScoreTier['id'];
+  scoreDelta: number;
+  tierUpgraded: boolean;
+  rawLoanPoints: number;
+  timePoints: number;
+  interestCapPoints: number;
+  totalInterestIfPaidNow: number;
+  holdMs: number;
+  minHoldMs: number;
+  msUntilHoldEligible: number;
+  isDefaulted: boolean;
+  reasonCode: LoanRepaymentPreviewReason;
+  cappedByDailyLimit: boolean;
+  dailyCap: GoonScoreDailyCap;
 }
 
 export interface CreditDistribution {
@@ -139,6 +193,7 @@ export function getTierForScore(score: number, baseLoanConfig: LoanConfig): Goon
 }
 
 export interface GoonScoreLoanInput {
+  id?: number;
   status: string;
   disbursedAt: string | null;
   closedAt: string | null;
@@ -167,6 +222,7 @@ export function computeGoonScore(
   loans: GoonScoreLoanInput[],
   baseLoanConfig: LoanConfig,
   creditEvents: GoonScoreCreditEventInput[] = [],
+  now: Date = new Date(),
 ): GoonScoreProfile {
   let eligibleOnTimeCount = 0;
   let eligibleExtraHoursTotal = 0;
@@ -239,7 +295,7 @@ export function computeGoonScore(
     }
   }
 
-  // Sort chronologically across all positive credit sources to enforce a unified rolling 24h cap.
+  // Sort chronologically across all positive credit sources to enforce a daily cap that resets at 12:00 AM ET.
   positiveCandidates.sort((a, b) => a.closedMs - b.closedMs);
 
   let loanRepaymentPoints = 0;
@@ -247,21 +303,17 @@ export function computeGoonScore(
   let crossCollateralCleanPoints = 0;
   let bondsMaturedCount = 0;
   let cleanCrossCollateralClosesCount = 0;
-  const rollingAwards: Array<{ closedMs: number; points: number }> = [];
+  const awardedByDay = new Map<string, number>();
 
   for (const cand of positiveCandidates) {
     if (cand.rawPoints <= 0) continue;
-    let awardedIn24h = 0;
-    for (const prev of rollingAwards) {
-      if (cand.closedMs - prev.closedMs < DAY_MS) {
-        awardedIn24h += prev.points;
-      }
-    }
-    const remaining24hRoom = Math.max(0, GOONSCORE_MAX_POINTS_PER_24H - awardedIn24h);
-    const awarded = Math.min(cand.rawPoints, remaining24hRoom);
+    const dayKey = getCreditDayKey(cand.closedMs);
+    const awardedOnDay = awardedByDay.get(dayKey) ?? 0;
+    const remainingDayRoom = Math.max(0, GOONSCORE_MAX_POINTS_PER_DAY - awardedOnDay);
+    const awarded = Math.min(cand.rawPoints, remainingDayRoom);
 
     if (awarded > 0) {
-      rollingAwards.push({ closedMs: cand.closedMs, points: awarded });
+      awardedByDay.set(dayKey, awardedOnDay + awarded);
       if (cand.source === 'loan') {
         eligibleOnTimeCount += 1;
         eligibleExtraHoursTotal += cand.extraHours ?? 0;
@@ -277,6 +329,15 @@ export function computeGoonScore(
       }
     }
   }
+
+  const todayKey = getCreditDayKey(now);
+  const earnedToday = awardedByDay.get(todayKey) ?? 0;
+  const dailyCap: GoonScoreDailyCap = {
+    date: todayKey,
+    limit: GOONSCORE_MAX_POINTS_PER_DAY,
+    earnedToday,
+    remainingToday: Math.max(0, GOONSCORE_MAX_POINTS_PER_DAY - earnedToday),
+  };
 
   const loanDefaultPenalty = defaultCount * GOONSCORE_DEFAULT_PENALTY;
   const earnedTotal = loanRepaymentPoints + bondMaturityPoints + crossCollateralCleanPoints;
@@ -321,6 +382,114 @@ export function computeGoonScore(
       bondsMaturedCount,
       cleanCrossCollateralClosesCount,
     },
+    dailyCap,
     nextTier,
+  };
+}
+
+/**
+ * Computes the exact GoonScore impact of paying off the user's open loan in full right now,
+ * applying every GoonScore rule (default check, >4h hold, 1 pt / 250 interest paid, 125/day midnight-ET cap,
+ * and 300–900 bounds).
+ */
+export function previewLoanRepaymentGoonScore(params: {
+  loans: GoonScoreLoanInput[];
+  openLoanId: number;
+  currentAccruedInterest: number;
+  baseLoanConfig: LoanConfig;
+  creditEvents?: GoonScoreCreditEventInput[];
+  now?: Date;
+}): LoanRepaymentGoonScorePreview | null {
+  const {
+    loans,
+    openLoanId,
+    currentAccruedInterest,
+    baseLoanConfig,
+    creditEvents = [],
+    now = new Date(),
+  } = params;
+
+  const openIdx = loans.findIndex((l) => l.id === openLoanId);
+  if (openIdx < 0) return null;
+  const openLoan = loans[openIdx]!;
+
+  const currentProfile = computeGoonScore(loans, baseLoanConfig, creditEvents, now);
+  const isDefaulted =
+    openLoan.status === 'defaulted' ||
+    (openLoan.defaultedAt !== null && openLoan.defaultedAt !== '');
+
+  const priorInterestPaid = Math.max(0, Number(openLoan.interestPaid ?? 0) || 0);
+  const accruedNow = Math.max(0, Number(currentAccruedInterest) || 0);
+  const totalInterestIfPaidNow = Math.round((priorInterestPaid + accruedNow) * 100) / 100;
+
+  const disbursedMs = openLoan.disbursedAt ? new Date(openLoan.disbursedAt).getTime() : NaN;
+  const holdMs = Number.isFinite(disbursedMs) ? Math.max(0, now.getTime() - disbursedMs) : 0;
+  const isHoldEligible = holdMs > GOONSCORE_MIN_HOLD_MS;
+  const msUntilHoldEligible = isHoldEligible
+    ? 0
+    : Math.max(1000, GOONSCORE_MIN_HOLD_MS - holdMs + 1000);
+
+  const extraHours = isHoldEligible
+    ? Math.max(0, Math.floor((holdMs - GOONSCORE_MIN_HOLD_MS) / HOUR_MS))
+    : 0;
+  const timePoints = isHoldEligible
+    ? GOONSCORE_ON_TIME_BONUS + extraHours * GOONSCORE_HOURLY_HOLD_BONUS
+    : 0;
+  const interestCapPoints = Math.floor(totalInterestIfPaidNow / GOONSCORE_INTEREST_PER_POINT);
+  const rawLoanPoints =
+    isDefaulted || !isHoldEligible
+      ? 0
+      : Math.min(timePoints, interestCapPoints, GOONSCORE_MAX_POINTS_PER_LOAN);
+
+  const simulatedLoans = loans.map((l, idx) => {
+    if (idx !== openIdx) return l;
+    if (isDefaulted) return l;
+    return {
+      ...l,
+      status: 'repaid',
+      closedAt: now.toISOString(),
+      interestPaid: totalInterestIfPaidNow,
+    };
+  });
+
+  const projectedProfile = computeGoonScore(simulatedLoans, baseLoanConfig, creditEvents, now);
+  const scoreDelta = Math.max(0, projectedProfile.score - currentProfile.score);
+  const cappedByDailyLimit = rawLoanPoints > currentProfile.dailyCap.remainingToday;
+
+  let reasonCode: LoanRepaymentPreviewReason = 'eligible';
+  if (isDefaulted) {
+    reasonCode = 'defaulted';
+  } else if (!isHoldEligible) {
+    reasonCode = 'hold_too_short';
+  } else if (interestCapPoints <= 0) {
+    reasonCode = 'interest_too_low';
+  } else if (currentProfile.dailyCap.remainingToday <= 0) {
+    reasonCode = 'daily_cap_reached';
+  } else if (scoreDelta === 0 && currentProfile.score >= GOONSCORE_MAX) {
+    reasonCode = 'max_score_reached';
+  } else if (scoreDelta === 0) {
+    reasonCode = 'below_floor';
+  }
+
+  return {
+    currentScore: currentProfile.score,
+    currentTierName: currentProfile.tier.name,
+    currentTierId: currentProfile.tier.id,
+    projectedScore: projectedProfile.score,
+    projectedTierName: projectedProfile.tier.name,
+    projectedTierId: projectedProfile.tier.id,
+    scoreDelta,
+    tierUpgraded: projectedProfile.tier.id !== currentProfile.tier.id && scoreDelta > 0,
+    rawLoanPoints,
+    timePoints,
+    interestCapPoints,
+    totalInterestIfPaidNow,
+    holdMs,
+    minHoldMs: GOONSCORE_MIN_HOLD_MS,
+    msUntilHoldEligible,
+    isDefaulted,
+    reasonCode,
+    cappedByDailyLimit,
+    dailyCap: currentProfile.dailyCap,
   };
 }

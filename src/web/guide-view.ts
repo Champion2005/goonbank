@@ -36,6 +36,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE & COMMAND RUNNER -->
             </div>
 
             <div class="runner-fields" id="runnerFields"></div>
+            <div id="runnerRepayScoreWrap" class="hidden"></div>
 
             <div class="runner-exec-bar">
               <div class="runner-preview" id="runnerPreview" aria-live="polite">deposit · enter an amount to run</div>
@@ -209,7 +210,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE & COMMAND RUNNER -->
 
           <div class="doc-cols">
             <div class="doc-pane">
-              <h4>Earning Points <span class="mono muted" style="font-size:11px;font-weight:400;">(125 pts / 24h rolling cap)</span></h4>
+              <h4>Earning Points <span class="mono muted" style="font-size:11px;font-weight:400;">(125 pts / day · resets 12:00 AM ET)</span></h4>
               <div class="doc-rule-list">
                 <div class="doc-rule-item">
                   <span>Repay a loan held <strong>&gt;4h</strong> <span class="muted">(capped at 1 pt / 250 interest paid)</span></span>
@@ -541,6 +542,7 @@ export const GUIDE_CLIENT_SCRIPT = `    if (!state.runner) {
       const walletName = d?.clod?.walletDisplay || ((d?.config?.bankWalletName || 'goonbank') + '@' + (d?.config?.bankClodOwner || 'Champion'));
 
       const previewEl = document.getElementById('runnerPreview');
+      const repayScoreWrap = document.getElementById('runnerRepayScoreWrap');
       const submitBtn = document.getElementById('runnerSubmitBtn');
       const signInBtn = document.getElementById('runnerSignInBtn');
       const prereqEl = document.getElementById('runnerPrereqNote');
@@ -633,6 +635,16 @@ export const GUIDE_CLIENT_SCRIPT = `    if (!state.runner) {
         else if (src === 'wallet' && !hasToken) blockedReason = 'Save your Clod API token on Overview to repay from Wallet, or switch Payment Source to GoonBank Deposits.';
         else if (src === 'deposits' && mode === 'full' && cap && !cap.canPayFull) blockedReason = 'GoonBank deposits (' + fmtNum(cap.totalDeposits) + ') are below full payoff (' + fmtNum(openLoan.totalOwed) + '). Switch to Specific amount or Wallet.';
         else if (src === 'deposits' && cap && cap.maxAmount <= 0) blockedReason = 'No unlocked GoonBank deposits available for partial repayment.';
+
+        if (repayScoreWrap) {
+          if (isAuthed && openLoan && openLoan.goonScorePreview && typeof buildRepayScoreImpactHtml === 'function') {
+            repayScoreWrap.innerHTML = buildRepayScoreImpactHtml(openLoan, amt, mode === 'full');
+            repayScoreWrap.classList.remove('hidden');
+          } else {
+            repayScoreWrap.innerHTML = '';
+            repayScoreWrap.classList.add('hidden');
+          }
+        }
       } else if (cmd === 'bond_buy') {
         const termEl = document.getElementById('runnerBondTerm');
         const term = Number(termEl?.value || state.runner.bondTerm || 7);
@@ -665,6 +677,11 @@ export const GUIDE_CLIENT_SCRIPT = `    if (!state.runner) {
         if (!isAuthed) blockedReason = 'Sign in with Discord to seed bank reserves.';
         else if (!hasToken) blockedReason = 'Save your personal Clod API token in Overview → My Account to run Seed Reserve.';
         else if (clodOffline) blockedReason = 'Clod API is currently offline — reserve seeding requires live Clod connectivity.';
+      }
+
+      if (cmd !== 'repay' && repayScoreWrap) {
+        repayScoreWrap.innerHTML = '';
+        repayScoreWrap.classList.add('hidden');
       }
 
       if (previewEl) previewEl.textContent = previewText;
@@ -885,11 +902,14 @@ export const GUIDE_CLIENT_SCRIPT = `    if (!state.runner) {
         }
         actionFn = async () => {
           const res = await apiMutate('POST', '/api/actions/repay', payload);
+          const scoreSuffix = typeof formatGoonScoreChangeSuffix === 'function'
+            ? formatGoonScoreChangeSuffix(res.goonScoreChange)
+            : '';
           const msg = res.queued
             ? res.message
             : res.source === 'deposits'
-              ? ('Applied ' + fmtNum(res.amount) + ' ClodCoins from GoonBank deposits toward your loan.')
-              : ('Repaid ' + fmtNum(res.amount) + ' ClodCoins from Wallet (entry #' + res.entryId + ').');
+              ? ('Applied ' + fmtNum(res.amount) + ' ClodCoins from GoonBank deposits toward your loan.' + scoreSuffix)
+              : ('Repaid ' + fmtNum(res.amount) + ' ClodCoins from Wallet (entry #' + res.entryId + ').' + scoreSuffix);
           return { status: res.queued ? 'queued' : 'ok', msg };
         };
       } else if (cmd === 'bond_buy') {

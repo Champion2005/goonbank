@@ -1727,7 +1727,7 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
       assert.equal(prime.tier.collateralMultiplier, 10);
       assert.equal(prime.tier.uncollateralizedCap, 200_000);
 
-      // Anti-gaming #4 (24h rolling cap): another 150,000 loan closed 6h later (within same 24h) awards 0 extra pts!
+      // Anti-gaming #4 (daily midnight-ET cap): another 150,000 loan closed 6h later (same ET day) awards 0 extra pts!
       const fast2Start = new Date(real2End.getTime() + 60_000);
       const fast2End = new Date(fast2Start.getTime() + 6 * 60 * 60 * 1000);
       db.underwriteAndReserveLoan({
@@ -2322,6 +2322,11 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(!html.includes('builderOutput'));
     assert.ok(!html.includes('builderMemo'));
     assert.ok(!html.includes('builderOwner'));
+    // Guide docs reflect midnight-ET daily cap reset & repayment GoonScore preview
+    assert.ok(html.includes('resets 12:00 AM ET'));
+    assert.ok(!html.includes('24h rolling cap'));
+    assert.ok(html.includes('repayScoreImpactWrap'));
+    assert.ok(html.includes('runnerRepayScoreWrap'));
     // Ensure smaller section titles stay normal font (not italic gold <em>)
     assert.ok(!html.includes('<h2 class="section-title">My Goon'));
     assert.ok(!html.includes('GoonFed'));
@@ -2331,5 +2336,129 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     const match = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(match);
     new Function(match[1]!);
+  });
+
+  it('resets the 125-pt daily GoonScore cap at midnight (12:00 AM ET) and previews exact loan repayment GoonScore impact', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const cfg = DEFAULT_LOAN_CONFIG;
+      db.insertDepositIfNew({
+        clodOwner: 'bob',
+        clodEntryId: 'dep-bob-col',
+        amount: 100_000,
+        createdAt: '2026-06-01T00:00:00.000Z',
+      });
+
+      // Loan 1: 200,000 borrowed 6 days before 2026-06-14 23:30 EDT (= 2026-06-15T03:30:00.000Z)
+      // At 2h hold: preview must report hold_too_short (0 pts).
+      const l1Start = new Date('2026-06-09T03:30:00.000Z');
+      const l1At2h = new Date(l1Start.getTime() + 2 * 60 * 60 * 1000);
+      const l1Close = new Date('2026-06-15T03:30:00.000Z'); // 2026-06-14 23:30 EDT
+
+      const res1 = db.underwriteAndReserveLoan({
+        clodRequestId: 'mid-1',
+        clodOwner: 'bob',
+        amount: 200_000,
+        liveVaultBalance: 3_000_000,
+        loanConfig: cfg,
+        createdAt: l1Start,
+        now: l1Start,
+      });
+      assert.equal(res1.action, 'reserved');
+      db.activatePendingLoan('mid-1', l1Start);
+
+      db.accrueContinuousLoanInterest(l1At2h);
+      const shortPreview = db.getLoanRepaymentGoonScorePreview('bob', cfg, l1At2h);
+      assert.ok(shortPreview);
+      assert.equal(shortPreview.scoreDelta, 0);
+      assert.equal(shortPreview.reasonCode, 'hold_too_short');
+      assert.ok(shortPreview.msUntilHoldEligible > 0);
+
+      // Fast-forward to 2026-06-14 23:30 EDT: accrues huge interest -> preview predicts exact +125 (500 -> 625, unlocks Prime!)
+      db.accrueContinuousLoanInterest(l1Close);
+      const fullPreview1 = db.getLoanRepaymentGoonScorePreview('bob', cfg, l1Close);
+      assert.ok(fullPreview1);
+      assert.equal(fullPreview1.reasonCode, 'eligible');
+      assert.equal(fullPreview1.scoreDelta, 125);
+      assert.equal(fullPreview1.currentScore, 500);
+      assert.equal(fullPreview1.projectedScore, 625);
+      assert.equal(fullPreview1.tierUpgraded, true);
+      assert.equal(fullPreview1.projectedTierId, 'prime');
+      assert.equal(fullPreview1.dailyCap.date, '2026-06-14');
+      assert.equal(fullPreview1.dailyCap.remainingToday, 125);
+
+      // Actually repay Loan 1 at 23:30 EDT -> matches preview exactly!
+      db.ingestIncomingTransfer({
+        clodOwner: 'bob',
+        clodEntryId: 'repay-mid-1',
+        amount: 500_000,
+        isRepaymentMemo: true,
+        createdAt: l1Close,
+      });
+      const afterL1 = db.getGoonScore('bob', cfg, l1Close);
+      assert.equal(afterL1.score, fullPreview1.projectedScore);
+      assert.equal(afterL1.dailyCap.earnedToday, 125);
+      assert.equal(afterL1.dailyCap.remainingToday, 0);
+
+      // Loan 2: opened earlier on June 10 (wait: bob can only hold 1 loan at a time, so simulate a second user 'carol'
+      // who earns 125 pts at 23:30 EDT on June 14 via a matured bond or loan, then closes a loan at 23:50 EDT vs 00:05 EDT!)
+      db.recordCreditEvent({
+        eventKey: 'ev-carol-bond-1',
+        clodOwner: 'carol',
+        eventType: 'bond_matured',
+        pointsDelta: 125,
+        amount: 50_000,
+        now: new Date('2026-06-15T03:30:00.000Z'), // 2026-06-14 23:30 EDT
+      });
+
+      const carolStart = new Date('2026-06-14T20:00:00.000Z'); // 2026-06-14 16:00 EDT
+      const carolBeforeMidnight = new Date('2026-06-15T03:50:00.000Z'); // 2026-06-14 23:50 EDT (7h50m held, same ET day!)
+      const carolAfterMidnight = new Date('2026-06-15T04:05:00.000Z'); // 2026-06-15 00:05 EDT (next ET day — just 35m after 125pt award!)
+
+      const cRes = db.underwriteAndReserveLoan({
+        clodRequestId: 'carol-mid-1',
+        clodOwner: 'carol',
+        amount: 50_000,
+        liveVaultBalance: 3_000_000,
+        loanConfig: cfg,
+        createdAt: carolStart,
+        now: carolStart,
+      });
+      assert.equal(cRes.action, 'reserved');
+      db.activatePendingLoan('carol-mid-1', carolStart);
+
+      // At 23:50 EDT (same calendar day as 23:30 EDT): daily cap is exhausted -> preview shows daily_cap_reached (0 pts)!
+      db.accrueContinuousLoanInterest(carolBeforeMidnight);
+      const prevBeforeMid = db.getLoanRepaymentGoonScorePreview('carol', cfg, carolBeforeMidnight);
+      assert.ok(prevBeforeMid);
+      assert.equal(prevBeforeMid.scoreDelta, 0);
+      assert.equal(prevBeforeMid.reasonCode, 'daily_cap_reached');
+      assert.equal(prevBeforeMid.dailyCap.date, '2026-06-14');
+      assert.equal(prevBeforeMid.dailyCap.remainingToday, 0);
+
+      // At 00:05 EDT (15 minutes later, right after midnight ET): cap has RESET to 125!
+      db.accrueContinuousLoanInterest(carolAfterMidnight);
+      const prevAfterMid = db.getLoanRepaymentGoonScorePreview('carol', cfg, carolAfterMidnight);
+      assert.ok(prevAfterMid);
+      assert.equal(prevAfterMid.dailyCap.date, '2026-06-15');
+      assert.equal(prevAfterMid.dailyCap.earnedToday, 0);
+      assert.equal(prevAfterMid.dailyCap.remainingToday, 125);
+      assert.equal(prevAfterMid.reasonCode, 'eligible');
+      assert.ok(prevAfterMid.scoreDelta > 0);
+
+      // Repaying at 00:05 EDT awards the EXACT previewed delta!
+      db.ingestIncomingTransfer({
+        clodOwner: 'carol',
+        clodEntryId: 'repay-carol-mid',
+        amount: 70_000,
+        isRepaymentMemo: true,
+        createdAt: carolAfterMidnight,
+      });
+      const carolFinal = db.getGoonScore('carol', cfg, carolAfterMidnight);
+      assert.equal(carolFinal.score, prevAfterMid.projectedScore);
+      assert.equal(carolFinal.dailyCap.earnedToday, prevAfterMid.scoreDelta);
+    } finally {
+      db.close();
+    }
   });
 });

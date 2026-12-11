@@ -782,6 +782,87 @@ ${GUIDE_PAGE_HTML}
       renderLoans();
     }
 
+    function formatGoonScoreChangeSuffix(change) {
+      if (!change || typeof change.delta !== 'number' || change.delta <= 0) return '';
+      const tierNote = change.tierAfter && change.tierAfter !== change.tierBefore
+        ? (' · Upgraded to ' + change.tierAfter + '!')
+        : '';
+      return ' GoonScore +' + change.delta + ' (' + change.before + ' → ' + change.after + tierNote + ').';
+    }
+
+    function describeFullPayoffScoreReason(p) {
+      if (!p) return '';
+      if (p.reasonCode === 'defaulted') {
+        return 'Defaulted loan — repaying clears default & garnishment, but earns 0 pts.';
+      }
+      if (p.reasonCode === 'hold_too_short') {
+        return 'Hold >4h required (' + fmtDuration(p.msUntilHoldEligible) + ' remaining until eligible).';
+      }
+      if (p.reasonCode === 'interest_too_low') {
+        return 'Requires ≥250 total interest paid (currently ' + fmtNum(p.totalInterestIfPaidNow) + ').';
+      }
+      if (p.reasonCode === 'daily_cap_reached') {
+        return 'Daily limit reached (' + p.dailyCap.earnedToday + '/' + p.dailyCap.limit + ' pts today · resets 12:00 AM ET).';
+      }
+      if (p.reasonCode === 'max_score_reached') {
+        return 'Already at max GoonScore™ (900).';
+      }
+      if (p.reasonCode === 'below_floor') {
+        return 'Score stays at 300 floor due to prior default penalties.';
+      }
+      return '';
+    }
+
+    function buildRepayScoreImpactHtml(openLoan, amount, isFullMode) {
+      const p = openLoan?.goonScorePreview;
+      if (!p) return '';
+      const numAmt = Number(amount);
+      const coversFull = Boolean(isFullMode) || (Number.isFinite(numAmt) && numAmt >= (openLoan.totalOwed - 0.005));
+
+      if (!coversFull) {
+        const fullHint = p.scoreDelta > 0
+          ? ('Pay Full (' + fmtNum(openLoan.totalOwed) + ') right now to earn +' + p.scoreDelta + ' pts (' + p.currentScore + ' → ' + p.projectedScore + ').')
+          : describeFullPayoffScoreReason(p);
+        return (
+          '<div class="repay-score-impact">' +
+            '<div class="repay-score-main">' +
+              '<span class="tag">GoonScore™ +0 pts</span>' +
+              '<span>Partial payment — points are awarded when paid in full.</span>' +
+            '</div>' +
+            (fullHint ? '<div class="repay-score-meta muted">' + esc(fullHint) + '</div>' : '') +
+          '</div>'
+        );
+      }
+
+      if (p.scoreDelta > 0) {
+        const afterToday = Math.min(p.dailyCap.limit, p.dailyCap.earnedToday + p.scoreDelta);
+        const capMeta = p.cappedByDailyLimit
+          ? ('Capped at ' + p.dailyCap.limit + '/day · resets 12:00 AM ET')
+          : ('Today: ' + afterToday + '/' + p.dailyCap.limit + ' pts after · resets 12:00 AM ET');
+        const tierBadge = p.tierUpgraded
+          ? ' <span class="tag interest">Unlocks ' + esc(p.projectedTierName) + '</span>'
+          : ' <span class="muted">(' + esc(p.projectedTierName) + ')</span>';
+        return (
+          '<div class="repay-score-impact is-gain">' +
+            '<div class="repay-score-main">' +
+              '<span class="tag credited">GoonScore™ +' + p.scoreDelta + ' pts</span>' +
+              '<span class="mono"><strong>' + p.currentScore + ' → ' + p.projectedScore + '</strong>' + tierBadge + '</span>' +
+            '</div>' +
+            '<div class="repay-score-meta mono muted">' + esc(capMeta) + '</div>' +
+          '</div>'
+        );
+      }
+
+      return (
+        '<div class="repay-score-impact">' +
+          '<div class="repay-score-main">' +
+            '<span class="tag">GoonScore™ +0 pts</span>' +
+            '<span>' + esc(describeFullPayoffScoreReason(p)) + '</span>' +
+          '</div>' +
+        '</div>'
+      );
+    }
+
     function renderMyLoanActionPanel(d) {
       const card = document.getElementById('myLoanActionCard');
       const title = document.getElementById('myLoanActionTitle');
@@ -858,6 +939,7 @@ ${GUIDE_PAGE_HTML}
             <button type="button" class="btn" id="payFullLoanBtn" \${canPayFullNow ? '' : 'disabled'}>Pay Full</button>
             <button type="button" class="btn ghost" id="inspectMyLoanBtn">Full History</button>
           </form>
+          <div id="repayScoreImpactWrap" style="margin-top:10px;">\${buildRepayScoreImpactHtml(openLoan, Number(defaultAmt), false)}</div>
           <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
           <p id="repaySourceHint" class="muted" style="font-size:12px;margin-top:8px;">\${esc(buildHint(src))}</p>
         \`;
@@ -866,6 +948,16 @@ ${GUIDE_PAGE_HTML}
           const inp = document.getElementById('repayLoanAmount');
           if (inp) inp.focus();
         }
+
+        const refreshRepayImpact = () => {
+          const wrap = document.getElementById('repayScoreImpactWrap');
+          const inp = document.getElementById('repayLoanAmount');
+          if (wrap && inp) {
+            wrap.innerHTML = buildRepayScoreImpactHtml(openLoan, Number(inp.value), false);
+          }
+        };
+
+        document.getElementById('repayLoanAmount')?.addEventListener('input', refreshRepayImpact);
 
         const srcSelect = document.getElementById('repaySourceSelect');
         srcSelect.addEventListener('change', () => {
@@ -878,6 +970,7 @@ ${GUIDE_PAGE_HTML}
           fullBtn.disabled = isDep ? !cap.canPayFull : !d.me.hasClodToken;
           amtInput.value = isDep ? String(Math.min(openLoan.totalOwed, cap.maxAmount || openLoan.totalOwed)) : String(openLoan.totalOwed);
           document.getElementById('repaySourceHint').textContent = buildHint(state.repaySource);
+          refreshRepayImpact();
         });
 
         document.getElementById('inspectMyLoanBtn').addEventListener('click', () => {
@@ -892,11 +985,12 @@ ${GUIDE_PAGE_HTML}
           repayBtn.disabled = true;
           try {
             const res = await apiMutate('POST', '/api/actions/repay', { payFull: true, source: mode });
+            const scoreSuffix = formatGoonScoreChangeSuffix(res.goonScoreChange);
             const msg = res.queued
               ? res.message
               : res.source === 'deposits'
-                ? ('Paid off full loan balance of ' + fmtNum(res.amount) + ' from GoonBank deposits.')
-                : ('Paid off full loan balance of ' + fmtNum(res.amount) + ' from Wallet (entry #' + res.entryId + ').');
+                ? ('Paid off full loan balance of ' + fmtNum(res.amount) + ' from GoonBank deposits.' + scoreSuffix)
+                : ('Paid off full loan balance of ' + fmtNum(res.amount) + ' from Wallet (entry #' + res.entryId + ').' + scoreSuffix);
             showInlineStatus('loanActionFeedback', msg, 'ok');
             await load();
           } catch (err) {
@@ -924,11 +1018,12 @@ ${GUIDE_PAGE_HTML}
           fullBtn.disabled = true;
           try {
             const res = await apiMutate('POST', '/api/actions/repay', { amount: amt, source: mode });
+            const scoreSuffix = formatGoonScoreChangeSuffix(res.goonScoreChange);
             const msg = res.queued
               ? res.message
               : res.source === 'deposits'
-                ? ('Applied ' + fmtNum(res.amount) + ' from GoonBank deposits toward your loan.')
-                : ('Repayment of ' + fmtNum(res.amount) + ' submitted from Wallet (entry #' + res.entryId + ').');
+                ? ('Applied ' + fmtNum(res.amount) + ' from GoonBank deposits toward your loan.' + scoreSuffix)
+                : ('Repayment of ' + fmtNum(res.amount) + ' submitted from Wallet (entry #' + res.entryId + ').' + scoreSuffix);
             showInlineStatus('loanActionFeedback', msg, 'ok');
             await load();
           } catch (err) {
@@ -1328,10 +1423,11 @@ ${GUIDE_CLIENT_SCRIPT}
       scoreBarFillEl.style.width = scorePct.toFixed(1) + '%';
       scoreBarFillEl.className = 'score-bar-fill ' + activeTierId;
       const guideLink = '<a class="doc-link" href="/guide" data-route="/guide">Guide</a>';
+      const capStr = gs?.dailyCap ? (' · Today: ' + gs.dailyCap.earnedToday + '/' + gs.dailyCap.limit + ' pts (resets 12:00 AM ET)') : '';
       document.getElementById('myLoanScoreNote').innerHTML = gs
         ? (gs.nextTier
-          ? esc(gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.pointsNeeded + ' pts to ' + gs.nextTier.name) + ' · See ' + guideLink + ' for full loan terms'
-          : esc(gs.score + ' / ' + gs.maxScore + ' · Top tier unlocked') + ' · See ' + guideLink + ' for full loan terms')
+          ? esc(gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.pointsNeeded + ' pts to ' + gs.nextTier.name + capStr) + ' · See ' + guideLink + ' for full loan terms'
+          : esc(gs.score + ' / ' + gs.maxScore + ' · Top tier unlocked' + capStr) + ' · See ' + guideLink + ' for full loan terms')
         : 'Starts at 500 · Sign in for your score · See ' + guideLink + ' for full loan terms';
 
       document.getElementById('loanTiersList').innerHTML = tiers.map((t) => {
