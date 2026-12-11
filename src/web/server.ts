@@ -591,7 +591,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 from: { name: config.bankWalletName, owner: config.bankClodOwner },
                 to: { name: toWalletName, owner: toWalletOwner },
                 amount: outcome.seizedAmount,
-                memo: `SEED ClodStreet cross-collateral seizure [for:${discordId}] [${seizureKey}]`,
+                memo: 'SEED · Cross-collateral seizure',
               });
               entryId = extractClodEntryId(transfer.entry);
             } catch (err) {
@@ -660,14 +660,13 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           const toWalletName = typeof body.toWalletName === 'string' ? body.toWalletName.trim() : '';
           const toWalletOwner = typeof body.toWalletOwner === 'string' ? body.toWalletOwner.trim() : '';
           const amount = Number(body.amount);
-          const memo = typeof body.memo === 'string' && body.memo.trim() ? body.memo.trim() : 'ClodStreet transfer';
+          const memo = typeof body.memo === 'string' && body.memo.trim() ? body.memo.trim() : 'To ClodStreet';
           if (!discordId || !toWalletName || !toWalletOwner || !Number.isFinite(amount) || toUnits(amount) <= 0) {
             sendJson(res, 400, { error: 'Invalid bridge transfer parameters' });
             return;
           }
           const normalizedAmount = toUnits(amount) / 100;
           const reqId = `br-wdr-${crypto.randomUUID()}`;
-          const correlationTag = makeCorrelationTag();
           const reservation = db.reserveWithdrawal({
             clodRequestId: reqId,
             clodOwner: discordId,
@@ -688,7 +687,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               from: { name: config.bankWalletName, owner: config.bankClodOwner },
               to: { name: toWalletName, owner: toWalletOwner },
               amount: normalizedAmount,
-              memo: `${memo} [for:${discordId}] [${correlationTag}]`,
+              memo: `${memo} [for:${discordId}]`,
             });
             const entryId = extractClodEntryId(transfer.entry);
             db.markWithdrawalCompleted(reqId);
@@ -1419,7 +1418,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               from: { name: config.bankWalletName, owner: config.bankClodOwner },
               to: { name: 'wallet', owner: session.discordId },
               amount: normalizedAmount,
-              memo: `GoonBank withdrawal [${correlationTag}]`,
+              memo: `Withdraw [${correlationTag}]`,
             });
             const entryId = extractClodEntryId(transfer.entry);
             db.markWithdrawalCompleted(reqId);
@@ -1524,7 +1523,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               from: { name: config.bankWalletName, owner: config.bankClodOwner },
               to: { name: 'wallet', owner: session.discordId },
               amount: normalizedAmount,
-              memo: `GoonBank loan #${reservation.loanId}`,
+              memo: `Loan #${reservation.loanId}`,
             });
             const entryId = extractClodEntryId(transfer.entry);
             db.activatePendingLoan(reqId, now);
@@ -1678,7 +1677,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               from: { name: 'wallet', owner: session.discordId },
               to: { name: config.bankWalletName, owner: config.bankClodOwner },
               amount: normalizedAmount,
-              memo: `${isRepay ? 'REPAY' : 'deposit'} [${correlationTag}]`,
+              memo: `${isRepay ? 'Repay' : 'Deposit'} [${correlationTag}]`,
             });
             const entryId = extractClodEntryId(transfer.entry);
             const outcome = db.ingestIncomingTransfer({
@@ -1770,9 +1769,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             return;
           }
 
-          const correlationTag = makeCorrelationTag();
           const actionNow = new Date();
-          const seedMemo = `SEED [${correlationTag}]`;
+          const seedMemo = 'SEED';
           const userClod = new ClodClient({
             baseUrl: config.clodApiBaseUrl,
             token: decryptedToken,

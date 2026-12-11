@@ -166,7 +166,7 @@ export async function drainActionQueueOnce(deps: {
           from: { name: config.bankWalletName, owner: config.bankClodOwner },
           to: { name: 'wallet', owner: action.clodOwner },
           amount: action.amount,
-          memo: `GoonBank withdrawal ${tagMarker}`,
+          memo: `Withdraw ${tagMarker}`,
         });
         const entryId = extractClodEntryId(transfer.entry);
         if (action.withdrawalRequestId) {
@@ -199,7 +199,7 @@ export async function drainActionQueueOnce(deps: {
           from: { name: 'wallet', owner: action.clodOwner },
           to: { name: config.bankWalletName, owner: config.bankClodOwner },
           amount: action.amount,
-          memo: `${action.actionType === 'repay' ? 'REPAY' : 'deposit'} ${tagMarker}`,
+          memo: `${action.actionType === 'repay' ? 'Repay' : 'Deposit'} ${tagMarker}`,
         });
         const entryId = extractClodEntryId(transfer.entry);
         db.ingestIncomingTransfer({
