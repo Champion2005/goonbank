@@ -1,7 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { GoonBankDB } from '../src/db.js';
-import { DEFAULT_LOAN_CONFIG } from '../src/config.js';
+import { DEFAULT_LOAN_CONFIG, loadConfig } from '../src/config.js';
+import { buildGoonBankGuidePayload } from '../src/guide-data.js';
 import { computeMacroSnapshot } from '../src/macro.js';
 import { computeFedDecision } from '../src/fed.js';
 import { evaluateBondMarkToMarket } from '../src/bonds.js';
@@ -2335,6 +2336,9 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     // Guide docs reflect midnight-ET daily cap reset, Fed+spread pricing, utilization surcharge, and repayment preview
     assert.ok(html.includes('resets 12:00 AM ET'));
     assert.ok(guideSection.includes('Utilization Surcharge'));
+    assert.ok(guideSection.includes('(1 + r)^(elapsed / 24h)'));
+    assert.ok(guideSection.includes('GET /api/guide'));
+    assert.ok(guideSection.includes('up to +10 / +20 / +45'));
     assert.ok(!html.includes('24h rolling cap'));
     assert.ok(html.includes('repayScoreImpactWrap'));
     // Ensure smaller section titles stay normal font (not italic gold <em>)
@@ -2615,6 +2619,37 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.equal(row.interestPaid, expectedInterest);
         assert.equal(row.totalRepaid, payoffAmount);
       }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('builds structured read-only GoonBank Guide JSON with live rates and topic filtering', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const cfg = loadConfig({ CLOD_API_TOKEN: 'test-token', BANK_CLOD_OWNER: 'Champion' });
+      const fed = db.ensureFedDecisionForDate({ now: new Date('2026-07-02T12:00:00.000Z') });
+      const full = buildGoonBankGuidePayload({
+        config: cfg,
+        vaultDisplay: 'goonbank@Champion',
+        fedDecision: fed,
+        utilizationPct: 55,
+      });
+      assert.equal(full.service, 'goonbank');
+      assert.equal(full.ledgerAccount, 'goonbank@Champion');
+      assert.equal(full.sections.length, 6);
+      assert.equal(full.liveRates.loanUtilizationSurchargeBps, 50);
+      assert.equal(full.liveRates.tiers.length, 4);
+
+      const loansOnly = buildGoonBankGuidePayload({
+        config: cfg,
+        vaultDisplay: 'goonbank@Champion',
+        fedDecision: fed,
+        utilizationPct: 55,
+        topic: 'loans',
+      });
+      assert.equal(loansOnly.sections.length, 1);
+      assert.equal(loansOnly.sections[0]!.id, 'loans');
     } finally {
       db.close();
     }

@@ -32,8 +32,8 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             </div>
             <div class="doc-step">
               <span class="doc-step-num">02</span>
-              <h3>Save Clod Token</h3>
-              <p>Copy <strong>&ldquo;show my ledger token&rdquo;</strong> at <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> and save it under <a class="doc-link" href="/account/wallet" data-route="/account/wallet">My Account → Wallet</a> (AES-256-GCM encrypted). Required for Deposits, Wallet Repayments, and Seeds.</p>
+              <h3>Save Clod Token (Optional)</h3>
+              <p>Copy <strong>&ldquo;show my ledger token&rdquo;</strong> at <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> and save it in <a class="doc-link" href="/account/wallet" data-route="/account/wallet">My Account → Wallet</a> (AES-256-GCM encrypted, removable anytime). Only used for actions you submit: Deposits, Wallet Repayments, Reserve Seeds, and initial ownership verification.</p>
             </div>
             <div class="doc-step">
               <span class="doc-step-num">03</span>
@@ -68,16 +68,16 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
               <h4>Deposits &amp; Interest</h4>
               <ul>
                 <li>Deposit via <a class="doc-link" href="/account/wallet" data-route="/account/wallet">My Account → Wallet</a> or direct Clod transfer to <span class="mono" id="docVault">goonbank@Champion</span>.</li>
-                <li>Deposits become interest-eligible after <strong>24 hours</strong> and compound nightly at <strong>12:00 AM ET</strong> at today&rsquo;s <strong>Federal Reserve</strong> base rate (<span class="mono">0.25%–2.00%/day</span>).</li>
-                <li>Deposits stay withdrawable unless locked as loan collateral, active bonds, or ClodStreet cross-collateral.</li>
+                <li>Deposits become interest-eligible after <strong>24 hours</strong> (never blocks withdrawal) and compound nightly at <strong>12:00 AM ET</strong> at today&rsquo;s <strong>Federal Reserve</strong> base rate (<span class="mono">0.25%–2.00%/day</span>, floored to whole cents).</li>
+                <li>Deposits stay withdrawable unless locked as loan collateral, active bonds, ClodStreet cross-collateral, or frozen by a defaulted loan.</li>
               </ul>
             </div>
             <div class="doc-pane">
               <h4>Withdrawals, Queues &amp; Reserves</h4>
               <ul>
-                <li><strong>Withdrawals:</strong> Pull unlocked funds back to your Clod wallet anytime (no Clod token needed).</li>
-                <li><strong>Outage Auto-Queue:</strong> During Clod API downtime, deposits, withdrawals, and repayments queue and retry automatically.</li>
-                <li><strong>Reserve Seeding:</strong> Sending via <strong>Seed</strong> (or memo <span class="mono">SEED</span>) adds liquidity to vault reserves &amp; loan capacity without creating a customer deposit liability.</li>
+                <li><strong>Withdrawals (LIFO):</strong> Pull unlocked funds anytime via Wallet or a direct Clod <span class="mono">/request</span> (no token needed; 72h max SLA). Deducts newest lots first so older 24h+ lots keep earning interest.</li>
+                <li><strong>Outage Auto-Queue:</strong> During Clod API downtime, UI deposits, withdrawals, and repayments queue and retry automatically.</li>
+                <li><strong>Reserve Seeding:</strong> Sending via <strong>Seed</strong> (or memo starting with <span class="mono">SEED</span>) adds non-withdrawable vault liquidity. Do not start regular deposit memos with <span class="mono">SEED</span>.</li>
               </ul>
             </div>
           </div>
@@ -109,16 +109,16 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
           </div>
           <div class="doc-tri">
             <div class="doc-pane">
-              <h4>Fed-Based Pricing &amp; Surcharge</h4>
-              <p>Loan rates equal <strong>Today&rsquo;s Fed Rate + Tier Credit Spread</strong>, locked at origination for the 7-day term (never below the Fed rate). When global pool utilization exceeds <strong>50%</strong>, new loans add a <strong>+0.10%/day surcharge per 1% above 50%</strong> (up to <strong>+2.50%/day</strong> at the 75% pool cap) to protect vault liquidity.</p>
+              <h4>Fed-Based Pricing &amp; Compounding</h4>
+              <p>Loan rates equal <strong>Today&rsquo;s Fed Rate + Tier Credit Spread</strong>, locked at origination for the <strong>7-day</strong> term (min <span class="mono">1 CC</span>). Interest accrues <strong>continuously</strong> via <span class="mono">(1 + r)^(elapsed / 24h)</span> (and continues accruing during Clod outages while defaults pause). Above <strong>50%</strong> pool utilization, new loans add <strong>+0.10%/day per 1%</strong> over 50% (up to <strong>+2.50%/day</strong> at the 75% pool cap).</p>
             </div>
             <div class="doc-pane">
               <h4>Collateral &amp; Repayment</h4>
-              <p>1 open loan per user. Borrow freely up to your tier&rsquo;s uncollateralized cap; borrowing above it locks <span class="mono">loan ÷ multiplier</span> of GoonBank deposits until repaid. Repay partially or in full anytime from your <strong>Clod Wallet</strong> or <strong>GoonBank Deposits</strong> (interest first, then principal; overpayment credits to savings).</p>
+              <p>1 open loan per user. Borrow freely up to your tier&rsquo;s uncollateralized cap; borrowing above it locks <span class="mono">loan ÷ multiplier</span> of unlocked deposits until repaid. Repay partially or in full anytime from your <strong>Clod Wallet</strong> (or memo <span class="mono">REPAY</span>) or <strong>GoonBank Deposits</strong> (interest first, then principal; partial deposit repayments keep required collateral covered). Avoid starting withdrawal <span class="mono">/request</span> memos with <span class="mono">LOAN</span>.</p>
             </div>
             <div class="doc-pane">
               <h4>Default &amp; Garnishment</h4>
-              <p>Loans unpaid past <strong>7 days</strong> default at <strong>100%/day</strong>, seize locked collateral, auto-garnish future incoming deposits toward the debt, and deduct <strong>−150 pts</strong> from your GoonScore™.</p>
+              <p>Loans unpaid past <strong>7 days</strong> default at <strong>100%/day continuous</strong>, seize GoonBank deposits toward the debt, freeze withdrawals &amp; bond purchases, drop savings interest to <strong>0%</strong>, auto-garnish incoming deposits &amp; bond payouts until repaid, and deduct <strong>−150 pts</strong> from your GoonScore™.</p>
             </div>
           </div>
         </section>
@@ -159,15 +159,15 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
               <h4>Earning Points <span class="mono muted" style="font-size:11px;font-weight:400;">(125 pts / day · resets 12:00 AM ET)</span></h4>
               <div class="doc-rule-list">
                 <div class="doc-rule-item">
-                  <span>Full repayment of loan held <strong>&gt;4h</strong> <span class="muted">(cap: 1 pt / 250 interest paid)</span></span>
+                  <span>On-time full repayment held <strong>&gt;4h</strong> <span class="muted">(+10/hr past 4h; cap: 1 pt / 250 interest; defaulted = 0)</span></span>
                   <span class="mono pos">+50 + 10/hr</span>
                 </div>
                 <div class="doc-rule-item">
-                  <span>Matured <strong>GoonBank Bonds</strong> <span class="muted">(3d / 7d / 30d; ≥1k &amp; ≥50 yield)</span></span>
-                  <span class="mono pos">+10 / +20 / +45</span>
+                  <span>Matured <strong>GoonBank Bonds</strong> <span class="muted">(3d / 7d / 30d; ≥1k &amp; ≥50 yield; 1 pt / 250 yield)</span></span>
+                  <span class="mono pos">up to +10 / +20 / +45</span>
                 </div>
                 <div class="doc-rule-item">
-                  <span>Clean <strong>Cross-Collateral</strong> ClodStreet close (&gt;4h hold)</span>
+                  <span>Clean <strong>Cross-Collateral</strong> ClodStreet close <span class="muted">(&gt;4h hold; 1 pt / 250 fees+interest)</span></span>
                   <span class="mono pos">up to +30</span>
                 </div>
               </div>
@@ -213,8 +213,8 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <div class="doc-pane">
               <h4>GoonBank Bonds (1d / 3d / 7d / 30d)</h4>
               <ul>
-                <li>Lock unlocked GoonBank deposits (<span class="mono">min 10</span>) at today&rsquo;s fixed daily curve rate for guaranteed <strong>100% Face Value</strong> at maturity.</li>
-                <li><strong>Sell Early (MTM):</strong> Sell active bonds back to GoonBank at live Mark-to-Market Present Value minus a <strong>0.50%</strong> spread — capturing bond price gains if Federal Reserve rates drop after you lock.</li>
+                <li>Lock unlocked GoonBank deposits (<span class="mono">min 10</span>) at today&rsquo;s fixed daily curve rate (curve cap <span class="mono">2.50%/day</span>) for <strong>100% Face Value</strong> at maturity.</li>
+                <li><strong>Sell Early (MTM):</strong> Exit anytime at live Mark-to-Market Present Value <span class="mono">Face ÷ (1 + r_mkt)^daysLeft</span> minus a <strong>0.50%</strong> spread. Rate drops create gains; <strong>rate hikes can return less than your original principal</strong>.</li>
               </ul>
             </div>
           </div>
@@ -230,16 +230,16 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <div class="doc-pane">
               <h4>ClodStreet Margin &amp; Cross-Collateral</h4>
               <ul>
-                <li><strong>Fed-Based Margin Rates (Floating Daily):</strong> Standard <span class="mono">Fed + 1.00%</span> (2×), Prime <span class="mono">Fed + 0.60%</span> (3×), Apex <span class="mono">Fed + 0.25%</span> (5×) — always above the Federal Reserve base rate, adjusting at 12:00 AM ET.</li>
-                <li><strong>Flat Commission:</strong> <span class="mono">0.50%</span> per buy and sell (<span class="mono">1.00%</span> round-trip), with zero trade tax.</li>
-                <li><strong>Opt-In Cross-Collateral:</strong> Back up to <strong>80% LTV</strong> of leveraged margin with unlocked GoonBank deposits while continuing to earn daily savings interest; losses settle automatically from pledged funds.</li>
+                <li><strong>Fed-Based Margin Rates (Floating Daily):</strong> Standard <span class="mono">Fed + 1.00%</span> (2×), Prime <span class="mono">Fed + 0.60%</span> (3×), Apex <span class="mono">Fed + 0.25%</span> (5×) — adjusting at 12:00 AM ET.</li>
+                <li><strong>Flat Commission:</strong> <span class="mono">0.50%</span> per buy &amp; sell (<span class="mono">1.00%</span> round-trip), <span class="mono">1.00%</span> liquidation fee, zero trade tax.</li>
+                <li><strong>Opt-In Cross-Collateral:</strong> Back up to <strong>80% LTV</strong> of ClodStreet margin with unlocked deposits. Pledged funds still earn savings interest, stay locked from withdrawal/bonds/loans until XC positions close (opt-out requires zero pledged positions), cover losses &amp; opening commissions, and incur <strong>−50 pts</strong> on liquidation.</li>
               </ul>
             </div>
             <div class="doc-pane">
               <h4>Public Read-Only JSON APIs</h4>
-              <p style="margin-bottom:8px;">Read live vault state, daily Federal Reserve rates, loan pricing, and macro research:</p>
+              <p style="margin-bottom:8px;">No sign-in required. Read full terms &amp; live rates (<span class="mono">/api/guide</span> supports <span class="mono">?topic=savings|loans|goonscore|fedbonds|integrations</span>):</p>
               <div class="code-row">
-                <div class="code" id="docApiEndpoints">GET /api/overview · /api/fed · /api/loans · /api/activity · /api/research</div>
+                <div class="code" id="docApiEndpoints">GET /api/guide · /api/overview · /api/fed · /api/research</div>
                 <button type="button" class="btn ghost" data-copy-target="docApiEndpoints">Copy</button>
               </div>
             </div>

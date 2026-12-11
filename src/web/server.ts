@@ -8,6 +8,7 @@ import {
   type LoanRateContext,
 } from '../credit.js';
 import { BOND_EARLY_EXIT_SPREAD_BPS, BOND_MIN_PRINCIPAL } from '../bonds.js';
+import { buildGoonBankGuidePayload } from '../guide-data.js';
 import type { MacroTelemetrySnapshot } from '../macro.js';
 import {
   ClodClient,
@@ -983,6 +984,35 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           },
           isHead,
         );
+        return;
+      }
+
+      if (url.pathname === '/api/guide' && (method === 'GET' || isHead)) {
+        const now = new Date();
+        const vaultState = getNonBlockingVaultState(now);
+        const fedDecision = db.ensureFedDecisionForDate({
+          now,
+          liveVaultBalance: vaultState.vaultBalance,
+          poolUtilizationCap: config.loans.poolUtilizationCap,
+        });
+        const loanPool = db.getLoanPoolMetrics(
+          vaultState.vaultBalance,
+          config.loans.poolUtilizationCap,
+        );
+        const vaultDisplay =
+          vaultState.walletDisplay ??
+          `${config.bankWalletName}@${vaultState.accountUsername ?? config.bankClodOwner}`;
+        const topic = url.searchParams.get('topic') ?? url.searchParams.get('section');
+        const payload = buildGoonBankGuidePayload({
+          config,
+          vaultDisplay,
+          fedDecision,
+          utilizationPct: loanPool.utilizationPct,
+          now,
+          topic,
+        });
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        sendJson(res, 200, payload, isHead);
         return;
       }
 
