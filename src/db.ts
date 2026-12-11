@@ -1273,6 +1273,246 @@ export class GoonBankDB {
     });
   }
 
+  public insertInternalDeposit(params: {
+    clodOwner: string;
+    amount: number;
+    createdAt: string | number | Date;
+  }): boolean {
+    const units = toUnits(params.amount);
+    if (units <= 0) return false;
+    const createdAtIso = toIsoUtc(params.createdAt);
+
+    const result = this.sqlite
+      .prepare(
+        `INSERT INTO deposits (
+          clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at
+        ) VALUES (?, NULL, ?, ?, 'deposit', ?)`,
+      )
+      .run(params.clodOwner, units, units, createdAtIso);
+    return Number(result.changes) > 0;
+  }
+
+  public transferDepositsInternal(params: {
+    fromOwner: string;
+    toOwner: string;
+    amount: number;
+    fee: number;
+    feeRecipient: string;
+    order: WithdrawalOrder;
+    now?: Date;
+  }):
+    | { ok: true; garnishedAmount: number; creditedAmount: number }
+    | { ok: false; available: number; reason: string } {
+    const amountUnits = toUnits(params.amount);
+    const feeUnits = Math.max(0, toUnits(params.fee));
+    const totalUnits = amountUnits + feeUnits;
+    const nowDate = params.now ?? new Date();
+    const nowIso = nowDate.toISOString();
+
+    if (amountUnits <= 0) {
+      return { ok: false, available: 0, reason: 'Transfer amount must be greater than 0' };
+    }
+
+    return this.transaction(() => {
+      const recipRow = this.sqlite
+        .prepare(
+          `SELECT COALESCE(SUM(remaining_amount), 0) AS total
+           FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0`,
+        )
+        .get(params.toOwner) as { total: number };
+      if (Number(recipRow.total) <= 0) {
+        return {
+          ok: false,
+          available: 0,
+          reason: 'Recipient has no existing GoonBank deposits — send to their Clod wallet instead.',
+        };
+      }
+
+      const senderRow = this.sqlite
+        .prepare(
+          `SELECT COALESCE(SUM(remaining_amount), 0) AS total
+           FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0`,
+        )
+        .get(params.fromOwner) as { total: number };
+      const senderTotalUnits = Number(senderRow.total);
+
+      if (senderTotalUnits <= 0) {
+        return {
+          ok: false,
+          available: 0,
+          reason: 'You have no GoonBank deposits to send from.',
+        };
+      }
+
+      const senderLoan = this.sqlite
+        .prepare(
+          `SELECT status, collateral_required
+           FROM loans
+           WHERE clod_owner = ? AND status IN ('defaulted', 'active', 'pending')
+           ORDER BY CASE status WHEN 'defaulted' THEN 0 ELSE 1 END
+           LIMIT 1`,
+        )
+        .get(params.fromOwner) as { status: LoanStatus; collateral_required: number } | undefined;
+
+      if (senderLoan?.status === 'defaulted') {
+        return {
+          ok: false,
+          available: 0,
+          reason: 'Transfers from deposits are frozen due to an unpaid defaulted loan',
+        };
+      }
+
+      const collateralLockUnits = senderLoan ? Number(senderLoan.collateral_required) : 0;
+      const ccPledgeUnits = this.getCrossCollateralPledgedUnits(params.fromOwner);
+      const totalLockUnits = collateralLockUnits + ccPledgeUnits;
+      const withdrawableUnits = Math.max(0, senderTotalUnits - totalLockUnits);
+
+      if (withdrawableUnits < totalUnits) {
+        let reason = 'Insufficient funds';
+        if (senderTotalUnits >= totalUnits && totalLockUnits > 0) {
+          if (ccPledgeUnits > 0 && collateralLockUnits > 0) {
+            reason = `Insufficient unlocked balance (${fromUnits(collateralLockUnits)} loan collateral + ${fromUnits(ccPledgeUnits)} ClodStreet cross-collateral locked)`;
+          } else if (ccPledgeUnits > 0) {
+            reason = `Insufficient unlocked balance (${fromUnits(ccPledgeUnits)} pledged as ClodStreet cross-collateral)`;
+          } else {
+            reason = `Insufficient unlocked balance (${fromUnits(collateralLockUnits)} locked as loan collateral)`;
+          }
+        }
+        return { ok: false, available: fromUnits(withdrawableUnits), reason };
+      }
+
+      const orderClause = params.order === 'LIFO' ? 'created_at DESC, id DESC' : 'created_at ASC, id ASC';
+      const lots = this.sqlite
+        .prepare(
+          `SELECT id, remaining_amount
+           FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0
+           ORDER BY ${orderClause}`,
+        )
+        .all(params.fromOwner) as Array<{ id: number; remaining_amount: number }>;
+
+      let remainingToDeduct = totalUnits;
+      const updateStmt = this.sqlite.prepare(
+        'UPDATE deposits SET remaining_amount = remaining_amount - ? WHERE id = ?',
+      );
+
+      for (const lot of lots) {
+        if (remainingToDeduct <= 0) break;
+        const availableInLot = Number(lot.remaining_amount);
+        const take = Math.min(availableInLot, remainingToDeduct);
+        if (take > 0) {
+          updateStmt.run(take, lot.id);
+          remainingToDeduct -= take;
+        }
+      }
+
+      if (remainingToDeduct !== 0) {
+        throw new Error(
+          `Internal deposit transfer invariant violated for ${params.fromOwner}: undeducted remainder ${remainingToDeduct}`,
+        );
+      }
+
+      let garnishedUnits = 0;
+      let creditedUnits = amountUnits;
+
+      const recipDefaultedLoan = this.sqlite
+        .prepare(
+          `SELECT * FROM loans
+           WHERE clod_owner = ? AND status = 'defaulted'
+           ORDER BY id ASC
+           LIMIT 1`,
+        )
+        .get(params.toOwner) as RawLoanRow | undefined;
+
+      if (recipDefaultedLoan) {
+        const { updatedLoan } = this.accrueSingleLoanInternal(recipDefaultedLoan, nowDate);
+        const remPrincipal = Number(updatedLoan.remaining_principal);
+        const accInterest = Number(updatedLoan.accrued_interest);
+        const totalOwed = remPrincipal + accInterest;
+
+        if (totalOwed > 0) {
+          const applyUnits = Math.min(amountUnits, totalOwed);
+          const appliedInterestUnits = Math.min(applyUnits, accInterest);
+          const appliedPrincipalUnits = applyUnits - appliedInterestUnits;
+          const newAccInterest = accInterest - appliedInterestUnits;
+          const newRemPrincipal = remPrincipal - appliedPrincipalUnits;
+          const loanClosed = newAccInterest + newRemPrincipal === 0;
+
+          if (loanClosed) {
+            this.sqlite
+              .prepare(
+                `UPDATE loans
+                 SET accrued_interest = 0, remaining_principal = 0, interest_carry = 0,
+                     collateral_required = 0,
+                     status = 'repaid', closed_at = ?, last_interest_at = ?
+                 WHERE id = ?`,
+              )
+              .run(nowIso, nowIso, recipDefaultedLoan.id);
+          } else {
+            const nextCollateralUnits = this.computePostRepaymentCollateralUnits(
+              recipDefaultedLoan,
+              newRemPrincipal,
+              DEFAULT_LOAN_CONFIG,
+            );
+            this.sqlite
+              .prepare(
+                `UPDATE loans
+                 SET accrued_interest = ?, remaining_principal = ?, collateral_required = ?
+                 WHERE id = ?`,
+              )
+              .run(newAccInterest, newRemPrincipal, nextCollateralUnits, recipDefaultedLoan.id);
+          }
+
+          this.sqlite
+            .prepare(
+              `INSERT INTO loan_repayments (
+                loan_id, clod_entry_id, clod_owner, source, amount, applied_interest, applied_principal, created_at
+              ) VALUES (?, NULL, ?, 'garnishment', ?, ?, ?, ?)`,
+            )
+            .run(
+              recipDefaultedLoan.id,
+              params.toOwner,
+              applyUnits,
+              appliedInterestUnits,
+              appliedPrincipalUnits,
+              nowIso,
+            );
+
+          garnishedUnits = applyUnits;
+          creditedUnits = amountUnits - applyUnits;
+        }
+      }
+
+      if (creditedUnits > 0) {
+        this.sqlite
+          .prepare(
+            `INSERT INTO deposits (
+              clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at
+            ) VALUES (?, NULL, ?, ?, 'deposit', ?)`,
+          )
+          .run(params.toOwner, creditedUnits, creditedUnits, nowIso);
+      }
+
+      if (feeUnits > 0) {
+        this.sqlite
+          .prepare(
+            `INSERT INTO deposits (
+              clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at
+            ) VALUES (?, NULL, ?, ?, 'deposit', ?)`,
+          )
+          .run(params.feeRecipient, feeUnits, feeUnits, nowIso);
+      }
+
+      return {
+        ok: true,
+        garnishedAmount: fromUnits(garnishedUnits),
+        creditedAmount: fromUnits(creditedUnits),
+      };
+    });
+  }
+
   public insertTreasurySeedIfNew(params: {
     clodOwner: string;
     clodEntryId: string;

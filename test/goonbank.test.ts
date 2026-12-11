@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { GoonBankDB } from '../src/db.js';
 import { DEFAULT_LOAN_CONFIG, loadConfig } from '../src/config.js';
 import { buildGoonBankGuidePayload } from '../src/guide-data.js';
-import { computeGoonPayFee, executeGoonPaySend, setGoonPayFavorite } from '../src/goonpay.js';
+import {
+  computeGoonPayFee,
+  executeGoonPaySend,
+  getGoonPayDirectory,
+  setGoonPayFavorite,
+} from '../src/goonpay.js';
 import { computeGoonWorth } from '../src/goonworth.js';
 import { computeMacroSnapshot } from '../src/macro.js';
 import { computeFedDecision } from '../src/fed.js';
@@ -2382,6 +2387,10 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(html.includes('.account-subpage.active { display: flex !important;'));
     // Ensure setRoute deduplicates shared page IDs (so /fed and /research both activate #page-fed)
     assert.ok(html.includes('new Set(Object.values(ROUTES).map((r) => r.page))'));
+    assert.ok(!html.includes('Live · No double-counting'));
+    assert.ok(!html.includes('0-fee waiver active'));
+    assert.ok(html.includes('id="gpFromField"'));
+    assert.ok(html.includes('id="gpToField"'));
     const match = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(match);
     new Function(match[1]!);
@@ -2832,6 +2841,223 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         tCut,
       );
       assert.ok(bondEval.netBuybackPayout <= 10_000, `Expected <= principal within 24h, got ${bondEval.netBuybackPayout}`);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('supports GoonPay™ deposit/wallet routing, deposit eligibility checks, and race-free poller routing', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const cfg = loadConfig({ CLOD_API_TOKEN: 'test-token', BANK_CLOD_OWNER: 'Champion' });
+      const authCrypto = new AuthCrypto(Buffer.alloc(32, 9));
+      const t0 = new Date('2026-07-10T12:00:00.000Z');
+
+      // Seed balances: alice has 600,000 in deposits (0-fee waiver active), bob has 10,000 in deposits, charlie has 0 deposits
+      db.insertDepositIfNew({ clodOwner: 'alice', clodEntryId: 'gp-dep-alice', amount: 600_000, createdAt: t0 });
+      db.insertDepositIfNew({ clodOwner: 'bob', clodEntryId: 'gp-dep-bob', amount: 10_000, createdAt: t0 });
+      db.upsertKnownOwners(
+        [
+          { clodOwner: 'alice', displayName: 'Alice', walletBalance: 50_000 },
+          { clodOwner: 'bob', displayName: 'Bob', walletBalance: 5_000 },
+          { clodOwner: 'charlie', displayName: 'Charlie', walletBalance: 5_000 },
+        ],
+        t0,
+      );
+
+      // Directory accurately flags hasGoonBankDeposits
+      const dir = getGoonPayDirectory({
+        sqlite: db.sqlite,
+        knownOwners: db.getKnownOwnersMap(),
+        wallets: [
+          { owner: 'alice', name: 'wallet', balance: 50_000 },
+          { owner: 'bob', name: 'wallet', balance: 5_000 },
+          { owner: 'charlie', name: 'wallet', balance: 5_000 },
+        ],
+        selfId: 'alice',
+        treasuryOwners: [],
+      });
+      assert.equal(dir.find((d) => d.discordId === 'bob')?.hasGoonBankDeposits, true);
+      assert.equal(dir.find((d) => d.discordId === 'charlie')?.hasGoonBankDeposits, false);
+
+      // 1. deposit -> deposit: charlie has 0 deposits => rejected!
+      const rejNoRecipDep = await executeGoonPaySend({
+        db,
+        clod: null,
+        authCrypto,
+        config: cfg,
+        senderId: 'alice',
+        recipientId: 'charlie',
+        amount: 1_000,
+        fromSource: 'deposit',
+        toSource: 'deposit',
+        now: t0,
+        logger: silentLogger,
+      });
+      assert.equal(rejNoRecipDep.ok, false);
+      assert.equal(rejNoRecipDep.status, 422);
+
+      // 2. deposit -> deposit (alice -> bob, 25,000 CC): works WITHOUT Clod token or Clod client!
+      const depToDep = await executeGoonPaySend({
+        db,
+        clod: null,
+        authCrypto,
+        config: cfg,
+        senderId: 'alice',
+        recipientId: 'bob',
+        amount: 25_000,
+        note: 'book split',
+        fromSource: 'deposit',
+        toSource: 'deposit',
+        now: t0,
+        logger: silentLogger,
+      });
+      assert.equal(depToDep.ok, true);
+      if (depToDep.ok) {
+        assert.equal(depToDep.fromSource, 'deposit');
+        assert.equal(depToDep.toSource, 'deposit');
+        assert.equal(depToDep.transferEntryId, null);
+        assert.equal(depToDep.fee, 0);
+        assert.equal(db.getBalanceBreakdown('alice', t0).total, 575_000);
+        assert.equal(db.getBalanceBreakdown('bob', t0).total, 35_000);
+      }
+
+      // 3. deposit -> wallet (bob -> charlie, 5,000 CC): bank vault pays charlie's wallet without bob having a Clod token; fee (1,010) goes to Champion!
+      const bankSends: Array<{ toOwner: string; toWallet: string; amount: number; memo?: string }> = [];
+      let seq = 900;
+      const bankClod = createMockClod({
+        async send(p) {
+          bankSends.push({ toOwner: p.to.owner, toWallet: p.to.name, amount: p.amount, memo: p.memo });
+          return { ok: true, entry: { id: ++seq } };
+        },
+      });
+      const depToWallet = await executeGoonPaySend({
+        db,
+        clod: bankClod,
+        authCrypto,
+        config: cfg,
+        senderId: 'bob',
+        senderUsername: 'Bob',
+        recipientId: 'charlie',
+        amount: 5_000,
+        note: 'payout',
+        fromSource: 'deposit',
+        toSource: 'wallet',
+        now: t0,
+        logger: silentLogger,
+      });
+      assert.equal(depToWallet.ok, true);
+      if (depToWallet.ok) {
+        assert.equal(depToWallet.fromSource, 'deposit');
+        assert.equal(depToWallet.toSource, 'wallet');
+        assert.equal(depToWallet.fee, 1_010); // 1,000 + 0.2% of 5,000
+        assert.equal(bankSends.length, 1);
+        assert.equal(bankSends[0]!.toOwner, 'charlie');
+        assert.equal(bankSends[0]!.toWallet, 'wallet');
+        assert.equal(bankSends[0]!.amount, 5_000);
+        // Bob had 35,000, sent 5,000 + 1,010 fee = 28,990 left
+        assert.equal(db.getBalanceBreakdown('bob', t0).total, 28_990);
+        assert.equal(db.getBalanceBreakdown('Champion', t0).total, 1_010);
+      }
+
+      // 4. deposit -> wallet refunds on non-transient Clod error
+      const failClod = createMockClod({
+        async send() {
+          throw new ClodApiError('Insufficient vault balance', 422);
+        },
+      });
+      const depToWalletFail = await executeGoonPaySend({
+        db,
+        clod: failClod,
+        authCrypto,
+        config: cfg,
+        senderId: 'bob',
+        recipientId: 'charlie',
+        amount: 1_000,
+        fromSource: 'deposit',
+        toSource: 'wallet',
+        now: t0,
+        logger: silentLogger,
+      });
+      assert.equal(depToWalletFail.ok, false);
+      assert.equal(db.getBalanceBreakdown('bob', t0).total, 28_990); // Refunded!
+
+      // 5. wallet -> deposit (alice -> bob, 2,000 CC): sends to goonbank@Champion with [for:bob], credits bob immediately, and poller does not double-credit!
+      db.saveEncryptedClodToken('alice', authCrypto.encryptSecret('alice-tok'), 'Alice');
+      const userSends: Array<{ toOwner: string; toWallet: string; amount: number; memo?: string }> = [];
+      const userClod = createMockClod({
+        async getWallets() {
+          return [
+            { owner: 'alice', name: 'wallet', balance: 50_000 },
+            { owner: 'bob', name: 'wallet', balance: 5_000 },
+          ];
+        },
+        async send(p) {
+          userSends.push({ toOwner: p.to.owner, toWallet: p.to.name, amount: p.amount, memo: p.memo });
+          return { ok: true, entry: { id: 1201 }, from_balance: 48_000 };
+        },
+      });
+      const walletToDep = await executeGoonPaySend({
+        db,
+        clod: bankClod,
+        authCrypto,
+        config: cfg,
+        senderId: 'alice',
+        recipientId: 'bob',
+        amount: 2_000,
+        note: 'save',
+        fromSource: 'wallet',
+        toSource: 'deposit',
+        createUserClod: () => userClod,
+        now: t0,
+        logger: silentLogger,
+      });
+      assert.equal(walletToDep.ok, true);
+      if (walletToDep.ok) {
+        assert.equal(walletToDep.fromSource, 'wallet');
+        assert.equal(walletToDep.toSource, 'deposit');
+        assert.equal(walletToDep.transferEntryId, '1201');
+        assert.equal(userSends[0]!.toOwner, 'Champion');
+        assert.equal(userSends[0]!.toWallet, 'goonbank');
+        assert.ok(userSends[0]!.memo?.includes('[for:bob]'));
+        assert.equal(db.getBalanceBreakdown('bob', t0).total, 30_990);
+      }
+
+      // 6. Deposit poller routes GoonPay [for:bob] and GoonPay fee without double-crediting existing entries
+      const pollerClod = createMockClod({
+        async getEntries() {
+          return [
+            {
+              id: 1201, // already ingested by walletToDep
+              from: 'wallet@alice',
+              to: 'goonbank@Champion',
+              amount: 2_000,
+              memo: 'GoonPay: save [for:bob]',
+              ts: t0.toISOString(),
+            },
+            {
+              id: 1202, // new unseen entry routed via [for:bob]
+              from: 'wallet@alice',
+              to: 'goonbank@Champion',
+              amount: 500,
+              memo: 'GoonPay [for:bob]',
+              ts: t0.toISOString(),
+            },
+            {
+              id: 1203, // new unseen GoonPay fee routed to Champion
+              from: 'wallet@charlie',
+              to: 'goonbank@Champion',
+              amount: 1_005,
+              memo: 'GoonPay fee',
+              ts: t0.toISOString(),
+            },
+          ];
+        },
+      });
+      await pollDepositsOnce({ db, clod: pollerClod, config: cfg, now: t0, logger: silentLogger });
+      assert.equal(db.getBalanceBreakdown('bob', t0).total, 31_490); // 30,990 + 500 (1201 was not double-counted)
+      assert.equal(db.getBalanceBreakdown('Champion', t0).total, 2_015); // 1,010 + 1,005
+      assert.equal(db.getBalanceBreakdown('charlie', t0).total, 0);
     } finally {
       db.close();
     }

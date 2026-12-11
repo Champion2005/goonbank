@@ -1,5 +1,6 @@
+import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import type { AppConfig } from './config.js';
+import type { AppConfig, WithdrawalOrder } from './config.js';
 import {
   ClodClient,
   isTransientClodError,
@@ -30,16 +31,21 @@ export interface GoonPayFeeQuote {
   feeRatePct: number;
 }
 
+export type GoonPayChannel = 'wallet' | 'deposit';
+
 export interface GoonPayDirectoryEntry {
   discordId: string;
   username: string;
   isFavorite: boolean;
   lastSentAt: string | null;
+  hasGoonBankDeposits: boolean;
 }
 
 export interface GoonPayTransferRecord {
   id: number;
   direction: 'sent' | 'received';
+  fromSource: GoonPayChannel;
+  toSource: GoonPayChannel;
   senderId: string;
   senderName: string;
   recipientId: string;
@@ -58,6 +64,8 @@ export interface GoonPayTransferRecord {
 export interface GoonPayOverviewPayload {
   walletBalance: number | null;
   goonBankDeposits: number;
+  withdrawableDeposits: number;
+  hasGoonBankDeposits: boolean;
   feeWaived: boolean;
   feeWaiverThreshold: number;
   flatFee: number;
@@ -77,15 +85,19 @@ export type GoonPaySendResult =
   | {
       ok: true;
       status: 200;
+      fromSource: GoonPayChannel;
+      toSource: GoonPayChannel;
       amount: number;
       fee: number;
       feeWaived: boolean;
       totalDebited: number;
-      transferEntryId: string;
+      transferEntryId: string | null;
       feeEntryId: string | null;
       recipientId: string;
       recipientName: string;
       newWalletBalance: number | null;
+      newGoonBankDeposits: number;
+      newWithdrawableDeposits: number;
       feeWarning?: string;
     }
   | { ok: false; status: number; error: string };
@@ -111,6 +123,8 @@ export function initGoonPayTables(sqlite: DatabaseSync): void {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       sender_id TEXT NOT NULL,
       recipient_id TEXT NOT NULL,
+      from_source TEXT NOT NULL DEFAULT 'wallet',
+      to_source TEXT NOT NULL DEFAULT 'wallet',
       amount INTEGER NOT NULL,
       fee INTEGER NOT NULL,
       fee_waived INTEGER NOT NULL DEFAULT 0,
@@ -126,6 +140,17 @@ export function initGoonPayTables(sqlite: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_goonpay_transfers_recipient_created
       ON goonpay_transfers (recipient_id, created_at DESC);
   `);
+
+  const transferCols = sqlite.prepare('PRAGMA table_info(goonpay_transfers)').all() as Array<{
+    name: string;
+  }>;
+  if (!transferCols.some((c) => c.name === 'from_source')) {
+    sqlite.exec(`ALTER TABLE goonpay_transfers ADD COLUMN from_source TEXT NOT NULL DEFAULT 'wallet';`);
+  }
+  if (!transferCols.some((c) => c.name === 'to_source')) {
+    sqlite.exec(`ALTER TABLE goonpay_transfers ADD COLUMN to_source TEXT NOT NULL DEFAULT 'wallet';`);
+  }
+
   initializedDbs.add(sqlite);
 }
 
@@ -248,6 +273,28 @@ export function getGoonPayDirectory(params: {
     }
   }
 
+  const depositorRows = sqlite
+    .prepare(
+      `SELECT clod_owner
+       FROM deposits
+       WHERE remaining_amount > 0
+       GROUP BY clod_owner
+       HAVING SUM(remaining_amount) > 0`,
+    )
+    .all() as Array<{ clod_owner: string }>;
+  const depositorSet = new Set(depositorRows.map((r) => r.clod_owner.trim().toLowerCase()));
+
+  for (const r of depositorRows) {
+    const trimmedOwner = r.clod_owner.trim();
+    if (!trimmedOwner) continue;
+    const ownerLower = trimmedOwner.toLowerCase();
+    if (ownerLower === selfLower || excludedLower.has(ownerLower)) continue;
+    if (!candidates.has(ownerLower)) {
+      const username = cleanDisplayUsername(knownOwners.get(trimmedOwner), trimmedOwner);
+      candidates.set(ownerLower, { discordId: trimmedOwner, username });
+    }
+  }
+
   const entries: GoonPayDirectoryEntry[] = [];
   for (const [ownerLower, item] of candidates.entries()) {
     entries.push({
@@ -255,6 +302,7 @@ export function getGoonPayDirectory(params: {
       username: item.username,
       isFavorite: favoriteSet.has(ownerLower),
       lastSentAt: lastSentMap.get(ownerLower) ?? null,
+      hasGoonBankDeposits: depositorSet.has(ownerLower),
     });
   }
 
@@ -283,7 +331,7 @@ export function getRecentGoonPayTransfers(params: {
   const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
   const rows = sqlite
     .prepare(
-      `SELECT id, sender_id, recipient_id, amount, fee, fee_waived,
+      `SELECT id, sender_id, recipient_id, from_source, to_source, amount, fee, fee_waived,
               transfer_entry_id, fee_entry_id, memo, created_at
        FROM goonpay_transfers
        WHERE sender_id = ? OR recipient_id = ?
@@ -294,6 +342,8 @@ export function getRecentGoonPayTransfers(params: {
     id: number;
     sender_id: string;
     recipient_id: string;
+    from_source: string | null;
+    to_source: string | null;
     amount: number;
     fee: number;
     fee_waived: number;
@@ -308,9 +358,13 @@ export function getRecentGoonPayTransfers(params: {
     const isSent = r.sender_id.toLowerCase() === ownerLower;
     const senderName = cleanDisplayUsername(knownOwners.get(r.sender_id), r.sender_id);
     const recipientName = cleanDisplayUsername(knownOwners.get(r.recipient_id), r.recipient_id);
+    const fromSource: GoonPayChannel = r.from_source === 'deposit' ? 'deposit' : 'wallet';
+    const toSource: GoonPayChannel = r.to_source === 'deposit' ? 'deposit' : 'wallet';
     return {
       id: Number(r.id),
       direction: isSent ? 'sent' : 'received',
+      fromSource,
+      toSource,
       senderId: r.sender_id,
       senderName,
       recipientId: r.recipient_id,
@@ -432,6 +486,8 @@ export async function getGoonPayOverview(params: {
   return {
     walletBalance,
     goonBankDeposits,
+    withdrawableDeposits: breakdown.withdrawable,
+    hasGoonBankDeposits: toUnits(goonBankDeposits) > 0,
     feeWaived,
     feeWaiverThreshold: GOONPAY_FEE_WAIVER_THRESHOLD,
     flatFee: GOONPAY_FLAT_FEE,
@@ -448,12 +504,16 @@ export async function executeGoonPaySend(params: {
   db: GoonBankDB;
   clod: ClodClientLike | null;
   authCrypto: AuthCrypto;
-  config: Pick<AppConfig, 'clodApiBaseUrl' | 'bankClodOwner' | 'bankWalletName'>;
+  config: Pick<AppConfig, 'clodApiBaseUrl' | 'bankClodOwner' | 'bankWalletName'> & {
+    withdrawalOrder?: WithdrawalOrder;
+  };
   senderId: string;
   senderUsername?: string | null;
   recipientId: string;
   amount: number;
   note?: string | null;
+  fromSource?: GoonPayChannel;
+  toSource?: GoonPayChannel;
   createUserClod?: (token: string) => ClodClientLike;
   now?: Date;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
@@ -465,11 +525,20 @@ export async function executeGoonPaySend(params: {
     config,
     senderId,
     senderUsername = null,
+    fromSource = 'wallet',
+    toSource = 'wallet',
     createUserClod = (token) => new ClodClient({ baseUrl: config.clodApiBaseUrl, token }),
     now = new Date(),
     logger = console,
   } = params;
   ensureGoonPayTables(db.sqlite);
+
+  if (fromSource !== 'wallet' && fromSource !== 'deposit') {
+    return { ok: false, status: 400, error: 'Invalid send source' };
+  }
+  if (toSource !== 'wallet' && toSource !== 'deposit') {
+    return { ok: false, status: 400, error: 'Invalid delivery destination' };
+  }
 
   const trimmedSender = senderId.trim();
   const trimmedRecipient = typeof params.recipientId === 'string' ? params.recipientId.trim() : '';
@@ -485,30 +554,46 @@ export async function executeGoonPaySend(params: {
     return { ok: false, status: 400, error: 'Enter a valid transfer amount greater than 0' };
   }
 
-  const storedToken = db.getEncryptedClodToken(trimmedSender);
-  if (!storedToken) {
-    return {
-      ok: false,
-      status: 400,
-      error: 'Save your personal Clod API token in My Account → Wallet first to use GoonPay™',
-    };
-  }
-  const decryptedToken = authCrypto.decryptSecret(storedToken.encryptedToken);
-  if (!decryptedToken) {
-    return {
-      ok: false,
-      status: 500,
-      error: 'Saved Clod token could not be decrypted — please re-save your token in Wallet',
-    };
+  const needsToken = fromSource === 'wallet';
+  const needsClod = fromSource === 'wallet' || toSource === 'wallet';
+
+  let decryptedToken = '';
+  if (needsToken) {
+    const storedToken = db.getEncryptedClodToken(trimmedSender);
+    if (!storedToken) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Save your personal Clod API token in My Account → Wallet first to send from your Clod wallet',
+      };
+    }
+    const dec = authCrypto.decryptSecret(storedToken.encryptedToken);
+    if (!dec) {
+      return {
+        ok: false,
+        status: 500,
+        error: 'Saved Clod token could not be decrypted — please re-save your token in Wallet',
+      };
+    }
+    decryptedToken = dec;
   }
 
-  const clodHealth = clod?.getHealth?.();
-  if (clodHealth && clodHealth.circuitState !== 'closed') {
-    return {
-      ok: false,
-      status: 503,
-      error: 'Clod API is currently offline — try your GoonPay™ transfer again once Clod recovers.',
-    };
+  if (needsClod) {
+    if (toSource === 'wallet' && fromSource === 'deposit' && !clod) {
+      return {
+        ok: false,
+        status: 503,
+        error: 'Bank Clod API is not configured — try delivering to GoonBank Deposits instead.',
+      };
+    }
+    const clodHealth = clod?.getHealth?.();
+    if (clodHealth && clodHealth.circuitState !== 'closed') {
+      return {
+        ok: false,
+        status: 503,
+        error: 'Clod API is currently offline — try your GoonPay™ transfer again once Clod recovers.',
+      };
+    }
   }
 
   const senderLockKey = trimmedSender.toLowerCase();
@@ -524,7 +609,208 @@ export async function executeGoonPaySend(params: {
   try {
     const breakdown = db.getBalanceBreakdown(trimmedSender, now);
     const quote = computeGoonPayFee(rawAmount, breakdown.total);
+    const knownOwners = db.getKnownOwnersMap();
 
+    // Enforce recipient deposit eligibility before moving any funds.
+    if (toSource === 'deposit') {
+      const recipBreakdown = db.getBalanceBreakdown(trimmedRecipient, now);
+      if (toUnits(recipBreakdown.total) <= 0) {
+        return {
+          ok: false,
+          status: 422,
+          error: 'Recipient has no existing GoonBank deposits — send to their Clod wallet instead.',
+        };
+      }
+    }
+
+    // Enforce sender deposit eligibility before moving any funds.
+    if (fromSource === 'deposit') {
+      if (toUnits(breakdown.total) <= 0) {
+        return {
+          ok: false,
+          status: 422,
+          error: 'You have no GoonBank deposits to send from.',
+        };
+      }
+      if (toUnits(breakdown.withdrawable) < quote.totalUnits) {
+        const needMsg = quote.feeWaived
+          ? `${formatClod(quote.totalUnits)} CC`
+          : `${formatClod(quote.totalUnits)} CC (${formatClod(quote.amountUnits)} + ${formatClod(quote.feeUnits)} fee)`;
+        return {
+          ok: false,
+          status: 422,
+          error: `Insufficient withdrawable GoonBank deposits: need ${needMsg}, have ${formatClod(toUnits(breakdown.withdrawable))} CC.`,
+        };
+      }
+    }
+
+    const cleanNote =
+      typeof params.note === 'string'
+        ? params.note.trim().replace(/\s+/g, ' ').slice(0, GOONPAY_MAX_NOTE_LENGTH)
+        : '';
+    const withdrawalOrder = config.withdrawalOrder ?? 'LIFO';
+    const createdAtIso = now.toISOString();
+
+    // Route 1: GoonBank Deposits -> GoonBank Deposits (instant internal book transfer)
+    if (fromSource === 'deposit' && toSource === 'deposit') {
+      const transferRes = db.transferDepositsInternal({
+        fromOwner: trimmedSender,
+        toOwner: trimmedRecipient,
+        amount: quote.amount,
+        fee: quote.fee,
+        feeRecipient: config.bankClodOwner,
+        order: withdrawalOrder,
+        now,
+      });
+      if (!transferRes.ok) {
+        return { ok: false, status: 422, error: transferRes.reason };
+      }
+
+      const recipientName = cleanDisplayUsername(knownOwners.get(trimmedRecipient), trimmedRecipient);
+      db.sqlite
+        .prepare(
+          `INSERT INTO goonpay_transfers (
+            sender_id, recipient_id, from_source, to_source, amount, fee, fee_waived,
+            transfer_entry_id, fee_entry_id, memo, created_at
+          ) VALUES (?, ?, 'deposit', 'deposit', ?, ?, ?, NULL, NULL, ?, ?)`,
+        )
+        .run(
+          trimmedSender,
+          trimmedRecipient,
+          quote.amountUnits,
+          quote.feeUnits,
+          quote.feeWaived ? 1 : 0,
+          cleanNote || null,
+          createdAtIso,
+        );
+
+      const updatedSender = db.getBalanceBreakdown(trimmedSender, now);
+      const totalDebited = fromUnits(quote.amountUnits + quote.feeUnits);
+      logger.info(
+        `[goonpay] Sent ${quote.amount} CC (${trimmedSender} [deposit] -> ${trimmedRecipient} [deposit]) fee=${quote.fee} waived=${quote.feeWaived}`,
+      );
+
+      return {
+        ok: true,
+        status: 200,
+        fromSource: 'deposit',
+        toSource: 'deposit',
+        amount: quote.amount,
+        fee: quote.fee,
+        feeWaived: quote.feeWaived,
+        totalDebited,
+        transferEntryId: null,
+        feeEntryId: null,
+        recipientId: trimmedRecipient,
+        recipientName,
+        newWalletBalance: null,
+        newGoonBankDeposits: updatedSender.total,
+        newWithdrawableDeposits: updatedSender.withdrawable,
+      };
+    }
+
+    // Route 2: GoonBank Deposits -> Clod Wallet (bank vault disburses to recipient wallet)
+    if (fromSource === 'deposit' && toSource === 'wallet') {
+      if (!clod) {
+        return { ok: false, status: 503, error: 'Bank Clod API is not configured' };
+      }
+      const reqId = `gp-wdr-${crypto.randomUUID()}`;
+      const reservation = db.reserveWithdrawal({
+        clodRequestId: reqId,
+        clodOwner: trimmedSender,
+        amount: quote.total,
+        order: withdrawalOrder,
+        createdAt: now,
+      });
+      if (reservation.action !== 'reserved') {
+        const msg =
+          reservation.action === 'rejected'
+            ? `${reservation.reason} (available: ${reservation.available})`
+            : 'Duplicate transfer request';
+        return { ok: false, status: 422, error: msg };
+      }
+
+      const senderLabel = cleanDisplayUsername(
+        knownOwners.get(trimmedSender) ?? senderUsername,
+        trimmedSender,
+      );
+      const memo = cleanNote ? `GoonPay from ${senderLabel}: ${cleanNote}` : `GoonPay from ${senderLabel}`;
+
+      let transferEntryId: string;
+      try {
+        const transfer1 = await clod.send({
+          from: { name: config.bankWalletName, owner: config.bankClodOwner },
+          to: { name: 'wallet', owner: trimmedRecipient },
+          amount: quote.amount,
+          memo,
+        });
+        transferEntryId = extractClodEntryId(transfer1.entry);
+      } catch (error) {
+        if (!isTransientClodError(error)) {
+          db.refundPendingWithdrawal(reqId, reservation.deductedLots);
+        }
+        const status = isTransientClodError(error) ? 503 : 422;
+        return {
+          ok: false,
+          status,
+          error: `GoonPay™ transfer failed: ${error instanceof Error ? error.message : String(error)}`,
+        };
+      }
+
+      db.markWithdrawalCompleted(reqId, transferEntryId);
+      if (quote.feeUnits > 0) {
+        db.insertInternalDeposit({
+          clodOwner: config.bankClodOwner,
+          amount: quote.fee,
+          createdAt: now,
+        });
+      }
+
+      const recipientName = cleanDisplayUsername(knownOwners.get(trimmedRecipient), trimmedRecipient);
+      db.sqlite
+        .prepare(
+          `INSERT INTO goonpay_transfers (
+            sender_id, recipient_id, from_source, to_source, amount, fee, fee_waived,
+            transfer_entry_id, fee_entry_id, memo, created_at
+          ) VALUES (?, ?, 'deposit', 'wallet', ?, ?, ?, ?, NULL, ?, ?)`,
+        )
+        .run(
+          trimmedSender,
+          trimmedRecipient,
+          quote.amountUnits,
+          quote.feeUnits,
+          quote.feeWaived ? 1 : 0,
+          transferEntryId,
+          cleanNote || null,
+          createdAtIso,
+        );
+
+      const updatedSender = db.getBalanceBreakdown(trimmedSender, now);
+      const totalDebited = fromUnits(quote.amountUnits + quote.feeUnits);
+      logger.info(
+        `[goonpay] Sent ${quote.amount} CC (${trimmedSender} [deposit] -> ${trimmedRecipient} [wallet]) fee=${quote.fee} waived=${quote.feeWaived} entry=${transferEntryId}`,
+      );
+
+      return {
+        ok: true,
+        status: 200,
+        fromSource: 'deposit',
+        toSource: 'wallet',
+        amount: quote.amount,
+        fee: quote.fee,
+        feeWaived: quote.feeWaived,
+        totalDebited,
+        transferEntryId,
+        feeEntryId: null,
+        recipientId: trimmedRecipient,
+        recipientName,
+        newWalletBalance: null,
+        newGoonBankDeposits: updatedSender.total,
+        newWithdrawableDeposits: updatedSender.withdrawable,
+      };
+    }
+
+    // Routes 3 & 4: From Clod Wallet -> Clod Wallet or GoonBank Deposits
     const userClod = createUserClod(decryptedToken);
 
     let wallets: ClodWallet[];
@@ -562,7 +848,6 @@ export async function executeGoonPaySend(params: {
       };
     }
 
-    const knownOwners = db.getKnownOwnersMap();
     const recipientWallet = wallets.find(
       (w) =>
         (w.owner ?? '').trim().toLowerCase() === trimmedRecipient.toLowerCase() &&
@@ -573,24 +858,40 @@ export async function executeGoonPaySend(params: {
       trimmedRecipient,
     );
 
-    const cleanNote =
-      typeof params.note === 'string'
-        ? params.note.trim().replace(/\s+/g, ' ').slice(0, GOONPAY_MAX_NOTE_LENGTH)
-        : '';
-    const transferMemo = cleanNote ? `GoonPay: ${cleanNote}` : 'GoonPay';
+    const transferTarget =
+      toSource === 'deposit'
+        ? { name: config.bankWalletName, owner: config.bankClodOwner }
+        : { name: 'wallet', owner: trimmedRecipient };
+    const transferMemo =
+      toSource === 'deposit'
+        ? cleanNote
+          ? `GoonPay: ${cleanNote} [for:${trimmedRecipient}]`
+          : `GoonPay [for:${trimmedRecipient}]`
+        : cleanNote
+          ? `GoonPay: ${cleanNote}`
+          : 'GoonPay';
 
     let transferEntryId: string;
     let latestFromBalance: number | null = null;
     try {
       const transfer1 = await userClod.send({
         from: { name: 'wallet', owner: trimmedSender },
-        to: { name: 'wallet', owner: trimmedRecipient },
+        to: transferTarget,
         amount: quote.amount,
         memo: transferMemo,
       });
       transferEntryId = extractClodEntryId(transfer1.entry);
       if (typeof transfer1.from_balance === 'number' && Number.isFinite(transfer1.from_balance)) {
         latestFromBalance = fromUnits(toUnits(transfer1.from_balance));
+      }
+      if (toSource === 'deposit') {
+        db.ingestIncomingTransfer({
+          clodOwner: trimmedRecipient,
+          clodEntryId: transferEntryId,
+          amount: quote.amount,
+          isRepaymentMemo: false,
+          createdAt: now,
+        });
       }
     } catch (error) {
       const status = isTransientClodError(error) ? 503 : 422;
@@ -635,17 +936,17 @@ export async function executeGoonPaySend(params: {
       }
     }
 
-    const createdAtIso = now.toISOString();
     db.sqlite
       .prepare(
         `INSERT INTO goonpay_transfers (
-          sender_id, recipient_id, amount, fee, fee_waived,
+          sender_id, recipient_id, from_source, to_source, amount, fee, fee_waived,
           transfer_entry_id, fee_entry_id, memo, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, 'wallet', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         trimmedSender,
         trimmedRecipient,
+        toSource,
         quote.amountUnits,
         collectedFeeUnits,
         quote.feeWaived ? 1 : 0,
@@ -666,16 +967,19 @@ export async function executeGoonPaySend(params: {
       );
     }
 
+    const updatedSender = db.getBalanceBreakdown(trimmedSender, now);
     const actualFee = fromUnits(collectedFeeUnits);
     const totalDebited = fromUnits(quote.amountUnits + collectedFeeUnits);
 
     logger.info(
-      `[goonpay] Sent ${quote.amount} CC (${trimmedSender} -> ${trimmedRecipient}) fee=${actualFee} waived=${quote.feeWaived} entry=${transferEntryId} feeEntry=${feeEntryId ?? 'none'}`,
+      `[goonpay] Sent ${quote.amount} CC (${trimmedSender} [wallet] -> ${trimmedRecipient} [${toSource}]) fee=${actualFee} waived=${quote.feeWaived} entry=${transferEntryId} feeEntry=${feeEntryId ?? 'none'}`,
     );
 
     return {
       ok: true,
       status: 200,
+      fromSource: 'wallet',
+      toSource,
       amount: quote.amount,
       fee: actualFee,
       feeWaived: quote.feeWaived,
@@ -685,6 +989,8 @@ export async function executeGoonPaySend(params: {
       recipientId: trimmedRecipient,
       recipientName,
       newWalletBalance: latestFromBalance,
+      newGoonBankDeposits: updatedSender.total,
+      newWithdrawableDeposits: updatedSender.withdrawable,
       ...(feeWarning ? { feeWarning } : {}),
     };
   } finally {

@@ -121,16 +121,17 @@ export const GOONWORTH_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONWORTH (/account/w
             text-align: center;
           }
           #sub-goonworth .gw-alloc-body {
-            display: grid;
-            grid-template-columns: 184px minmax(0, 1fr);
-            gap: 18px;
+            display: flex;
+            flex-direction: column;
             align-items: center;
+            gap: 18px;
           }
           #sub-goonworth .gw-donut-wrap {
             position: relative;
-            width: 184px;
-            height: 184px;
-            margin: 0 auto;
+            width: min(86%, 340px);
+            height: auto;
+            aspect-ratio: 1 / 1;
+            margin: 4px auto 0;
           }
           #sub-goonworth .gw-donut-svg {
             width: 100%;
@@ -150,19 +151,19 @@ export const GOONWORTH_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONWORTH (/account/w
             justify-content: center;
             pointer-events: none;
             text-align: center;
-            padding: 20px;
+            padding: 24px;
           }
           #sub-goonworth .gw-donut-center-k {
             font-family: var(--font-mono);
-            font-size: 10px;
+            font-size: 10.5px;
             letter-spacing: 0.08em;
             text-transform: uppercase;
             color: var(--text-2);
-            margin-bottom: 3px;
+            margin-bottom: 4px;
           }
           #sub-goonworth .gw-donut-center-v {
             font-family: var(--font-mono);
-            font-size: 1rem;
+            font-size: 1.2rem;
             font-weight: 600;
             color: var(--text-0);
             font-variant-numeric: tabular-nums;
@@ -170,11 +171,12 @@ export const GOONWORTH_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONWORTH (/account/w
           }
           #sub-goonworth .gw-donut-center-p {
             font-family: var(--font-mono);
-            font-size: 11px;
+            font-size: 11.5px;
             color: var(--text-1);
-            margin-top: 2px;
+            margin-top: 3px;
           }
           #sub-goonworth .gw-legend {
+            width: 100%;
             display: flex;
             flex-direction: column;
             gap: 7px;
@@ -273,11 +275,6 @@ export const GOONWORTH_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONWORTH (/account/w
             padding-top: 12px;
             font-weight: 600;
           }
-          @media (max-width: 920px) {
-            #sub-goonworth .gw-alloc-body {
-              grid-template-columns: 1fr;
-            }
-          }
         </style>
 
         <!-- HERO NET WORTH CARD -->
@@ -330,7 +327,7 @@ export const GOONWORTH_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONWORTH (/account/w
           <section class="card">
             <div class="section-head">
               <h3 class="section-title">Asset Allocation</h3>
-              <span class="mono muted" id="gwAllocMeta" style="font-size:11.5px;">4 sources</span>
+              <span class="mono muted" id="gwAllocMeta" style="font-size:11.5px;"></span>
             </div>
             <div class="gw-alloc-body">
               <div class="gw-donut-wrap">
@@ -351,7 +348,6 @@ export const GOONWORTH_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONWORTH (/account/w
           <section class="card">
             <div class="section-head">
               <h3 class="section-title">Balance Sheet</h3>
-              <span class="mono muted" id="gwBalanceMeta" style="font-size:11.5px;">Live · No double-counting</span>
             </div>
             <div class="table-wrap">
               <table class="gw-bs-table">
@@ -415,12 +411,15 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
       return '0';
     }
 
-    function gwFmtTimeTick(ms, range) {
+    function gwFmtTimeTick(ms, spanMs, sameUtcDay, sameUtcYear) {
       const d = new Date(ms);
       if (Number.isNaN(d.getTime())) return '';
       const iso = d.toISOString();
-      if (range === '1d') return iso.slice(11, 16) + 'Z';
-      return iso.slice(5, 10);
+      if (spanMs < 2 * 60 * 1000) return iso.slice(11, 19) + 'Z';
+      if (spanMs <= 24 * 60 * 60 * 1000 && sameUtcDay) return iso.slice(11, 16) + 'Z';
+      if (spanMs <= 72 * 60 * 60 * 1000) return iso.slice(5, 10) + ' ' + iso.slice(11, 16);
+      if (sameUtcYear) return iso.slice(5, 10);
+      return iso.slice(0, 10);
     }
 
     function gwFmtTooltipTs(iso) {
@@ -534,17 +533,42 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         );
       }
 
-      const xTicks = [];
-      const tickCount = Math.min(5, coords.length);
+      const sameUtcDay = new Date(minT).toISOString().slice(0, 10) === new Date(maxT).toISOString().slice(0, 10);
+      const sameUtcYear = new Date(minT).toISOString().slice(0, 4) === new Date(maxT).toISOString().slice(0, 4);
+      const tickCount = 5;
+      const rawTicks = [];
       for (let i = 0; i < tickCount; i++) {
-        const idx = Math.round((i / Math.max(1, tickCount - 1)) * (coords.length - 1));
-        const c = coords[idx];
+        const frac = i / (tickCount - 1);
+        const t = minT + frac * spanT;
+        const x = padL + frac * plotW;
         const anchor = i === 0 ? 'start' : i === tickCount - 1 ? 'end' : 'middle';
-        const label = i === tickCount - 1 ? 'Now' : gwFmtTimeTick(c.pt.t, range);
-        xTicks.push(
-          '<text x="' + c.x.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + anchor + '" fill="#666f7d" font-size="10.5" font-family="JetBrains Mono,monospace">' + esc(label) + '</text>'
-        );
+        const label = i === tickCount - 1 ? 'Now' : gwFmtTimeTick(t, spanT, sameUtcDay, sameUtcYear);
+        rawTicks.push({ x, anchor, label, isEdge: i === 0 || i === tickCount - 1 });
       }
+      const xTicks = [];
+      const seenLabels = new Set();
+      const firstTick = rawTicks[0];
+      const lastTick = rawTicks[rawTicks.length - 1];
+      const minGap = 76;
+      if (firstTick) {
+        seenLabels.add(firstTick.label);
+        xTicks.push(firstTick);
+      }
+      for (let i = 1; i < rawTicks.length - 1; i++) {
+        const tk = rawTicks[i];
+        if (!tk.label || seenLabels.has(tk.label) || tk.label === lastTick?.label) continue;
+        const prev = xTicks[xTicks.length - 1];
+        if (prev && tk.x - prev.x < minGap) continue;
+        if (lastTick && lastTick.x - tk.x < minGap) continue;
+        seenLabels.add(tk.label);
+        xTicks.push(tk);
+      }
+      if (lastTick) {
+        xTicks.push(lastTick);
+      }
+      const xTicksHtml = xTicks.map((tk) => (
+        '<text x="' + tk.x.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="' + tk.anchor + '" fill="#666f7d" font-size="10.5" font-family="JetBrains Mono,monospace">' + esc(tk.label) + '</text>'
+      ));
 
       const linePath = coords
         .map((c, i) => (i === 0 ? 'M' : 'L') + c.x.toFixed(1) + ',' + c.y.toFixed(1))
@@ -562,7 +586,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
           '<stop offset="100%" stop-color="#d4a843" stop-opacity="0" />' +
         '</linearGradient></defs>' +
         gridLines.join('') +
-        xTicks.join('') +
+        xTicksHtml.join('') +
         '<path d="' + areaPath + '" fill="url(#gwAreaGrad)" />' +
         '<path d="' + linePath + '" fill="none" stroke="#d4a843" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round" />' +
         '<circle cx="' + last.x.toFixed(1) + '" cy="' + last.y.toFixed(1) + '" r="4" fill="#d4a843" stroke="#07090b" stroke-width="1.5" />' +
@@ -860,8 +884,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
 
       const updatedEl = document.getElementById('gwUpdatedAt');
       if (updatedEl) {
-        const csNote = data.clodStreetConnected ? 'ClodStreet synced' : 'ClodStreet offline';
-        updatedEl.textContent = 'Live · ' + csNote + ' · ' + gwFmtTooltipTs(data.capturedAt);
+        updatedEl.textContent = 'Updated ' + gwFmtTooltipTs(data.capturedAt) + (data.clodStreetConnected ? '' : ' · ClodStreet offline');
       }
 
       const netEl = document.getElementById('gwNetWorth');
@@ -901,7 +924,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
 
       const allocMeta = document.getElementById('gwAllocMeta');
       if (allocMeta) {
-        allocMeta.textContent = data.clodStreetConnected ? '4 live sources' : '3 live · ClodStreet offline';
+        allocMeta.textContent = data.clodStreetConnected ? '' : 'ClodStreet offline';
       }
 
       renderGoonWorthChart(data);

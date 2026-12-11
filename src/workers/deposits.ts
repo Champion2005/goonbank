@@ -228,7 +228,7 @@ export async function pollDepositsOnce(deps: {
     }
 
     // Partner sweep transfers (e.g., from clodstreet@Champion with memo "... [for:<discordId>]")
-    // credit the target user rather than the bank owner's personal account.
+    // and GoonPay transfers/fees route to the target user rather than the sender/bank owner.
     let creditOwner = from.owner;
     if (
       from.owner.toLowerCase() === bankOwnerLower &&
@@ -238,6 +238,16 @@ export async function pollDepositsOnce(deps: {
       const forMatch = entry.memo.match(/\[for:([^\]]+)\]/i);
       if (forMatch && forMatch[1]) {
         creditOwner = forMatch[1].trim();
+      }
+    } else if (typeof entry.memo === 'string') {
+      const trimmedMemo = entry.memo.trim();
+      if (/^GoonPay\s+fee\b/i.test(trimmedMemo)) {
+        creditOwner = config.bankClodOwner;
+      } else if (/^GoonPay\b/i.test(trimmedMemo)) {
+        const forMatch = trimmedMemo.match(/\[for:([^\]]+)\]/i);
+        if (forMatch && forMatch[1]) {
+          creditOwner = forMatch[1].trim();
+        }
       }
     }
 

@@ -262,6 +262,45 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
             color: var(--text-2);
             padding: 10px 4px;
           }
+          #sub-goonpay .gp-seg {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 6px;
+          }
+          #sub-goonpay .gp-seg-btn {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 2px;
+            padding: 8px 11px;
+            background: var(--bg-0);
+            border: 1px solid var(--border);
+            border-radius: 7px;
+            cursor: pointer;
+            color: var(--text-1);
+            font-size: 12.5px;
+            font-weight: 500;
+            text-align: left;
+            transition: border-color 0.15s, background 0.15s, color 0.15s;
+          }
+          #sub-goonpay .gp-seg-btn:hover {
+            border-color: rgba(255, 255, 255, 0.2);
+            color: var(--text-0);
+          }
+          #sub-goonpay .gp-seg-btn.is-active {
+            border-color: var(--border-gold);
+            background: rgba(212, 168, 67, 0.1);
+            color: var(--text-0);
+          }
+          #sub-goonpay .gp-seg-sub {
+            font-family: var(--font-mono);
+            font-size: 11px;
+            color: var(--text-2);
+            font-variant-numeric: tabular-nums;
+          }
+          #sub-goonpay .gp-seg-btn.is-active .gp-seg-sub {
+            color: var(--gold);
+          }
           @media (max-width: 820px) {
             #sub-goonpay .gp-grid {
               grid-template-columns: 1fr;
@@ -275,20 +314,35 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
             <div class="gp-head">
               <div>
                 <h2 class="goon-brand-title">Goon<em>Pay</em><sup>™</sup></h2>
-                <p class="muted" style="font-size:12.5px;margin-top:4px;">Instant wallet-to-wallet transfers on Clod.</p>
+                <p class="muted" style="font-size:12.5px;margin-top:4px;">Instant transfers between Clod wallets and GoonBank deposits.</p>
               </div>
               <span class="mono muted" id="gpWalletBalanceLabel" style="font-size:12px;">Wallet: —</span>
             </div>
 
             <div id="gpNoTokenNotice" class="gp-token-notice hidden">
-              Save your personal Clod API token in <a href="/account/wallet" data-route="/account/wallet" class="doc-link">My Account → Wallet</a> to send instant transfers.
+              Save your personal Clod API token in <a href="/account/wallet" data-route="/account/wallet" class="doc-link">My Account → Wallet</a> to send from your Clod wallet.
             </div>
 
             <form id="gpSendForm" class="gp-form">
+              <div id="gpFromField" class="gp-field hidden">
+                <div class="gp-label">
+                  <span>Send from</span>
+                </div>
+                <div class="gp-seg" role="group" aria-label="Send from">
+                  <button type="button" class="gp-seg-btn is-active" data-gp-from="wallet" aria-pressed="true">
+                    <span>Clod Wallet</span>
+                    <span class="gp-seg-sub" id="gpFromWalletBal">—</span>
+                  </button>
+                  <button type="button" class="gp-seg-btn" data-gp-from="deposit" aria-pressed="false">
+                    <span>GoonBank Deposits</span>
+                    <span class="gp-seg-sub" id="gpFromDepositBal">—</span>
+                  </button>
+                </div>
+              </div>
+
               <div class="gp-field">
                 <div class="gp-label">
                   <span>Recipient</span>
-                  <span class="mono muted" id="gpRecipientHint" style="font-size:11px;">Pick from directory →</span>
                 </div>
                 <div id="gpSelectedBar" class="gp-recipient-bar">
                   <div class="gp-recipient-meta">
@@ -296,6 +350,22 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
                     <span class="gp-recipient-sub" id="gpSelectedSub">Click anyone in Favourites or People</span>
                   </div>
                   <button type="button" id="gpClearRecipientBtn" class="gp-clear-btn hidden">Clear</button>
+                </div>
+              </div>
+
+              <div id="gpToField" class="gp-field hidden">
+                <div class="gp-label">
+                  <span>Deliver to</span>
+                </div>
+                <div class="gp-seg" role="group" aria-label="Deliver to">
+                  <button type="button" class="gp-seg-btn is-active" data-gp-to="wallet" aria-pressed="true">
+                    <span>Clod Wallet</span>
+                    <span class="gp-seg-sub">Direct on Clod</span>
+                  </button>
+                  <button type="button" class="gp-seg-btn" data-gp-to="deposit" aria-pressed="false">
+                    <span>GoonBank Deposit</span>
+                    <span class="gp-seg-sub">Instant savings</span>
+                  </button>
                 </div>
               </div>
 
@@ -329,11 +399,11 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
                   <strong id="gpQuoteFee">0 CC</strong>
                 </div>
                 <div class="gp-fee-row total">
-                  <span>Total from wallet</span>
+                  <span id="gpTotalSourceLabel">Total from wallet</span>
                   <strong id="gpQuoteTotal">0 CC</strong>
                 </div>
                 <div id="gpFeeBalanceWarn" class="mono neg hidden" style="font-size:11.5px;"></div>
-                <div id="gpWaiverNote" class="gp-fee-note">Hold &gt;500,000 CC in GoonBank deposits for 0-fee transfers.</div>
+                <div id="gpWaiverNote" class="gp-fee-note hidden"></div>
               </div>
 
               <button type="submit" class="btn gp-send-btn" id="gpSendBtn" disabled>Send</button>
@@ -384,6 +454,7 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
                 <tr>
                   <th>Direction</th>
                   <th>Person</th>
+                  <th>Route</th>
                   <th class="num">Amount</th>
                   <th class="num">Fee</th>
                   <th>Note</th>
@@ -391,7 +462,7 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
                 </tr>
               </thead>
               <tbody id="gpTransfersBody">
-                <tr><td colspan="6" class="empty">No GoonPay™ transfers yet.</td></tr>
+                <tr><td colspan="7" class="empty">No GoonPay™ transfers yet.</td></tr>
               </tbody>
             </table>
           </div>
@@ -403,6 +474,9 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         data: null,
         selectedId: null,
         selectedName: null,
+        selectedHasDeposits: false,
+        fromSource: 'wallet',
+        toSource: 'wallet',
         search: '',
         sending: false,
         loading: false,
@@ -458,15 +532,74 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       return Math.max(0, candidateUnits) / 100;
     }
 
+    function gpActiveSourceBalance(gp) {
+      if (state.goonpay.fromSource === 'deposit') {
+        if (typeof gp?.withdrawableDeposits === 'number') return gp.withdrawableDeposits;
+        if (typeof state.data?.me?.account?.withdrawable === 'number') return state.data.me.account.withdrawable;
+        return null;
+      }
+      if (typeof gp?.walletBalance === 'number') return gp.walletBalance;
+      if (typeof state.data?.me?.account?.clodWalletBalance === 'number') return state.data.me.account.clodWalletBalance;
+      return null;
+    }
+
+    function syncGoonPayChannelToggles() {
+      const gp = state.goonpay.data;
+      const senderHasDeposits = Boolean(gp?.hasGoonBankDeposits);
+      if (!senderHasDeposits) {
+        state.goonpay.fromSource = 'wallet';
+      }
+      const fromField = document.getElementById('gpFromField');
+      if (fromField) {
+        fromField.classList.toggle('hidden', !senderHasDeposits);
+      }
+      document.querySelectorAll('#sub-goonpay [data-gp-from]').forEach((btn) => {
+        const active = btn.dataset.gpFrom === state.goonpay.fromSource;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+
+      const canDeliverDeposit = Boolean(state.goonpay.selectedId && state.goonpay.selectedHasDeposits);
+      if (!canDeliverDeposit) {
+        state.goonpay.toSource = 'wallet';
+      }
+      const toField = document.getElementById('gpToField');
+      if (toField) {
+        toField.classList.toggle('hidden', !canDeliverDeposit);
+      }
+      document.querySelectorAll('#sub-goonpay [data-gp-to]').forEach((btn) => {
+        const active = btn.dataset.gpTo === state.goonpay.toSource;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+
     function updateGoonPayQuote() {
+      syncGoonPayChannelToggles();
       const gp = state.goonpay.data;
       const amtInput = document.getElementById('gpAmount');
       const rawAmt = Number(amtInput ? amtInput.value : 0);
       const q = gpComputeQuote(rawAmt, gp);
+      const fromSrc = state.goonpay.fromSource || 'wallet';
+      const toSrc = state.goonpay.toSource || 'wallet';
+
+      const balEl = document.getElementById('gpWalletBalanceLabel');
+      const srcBal = gpActiveSourceBalance(gp);
+      if (balEl) {
+        const balStr = typeof srcBal === 'number' ? fmtNum(srcBal) + ' CC' : '—';
+        balEl.textContent = (fromSrc === 'deposit' ? 'Withdrawable: ' : 'Wallet: ') + balStr;
+      }
+
+      const noTok = document.getElementById('gpNoTokenNotice');
+      const hasToken = Boolean(gp ? gp.hasClodToken : state.data?.me?.hasClodToken);
+      if (noTok) {
+        noTok.classList.toggle('hidden', !(fromSrc === 'wallet' && gp && !hasToken));
+      }
 
       const amtEl = document.getElementById('gpQuoteAmount');
       const feeLabelEl = document.getElementById('gpFeeFormulaLabel');
       const feeEl = document.getElementById('gpQuoteFee');
+      const totalLabelEl = document.getElementById('gpTotalSourceLabel');
       const totalEl = document.getElementById('gpQuoteTotal');
       const warnEl = document.getElementById('gpFeeBalanceWarn');
       const waiverEl = document.getElementById('gpWaiverNote');
@@ -482,27 +615,30 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         feeEl.textContent = q.feeWaived ? '0 CC' : (fmtNum(q.fee) + ' CC');
         feeEl.className = q.feeWaived ? 'pos' : '';
       }
+      if (totalLabelEl) {
+        totalLabelEl.textContent = fromSrc === 'deposit' ? 'Total from deposits' : 'Total from wallet';
+      }
       if (totalEl) totalEl.textContent = fmtNum(q.total) + ' CC';
 
       if (waiverEl) {
-        if (q.feeWaived) {
-          waiverEl.textContent = '0-fee waiver active (' + fmtNum(q.deposits) + ' CC in GoonBank deposits).';
-          waiverEl.className = 'gp-fee-note pos';
+        if (!gp || q.feeWaived) {
+          waiverEl.textContent = '';
+          waiverEl.classList.add('hidden');
         } else {
           const remaining = Math.max(0, Math.round((q.threshold - q.deposits) * 100) / 100);
           waiverEl.textContent =
-            'Hold >' + fmtNum(q.threshold) + ' CC in GoonBank deposits for 0-fee transfers (currently ' +
-            fmtNum(q.deposits) + ' CC · ' + fmtNum(remaining) + ' CC away).';
-          waiverEl.className = 'gp-fee-note';
+            'Hold >' + fmtNum(q.threshold) + ' CC in deposits for 0-fee transfers (' +
+            fmtNum(remaining) + ' CC away).';
+          waiverEl.classList.remove('hidden');
         }
       }
 
-      const walletBal = typeof gp?.walletBalance === 'number' ? gp.walletBalance : null;
-      const insufficient = walletBal !== null && q.total > 0 && (Math.round(q.total * 100) > Math.round(walletBal * 100));
+      const insufficient = srcBal !== null && q.total > 0 && (Math.round(q.total * 100) > Math.round(srcBal * 100));
       if (warnEl) {
         if (insufficient) {
-          const shortfall = Math.max(0.01, Math.round((q.total - walletBal) * 100) / 100);
-          warnEl.textContent = 'Exceeds wallet balance by ' + fmtNum(shortfall) + ' CC (available: ' + fmtNum(walletBal) + ' CC).';
+          const shortfall = Math.max(0.01, Math.round((q.total - srcBal) * 100) / 100);
+          const srcName = fromSrc === 'deposit' ? 'withdrawable deposits' : 'wallet balance';
+          warnEl.textContent = 'Exceeds ' + srcName + ' by ' + fmtNum(shortfall) + ' CC (available: ' + fmtNum(srcBal) + ' CC).';
           warnEl.classList.remove('hidden');
         } else {
           warnEl.textContent = '';
@@ -510,11 +646,18 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         }
       }
 
-      const hasToken = Boolean(gp ? gp.hasClodToken : state.data?.me?.hasClodToken);
       const clodOffline = Boolean(state.data?.clod?.circuitState && state.data.clod.circuitState !== 'closed');
+      const needsToken = fromSrc === 'wallet';
+      const needsClod = fromSrc === 'wallet' || toSrc === 'wallet';
       const hasRecipient = Boolean(state.goonpay.selectedId);
       const validAmount = q.amount > 0;
-      const canSend = hasToken && !clodOffline && hasRecipient && validAmount && !insufficient && !state.goonpay.sending;
+      const canSend =
+        (!needsToken || hasToken) &&
+        (!needsClod || !clodOffline) &&
+        hasRecipient &&
+        validAmount &&
+        !insufficient &&
+        !state.goonpay.sending;
 
       if (sendBtn) {
         sendBtn.disabled = !canSend;
@@ -533,9 +676,10 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       const nameEl = document.getElementById('gpSelectedName');
       const subEl = document.getElementById('gpSelectedSub');
       const clearBtn = document.getElementById('gpClearRecipientBtn');
-      const hintEl = document.getElementById('gpRecipientHint');
       const selId = state.goonpay.selectedId;
       const selName = state.goonpay.selectedName;
+
+      syncGoonPayChannelToggles();
 
       if (selId) {
         bar?.classList.add('has-recipient');
@@ -543,9 +687,12 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
           nameEl.textContent = selName || selId;
           nameEl.className = 'gp-recipient-name';
         }
-        if (subEl) subEl.textContent = 'wallet@' + (selName || selId);
+        if (subEl) {
+          subEl.textContent = state.goonpay.toSource === 'deposit'
+            ? ('GoonBank Deposit · ' + (selName || selId))
+            : ('wallet@' + (selName || selId));
+        }
         clearBtn?.classList.remove('hidden');
-        if (hintEl) hintEl.textContent = 'Direct to Clod wallet';
       } else {
         bar?.classList.remove('has-recipient');
         if (nameEl) {
@@ -554,7 +701,6 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         }
         if (subEl) subEl.textContent = 'Click anyone in Favourites or People';
         clearBtn?.classList.add('hidden');
-        if (hintEl) hintEl.textContent = 'Pick from directory →';
       }
       updateGoonPayQuote();
     }
@@ -567,7 +713,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       const starGlyph = person.isFavorite ? '★' : '☆';
       const starLabel = person.isFavorite ? 'Remove from favourites' : 'Add to favourites';
       return (
-        '<div class="gp-person ' + (isSelected ? 'is-selected' : '') + '" role="button" tabindex="0" data-gp-pick="' + esc(person.discordId) + '" data-gp-name="' + esc(person.username) + '">' +
+        '<div class="gp-person ' + (isSelected ? 'is-selected' : '') + '" role="button" tabindex="0" data-gp-pick="' + esc(person.discordId) + '" data-gp-name="' + esc(person.username) + '" data-gp-hasdep="' + (person.hasGoonBankDeposits ? '1' : '0') + '">' +
           '<div class="gp-person-info">' +
             '<span class="gp-person-name">' + esc(person.username) + '</span>' +
             '<span class="gp-person-sub">' + esc(sub) + '</span>' +
@@ -628,7 +774,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       if (!body) return;
 
       if (items.length === 0) {
-        body.innerHTML = '<tr><td colspan="6" class="empty">No GoonPay™ transfers yet.</td></tr>';
+        body.innerHTML = '<tr><td colspan="7" class="empty">No GoonPay™ transfers yet.</td></tr>';
         return;
       }
 
@@ -636,6 +782,9 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         const isSent = t.direction === 'sent';
         const dirCls = isSent ? 'gold' : 'pos';
         const dirLabel = isSent ? 'Sent' : 'Received';
+        const fromLbl = t.fromSource === 'deposit' ? 'Deposits' : 'Wallet';
+        const toLbl = t.toSource === 'deposit' ? 'Deposits' : 'Wallet';
+        const routeText = fromLbl + ' → ' + toLbl;
         const amtCls = isSent ? 'neg' : 'pos';
         const amtText = (isSent ? '−' : '+') + fmtNum(t.amount);
         const feeHtml = !isSent
@@ -648,6 +797,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
           '<tr>' +
             '<td class="mono ' + dirCls + '">' + dirLabel + '</td>' +
             '<td class="mono" title="' + esc(t.counterpartyId) + '">' + esc(t.counterpartyName || t.counterpartyId) + '</td>' +
+            '<td class="mono muted">' + routeText + '</td>' +
             '<td class="num ' + amtCls + '"><strong>' + amtText + '</strong></td>' +
             '<td class="num">' + feeHtml + '</td>' +
             '<td>' + noteText + '</td>' +
@@ -660,21 +810,22 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
     function renderGoonPay(gp) {
       state.goonpay.data = gp;
 
-      const balEl = document.getElementById('gpWalletBalanceLabel');
-      if (balEl) {
-        const balStr = typeof gp?.walletBalance === 'number' ? fmtNum(gp.walletBalance) + ' CC' : '—';
-        balEl.textContent = 'Wallet: ' + balStr;
+      const fromWalletEl = document.getElementById('gpFromWalletBal');
+      const fromDepositEl = document.getElementById('gpFromDepositBal');
+      if (fromWalletEl) {
+        fromWalletEl.textContent = typeof gp?.walletBalance === 'number' ? fmtNum(gp.walletBalance) + ' CC' : '—';
+      }
+      if (fromDepositEl) {
+        fromDepositEl.textContent = typeof gp?.withdrawableDeposits === 'number' ? fmtNum(gp.withdrawableDeposits) + ' CC avail' : '—';
       }
 
-      const noTok = document.getElementById('gpNoTokenNotice');
-      if (noTok) {
-        noTok.classList.toggle('hidden', Boolean(gp?.hasClodToken));
-      }
-
-      // Sync selected recipient name if directory updated it.
+      // Sync selected recipient name & deposit eligibility if directory updated it.
       if (state.goonpay.selectedId && Array.isArray(gp?.recipients)) {
         const found = gp.recipients.find((r) => r.discordId.toLowerCase() === state.goonpay.selectedId.toLowerCase());
-        if (found) state.goonpay.selectedName = found.username;
+        if (found) {
+          state.goonpay.selectedName = found.username;
+          state.goonpay.selectedHasDeposits = Boolean(found.hasGoonBankDeposits);
+        }
       }
 
       renderGoonPaySelectedRecipient();
@@ -700,9 +851,13 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       }
     }
 
-    function selectGoonPayRecipient(discordId, username) {
+    function selectGoonPayRecipient(discordId, username, hasDeposits) {
       state.goonpay.selectedId = discordId || null;
       state.goonpay.selectedName = username || discordId || null;
+      state.goonpay.selectedHasDeposits = Boolean(hasDeposits);
+      if (!state.goonpay.selectedHasDeposits) {
+        state.goonpay.toSource = 'wallet';
+      }
       renderGoonPaySelectedRecipient();
       renderGoonPayDirectory();
       if (discordId) {
@@ -748,15 +903,31 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       });
 
       document.getElementById('gpClearRecipientBtn')?.addEventListener('click', () => {
-        selectGoonPayRecipient(null, null);
+        selectGoonPayRecipient(null, null, false);
+      });
+
+      document.querySelectorAll('#sub-goonpay [data-gp-from]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = btn.dataset.gpFrom === 'deposit' ? 'deposit' : 'wallet';
+          if (next === 'deposit' && !state.goonpay.data?.hasGoonBankDeposits) return;
+          state.goonpay.fromSource = next;
+          updateGoonPayQuote();
+        });
+      });
+
+      document.querySelectorAll('#sub-goonpay [data-gp-to]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = btn.dataset.gpTo === 'deposit' ? 'deposit' : 'wallet';
+          if (next === 'deposit' && !state.goonpay.selectedHasDeposits) return;
+          state.goonpay.toSource = next;
+          renderGoonPaySelectedRecipient();
+        });
       });
 
       document.querySelectorAll('#sub-goonpay .gp-qf').forEach((btn) => {
         btn.addEventListener('click', () => {
           const gp = state.goonpay.data;
-          const bal = typeof gp?.walletBalance === 'number'
-            ? gp.walletBalance
-            : (typeof state.data?.me?.account?.clodWalletBalance === 'number' ? state.data.me.account.clodWalletBalance : 0);
+          const bal = gpActiveSourceBalance(gp) ?? 0;
           const frac = Number(btn.dataset.gpqf) || 1;
           const maxAmt = gpMaxSendable(bal, gp);
           const val = frac >= 1
@@ -781,7 +952,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         }
         const row = e.target.closest('[data-gp-pick]');
         if (row) {
-          selectGoonPayRecipient(row.dataset.gpPick, row.dataset.gpName);
+          selectGoonPayRecipient(row.dataset.gpPick, row.dataset.gpName, row.dataset.gpHasdep === '1');
         }
       };
 
@@ -792,7 +963,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         const row = e.target.closest('.gp-person[data-gp-pick]');
         if (!row || e.target.closest('[data-gp-fav]')) return;
         e.preventDefault();
-        selectGoonPayRecipient(row.dataset.gpPick, row.dataset.gpName);
+        selectGoonPayRecipient(row.dataset.gpPick, row.dataset.gpName, row.dataset.gpHasdep === '1');
       });
 
       document.getElementById('gpSendForm')?.addEventListener('submit', async (e) => {
@@ -820,6 +991,8 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
             recipientId,
             amount,
             note: note || undefined,
+            fromSource: state.goonpay.fromSource,
+            toSource: state.goonpay.toSource,
           });
           if (amountInp) amountInp.value = '';
           if (noteInp) noteInp.value = '';
@@ -829,9 +1002,11 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
           const feePart = res.feeWaived
             ? ' (0 CC fee · waived)'
             : (' + ' + fmtNum(res.fee) + ' CC fee');
+          const destPart = res.toSource === 'deposit' ? ' (GoonBank Deposit)' : '';
+          const entryPart = res.transferEntryId ? (' (entry #' + res.transferEntryId + ')') : ' (instant book transfer)';
           const msg =
             'Sent ' + fmtNum(res.amount) + ' CC to ' + (res.recipientName || recipientId) +
-            feePart + ' (entry #' + res.transferEntryId + ').' +
+            destPart + feePart + entryPart + '.' +
             (res.feeWarning ? ' ' + res.feeWarning : '');
           showInlineStatus('gpFeedback', msg, 'ok');
           await Promise.all([loadGoonPay(), typeof load === 'function' ? load() : Promise.resolve()]);

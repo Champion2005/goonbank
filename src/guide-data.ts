@@ -129,12 +129,12 @@ export function buildGoonBankGuidePayload(params: {
       rules: [
         'Sign in with Discord (Doom Core server membership required) to manage Wallet, GoonWorth™, GoonPay™, Loans, Bonds, Cross-Collateral, Seeds, and Activity in My Account.',
         'Saving your Clod API token in My Account -> Wallet is optional and strictly scoped to user-initiated Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Seeds, and initial ownership verification (GET /me).',
-        'GoonPay™ lets anyone send ClodCoins directly from wallet@<you> to other users with favourites and one-click send (1,000 CC + 0.2% fee paid into Champion’s deposits; fee waived to 0 if you hold >500,000 CC in GoonBank deposits).',
+        'GoonPay™ lets users send ClodCoins from wallet@<you> or unlocked GoonBank deposits to another user’s Clod wallet or existing GoonBank deposits with favourites and one-click send (1,000 CC + 0.2% fee paid into Champion’s deposits; fee waived to 0 if you hold >500,000 CC in GoonBank deposits).',
         'GoonWorth™ tracks your live net worth across Clod Wallet, GoonBank Deposits, GoonBank Bonds (MTM), and ClodStreet equity (excluding cross-collateral to avoid double-counting) minus active GoonBank Loans.',
       ],
       edgeCases: [
-        'Withdrawals, borrowing, bond purchases/redemptions, GoonWorth™, and deposit-funded loan repayments never require a stored Clod API token.',
-        'GoonPay™ is independent of GoonBank deposits — users with 0 GoonBank deposits can still send transfers by paying the 1,000 CC + 0.2% fee.',
+        'Withdrawals, borrowing, bond purchases/redemptions, GoonWorth™, deposit-funded GoonPay™ transfers, and deposit-funded loan repayments never require a stored Clod API token.',
+        'GoonPay™ is independent of GoonBank deposits — users with 0 GoonBank deposits can still send wallet-to-wallet transfers by paying the 1,000 CC + 0.2% fee (delivering to GoonBank deposits requires the recipient to already have GoonBank deposits).',
         'GoonBank never initiates background transfers or pulls from your personal wallet without an explicit action submitted by you.',
       ],
     },

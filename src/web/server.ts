@@ -2135,6 +2135,16 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           const recipientId = typeof body.recipientId === 'string' ? body.recipientId.trim() : '';
           const amount = typeof body.amount === 'number' ? body.amount : Number(body.amount);
           const note = typeof body.note === 'string' ? body.note : undefined;
+          const rawFrom = typeof body.fromSource === 'string' ? body.fromSource.trim() : 'wallet';
+          const rawTo = typeof body.toSource === 'string' ? body.toSource.trim() : 'wallet';
+          if (rawFrom !== 'wallet' && rawFrom !== 'deposit') {
+            sendJson(res, 400, { error: 'Invalid fromSource' });
+            return;
+          }
+          if (rawTo !== 'wallet' && rawTo !== 'deposit') {
+            sendJson(res, 400, { error: 'Invalid toSource' });
+            return;
+          }
           const result = await executeGoonPaySend({
             db,
             clod,
@@ -2145,6 +2155,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             recipientId,
             amount,
             note,
+            fromSource: rawFrom,
+            toSource: rawTo,
             logger,
           });
           if (!result.ok) {

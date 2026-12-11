@@ -48,9 +48,9 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <div class="doc-details-head">Full Rules &amp; Edge Cases</div>
             <ul>
               <li><strong>Strict Token Scope:</strong> Encrypted with AES-256-GCM and used only for actions you explicitly initiate: Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Seeds, and initial ownership verification (<span class="mono">GET /me</span>).</li>
-              <li><strong>GoonPay™ Fee &amp; Waiver:</strong> Independent direct wallet-to-wallet sending (<span class="mono">1,000 CC + 0.2%</span> fee paid into Champion&rsquo;s deposits; <strong>waived to ¢0</strong> when you hold &gt;500,000 CC in GoonBank deposits).</li>
+              <li><strong>GoonPay™ Routing &amp; Fee:</strong> Send from Clod Wallet or unlocked GoonBank Deposits, and deliver to Clod Wallet or existing GoonBank Deposits (<span class="mono">1,000 CC + 0.2%</span> fee paid into Champion&rsquo;s deposits; <strong>waived to ¢0</strong> when you hold &gt;500,000 CC in GoonBank deposits).</li>
               <li><strong>GoonWorth™ Formula:</strong> <span class="mono">Clod Wallet + GoonBank Deposits + Bonds (MTM) + ClodStreet (excl. XC margin) − Active Loans</span>.</li>
-              <li><strong>No Token Required:</strong> Withdrawals, borrowing, bond buys/redemptions, GoonWorth™, and deposit loan repayments never require a stored Clod token.</li>
+              <li><strong>No Token Required:</strong> Withdrawals, borrowing, bond buys/redemptions, GoonWorth™, deposit-funded GoonPay™ transfers, and deposit loan repayments never require a stored Clod token.</li>
             </ul>
           </div>
         </section>
