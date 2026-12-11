@@ -2341,6 +2341,9 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(!html.includes('<h2 class="section-title">My Goon'));
     assert.ok(!html.includes('GoonFed'));
     assert.ok(!html.includes('GoonBond'));
+    // Ensure .account-subpage cannot be overridden by .stack display:flex
+    assert.ok(html.includes('.account-subpage { display: none !important; }'));
+    assert.ok(html.includes('.account-subpage.active { display: flex !important;'));
     // Ensure setRoute deduplicates shared page IDs (so /fed and /research both activate #page-fed)
     assert.ok(html.includes('new Set(Object.values(ROUTES).map((r) => r.page))'));
     const match = html.match(/<script>([\s\S]*?)<\/script>/);

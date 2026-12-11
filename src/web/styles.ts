@@ -678,8 +678,8 @@ export const DASHBOARD_STYLES = `
     .subnav a:hover { color: var(--text-0); background: var(--bg-1); }
     .subnav a.active { color: var(--gold); background: var(--gold-soft); }
 
-    .account-subpage { display: none; }
-    .account-subpage.active { display: flex; }
+    .account-subpage { display: none !important; }
+    .account-subpage.active { display: flex !important; flex-direction: column; gap: 20px; }
 
     /* GoonScore & Credit Tiers */
 
