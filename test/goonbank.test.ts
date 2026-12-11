@@ -2304,43 +2304,45 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     }
   });
 
-  it('renders GoonBank HTML with separate Federal Reserve, Treasury, Bonds, and Guide pages, strict Command Runner, clean typography, and valid inline script', () => {
+  it('renders GoonBank HTML with 4-item nav, unified My Account subpages, zero pills, clean typography, and valid inline script', () => {
     const html = renderDashboardHtml();
+    assert.ok(html.includes('<h1 class="loan-masthead-title">My <em>Account</em></h1>'));
     assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Federal Reserve</em></h1>'));
-    assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Treasury</em></h1>'));
-    assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Bonds</em></h1>'));
     assert.ok(html.includes('<h1 class="loan-masthead-title">GoonBank <em>Guide</em></h1>'));
+    assert.ok(html.includes('id="page-overview"'));
+    assert.ok(html.includes('id="page-account"'));
     assert.ok(html.includes('id="page-fed"'));
-    assert.ok(html.includes('id="page-bonds"'));
     assert.ok(html.includes('id="page-guide"'));
-    // Command Runner lives inside Overview My Account, NOT inside Guide (docs only)
-    const overviewSection = html.slice(html.indexOf('id="page-overview"'), html.indexOf('id="page-loans"'));
-    const guideSection = html.slice(html.indexOf('id="page-guide"'));
-    assert.ok(overviewSection.includes('id="commandRunnerForm"'));
-    assert.ok(overviewSection.includes('id="runnerStatStrip"'));
-    assert.ok(!overviewSection.includes('id="depositForm"'));
-    assert.ok(!guideSection.includes('id="commandRunnerForm"'));
-    assert.ok(!html.includes('Custom commands are not allowed'));
-    for (const cmd of ['deposit', 'withdraw', 'borrow', 'repay', 'bond_buy', 'bond_redeem', 'seed']) {
-      assert.ok(overviewSection.includes(`data-rcmd="${cmd}"`), `expected runner tab for ${cmd}`);
+    // All 7 My Account subpages exist inside #page-account
+    const accountSection = html.slice(html.indexOf('id="page-account"'), html.indexOf('id="page-fed"'));
+    for (const sub of ['sub-wallet', 'sub-loans', 'sub-bonds', 'sub-collateral', 'sub-seed', 'sub-activity', 'sub-admin']) {
+      assert.ok(accountSection.includes(`id="${sub}"`), `expected subpage ${sub}`);
     }
-    // Command Builder and custom command/memo inputs must be completely removed
+    // Public Overview stays clean (no personal deposit/withdraw forms, no command runner)
+    const overviewSection = html.slice(html.indexOf('id="page-overview"'), html.indexOf('id="page-account"'));
+    const guideSection = html.slice(html.indexOf('id="page-guide"'));
+    assert.ok(!overviewSection.includes('id="depositForm"'));
+    assert.ok(!overviewSection.includes('id="commandRunnerForm"'));
+    assert.ok(accountSection.includes('id="depositForm"'));
+    assert.ok(accountSection.includes('id="withdrawForm"'));
+    assert.ok(accountSection.includes('id="acctXcToggleBtn"'));
+    assert.ok(!guideSection.includes('id="commandRunnerForm"'));
+    // No pill classes or legacy builder artifacts anywhere
+    assert.ok(!html.includes('class="tag'));
+    assert.ok(!html.includes('score-badge'));
     assert.ok(!html.includes('Command Builder'));
     assert.ok(!html.includes('builderOutput'));
-    assert.ok(!html.includes('builderMemo'));
-    assert.ok(!html.includes('builderOwner'));
     // Guide docs reflect midnight-ET daily cap reset, Fed+spread pricing, utilization surcharge, and repayment preview
     assert.ok(html.includes('resets 12:00 AM ET'));
     assert.ok(guideSection.includes('Utilization Surcharge'));
     assert.ok(!html.includes('24h rolling cap'));
     assert.ok(html.includes('repayScoreImpactWrap'));
-    assert.ok(html.includes('runnerRepayScoreWrap'));
     // Ensure smaller section titles stay normal font (not italic gold <em>)
     assert.ok(!html.includes('<h2 class="section-title">My Goon'));
     assert.ok(!html.includes('GoonFed'));
     assert.ok(!html.includes('GoonBond'));
     // Ensure setRoute deduplicates shared page IDs (so /fed and /research both activate #page-fed)
-    assert.ok(html.includes('new Set(Object.values(ROUTES))'));
+    assert.ok(html.includes('new Set(Object.values(ROUTES).map((r) => r.page))'));
     const match = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(match);
     new Function(match[1]!);
@@ -2552,6 +2554,63 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         const l2 = db.getLoanDetail(r2.loanId)!;
         assert.equal(l2.dailyRateBps, fed.baseDailyRateBps + 1100 + 100);
         assert.equal(l2.defaultDailyRateBps, 10_000); // Default stays fixed at 100%/day
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('populates interestPaid and totalRepaid on repaid loans in getLoansByOwner, getAllLoans, and getLoanDetail', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const cfg = DEFAULT_LOAN_CONFIG;
+      const t0 = new Date('2026-07-01T12:00:00.000Z');
+      db.insertDepositIfNew({
+        clodOwner: 'repayuser',
+        clodEntryId: 'dep-repay-1',
+        amount: 50_000,
+        createdAt: '2026-06-20T00:00:00.000Z',
+      });
+      const res = db.underwriteAndReserveLoan({
+        clodRequestId: 'loan-repay-int-1',
+        clodOwner: 'repayuser',
+        amount: 20_000,
+        liveVaultBalance: 1_000_000,
+        loanConfig: cfg,
+        createdAt: t0,
+        now: t0,
+      });
+      assert.equal(res.action, 'reserved');
+      if (res.action !== 'reserved') return;
+      db.activatePendingLoan('loan-repay-int-1', t0);
+
+      // Accrue 2 full days of interest
+      const tDay2 = new Date(t0.getTime() + 2 * 24 * 60 * 60 * 1000);
+      db.accrueContinuousLoanInterest(tDay2);
+      const beforeRepay = db.getLoanDetail(res.loanId)!;
+      assert.ok(beforeRepay.accruedInterest > 0, 'expected positive accrued interest before payoff');
+      const expectedInterest = beforeRepay.accruedInterest;
+      const payoffAmount = beforeRepay.totalOwed;
+
+      // Pay off in full
+      db.ingestIncomingTransfer({
+        clodEntryId: 'repay-entry-full-1',
+        clodOwner: 'repayuser',
+        amount: payoffAmount,
+        isRepaymentMemo: true,
+        createdAt: tDay2,
+      });
+
+      const ownerLoans = db.getLoansByOwner('repayuser');
+      const allLoans = db.getAllLoans();
+      const detail = db.getLoanDetail(res.loanId)!;
+
+      for (const row of [ownerLoans[0]!, allLoans[0]!, detail]) {
+        assert.equal(row.status, 'repaid');
+        assert.equal(row.remainingPrincipal, 0);
+        assert.equal(row.accruedInterest, 0);
+        assert.equal(row.interestPaid, expectedInterest);
+        assert.equal(row.totalRepaid, payoffAmount);
       }
     } finally {
       db.close();

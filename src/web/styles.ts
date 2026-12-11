@@ -533,27 +533,6 @@ export const DASHBOARD_STYLES = `
     .neg { color: var(--crimson); }
     .gold { color: var(--gold); }
 
-    .tag {
-      display: inline-block;
-      padding: 2px 7px;
-      border-radius: 5px;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      text-transform: lowercase;
-    }
-    .tag.active, .tag.loan, .tag.borrow { background: var(--amber-soft); color: var(--amber); }
-    .tag.defaulted, .tag.rejected, .tag.collateral_seizure { background: var(--crimson-soft); color: var(--crimson); }
-    .tag.repaid, .tag.repayment, .tag.completed, .tag.credited, .tag.deposit, .tag.loan_repayment { background: var(--emerald-soft); color: var(--emerald); }
-    .tag.interest { background: var(--gold-soft); color: var(--gold); }
-    .tag.withdrawal { background: var(--sky-soft); color: var(--sky); }
-    .tag.seed, .tag.seeded { background: rgba(168, 85, 247, 0.14); color: #c084fc; }
-    .tag.pending { background: var(--amber-soft); color: var(--amber); }
-    .tag.expansionary { background: var(--emerald-soft); color: var(--emerald); }
-    .tag.high_issuance { background: var(--gold-soft); color: var(--gold); border: 1px solid var(--border-gold); }
-    .tag.balanced { background: var(--sky-soft); color: var(--sky); }
-    .tag.contractionary { background: var(--crimson-soft); color: var(--crimson); }
-    .tag.dormant { background: rgba(164, 172, 184, 0.12); color: var(--text-1); }
-
     .tabs {
       display: inline-flex;
       flex-wrap: wrap;
@@ -664,13 +643,11 @@ export const DASHBOARD_STYLES = `
     }
     .loan-masthead-title em { font-style: italic; color: var(--gold); }
 
-    #page-loans .card,
+    #page-account .card,
     #page-fed .card,
-    #page-bonds .card,
     #page-guide .card { position: relative; overflow: hidden; }
-    #page-loans .card::before,
+    #page-account .card::before,
     #page-fed .card::before,
-    #page-bonds .card::before,
     #page-guide .card::before {
       content: '';
       position: absolute;
@@ -679,55 +656,32 @@ export const DASHBOARD_STYLES = `
       background: linear-gradient(90deg, transparent, var(--gold), transparent);
       opacity: 0.55;
     }
-    #page-loans .card.danger::before,
-    #page-research .card.danger::before {
-      background: linear-gradient(90deg, transparent, var(--crimson), transparent);
-      opacity: 0.7;
+
+    /* My Account Subpage Nav & Visibility */
+    .subnav {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
     }
-    #page-loans .section-title,
-    #page-research .section-title {
-      font-family: var(--font-serif);
-      font-size: 1.55rem;
-      font-weight: 400;
-      color: var(--text-0);
+    .subnav a {
+      text-decoration: none;
+      color: var(--text-1);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 6px 12px;
+      border-radius: 7px;
+      transition: color 0.15s, background 0.15s;
     }
+    .subnav a:hover { color: var(--text-0); background: var(--bg-1); }
+    .subnav a.active { color: var(--gold); background: var(--gold-soft); }
+
+    .account-subpage { display: none; }
+    .account-subpage.active { display: flex; }
 
     /* GoonScore & Credit Tiers */
-    .score-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 3px 10px;
-      border-radius: 999px;
-      border: 1px solid var(--border-gold);
-      background: var(--gold-soft);
-      color: var(--gold);
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      font-weight: 500;
-      text-decoration: none;
-      white-space: nowrap;
-      transition: background 0.15s, border-color 0.15s;
-    }
-    .score-badge:hover {
-      background: rgba(212, 168, 67, 0.22);
-      border-color: rgba(212, 168, 67, 0.55);
-    }
-    .score-badge.restricted {
-      border-color: rgba(239, 68, 68, 0.4);
-      background: var(--crimson-soft);
-      color: #fca5a5;
-    }
-    .score-badge.prime {
-      border-color: rgba(34, 197, 94, 0.38);
-      background: var(--emerald-soft);
-      color: #86efac;
-    }
-    .score-badge.apex {
-      border-color: rgba(212, 168, 67, 0.55);
-      background: rgba(212, 168, 67, 0.18);
-      color: #f3d27a;
-    }
 
     .score-brand {
       font-family: var(--font-serif);
@@ -1453,7 +1407,7 @@ export const DASHBOARD_STYLES = `
       .nav {
         width: 100%;
         display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: 4px;
         background: var(--bg-1);
         padding: 4px;

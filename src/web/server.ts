@@ -318,6 +318,15 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     const goonScorePreview = openLoan
       ? db.getLoanRepaymentGoonScorePreview(session.discordId, config.loans, now)
       : null;
+    const cc = db.getCrossCollateralState(session.discordId);
+    const maxPledgeable =
+      breakdown.activeLoanStatus === 'defaulted'
+        ? 0
+        : Math.max(0, Math.round((breakdown.total - breakdown.collateralLocked) * 100) / 100);
+    const myLoans = db.getLoansByOwner(session.discordId, 25).map((l) => ({
+      ...l,
+      displayName: ownerDisplayMap.get(l.clodOwner) ?? session.username,
+    }));
 
     return {
       account: {
@@ -336,6 +345,11 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             goonScorePreview,
           }
         : null,
+      myLoans,
+      crossCollateral: {
+        ...cc,
+        maxPledgeable,
+      },
       hasClodToken: Boolean(tokenRow),
       clodUsername: tokenRow?.clodUsername ?? null,
     };
@@ -1097,7 +1111,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           return;
         }
 
-        const isScopedUser = Boolean(session && !session.isAdmin);
+        const scopeParam = (url.searchParams.get('scope') ?? 'all').trim().toLowerCase();
+        const isScopedUser = Boolean(session && (!session.isAdmin || scopeParam === 'mine'));
         const scopedOwner = isScopedUser ? session!.discordId : null;
         const filterOwner = isScopedUser ? null : rawOwner && rawOwner !== 'all' ? rawOwner : null;
 
@@ -1806,6 +1821,29 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }
         }
 
+        if (method === 'POST' && url.pathname === '/api/actions/cross-collateral/opt-in') {
+          const body = await readJsonBody(req);
+          const enabled = Boolean(body.enabled);
+          const now = new Date();
+          const resOpt = db.setCrossCollateralOptIn(session.discordId, enabled, now);
+          if (!resOpt.ok) {
+            sendJson(res, 422, { ok: false, error: resOpt.error });
+            return;
+          }
+          const balance = db.getBalanceBreakdown(session.discordId, now);
+          const maxPledgeable =
+            balance.activeLoanStatus === 'defaulted'
+              ? 0
+              : Math.max(0, Math.round((balance.total - balance.collateralLocked) * 100) / 100);
+          logger.info(`[actions] UI cross-collateral opt-in user=${session.discordId} enabled=${enabled}`);
+          sendJson(res, 200, {
+            ok: true,
+            crossCollateral: { ...resOpt.state, maxPledgeable },
+            balance,
+          });
+          return;
+        }
+
         if (method === 'POST' && url.pathname === '/api/bonds/buy') {
           const body = await readJsonBody(req);
           const termDays = Number(body.termDays);
@@ -1872,6 +1910,14 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         (method === 'GET' || isHead) &&
         (url.pathname === '/' ||
           url.pathname === '/index.html' ||
+          url.pathname === '/account' ||
+          url.pathname === '/account/wallet' ||
+          url.pathname === '/account/loans' ||
+          url.pathname === '/account/bonds' ||
+          url.pathname === '/account/collateral' ||
+          url.pathname === '/account/seed' ||
+          url.pathname === '/account/activity' ||
+          url.pathname === '/account/admin' ||
           url.pathname === '/loans' ||
           url.pathname === '/fed' ||
           url.pathname === '/bonds' ||

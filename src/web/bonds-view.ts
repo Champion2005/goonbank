@@ -1,114 +1,79 @@
-export const BONDS_PAGE_HTML = `    <!-- PAGE: GOONBANK BONDS MARKET -->
-    <main id="page-bonds" class="page">
-      <div class="loan-masthead">
-        <h1 class="loan-masthead-title">GoonBank <em>Bonds</em></h1>
-        <a href="/fed" data-route="/fed" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">GoonBank Federal Reserve →</a>
-      </div>
-
-      <div class="grid-3" style="margin-bottom:20px;">
+export const BONDS_SUBPAGE_HTML = `      <!-- SUBPAGE: BONDS (/account/bonds) -->
+      <div id="sub-bonds" class="account-subpage stack">
         <section class="card highlight">
-          <div class="metric-label"><span>Active Bonds TVL</span></div>
-          <div class="metric-val sm gold" id="bondsKpiTvl">0</div>
-          <div class="metric-foot"><span>Active bonds: <strong id="bondsKpiActiveCnt">0</strong></span></div>
-        </section>
-        <section class="card">
-          <div class="metric-label"><span>Today&rsquo;s Curve Range</span></div>
-          <div class="metric-val sm" id="bondsKpiRange">—</div>
-          <div class="metric-foot"><span>Shape: <strong id="bondsKpiShape">normal</strong></span></div>
-        </section>
-        <section class="card">
-          <div class="metric-label"><span>Unlocked Balance</span></div>
-          <div class="metric-val sm" id="bondsKpiUnlocked">—</div>
-          <div class="metric-foot"><span>Early exit spread: <strong>0.50%</strong></span></div>
-        </section>
-      </div>
-
-      <!-- Fixed-Rate GoonBank Bonds Market (1d, 3d, 7d, 30d) -->
-      <section class="card highlight" style="margin-bottom:20px;">
-        <div class="section-head">
-          <h2 class="section-title">Fixed-Rate Market</h2>
-          <span class="mono muted" id="bondUnlockedLabel" style="font-size:12px;">Select a maturity below</span>
-        </div>
-
-        <div class="grid-4" id="bondTenorCards" style="margin-bottom:18px;">
-          <div class="empty" style="grid-column:1 / -1;">Loading bond curve...</div>
-        </div>
-
-        <!-- Logged-out Bond Gate -->
-        <div id="bondsAuthGate" class="gate-card hidden" style="padding:18px 0 4px;">
-          <p style="margin-bottom:12px;">Sign in with Discord to lock fixed-rate GoonBank Bonds or sell active bonds early at live mark-to-market yield.</p>
-          <div class="gate-actions">
-            <a href="https://discord.gg/DKbT7mYXW" target="_blank" rel="noopener noreferrer" class="btn">Join Doom Core Discord ↗</a>
-            <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+          <div class="section-head">
+            <h2 class="section-title">Fixed-Rate GoonBank Bonds</h2>
+            <a href="/fed" data-route="/fed" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Yield Curve &amp; Fed →</a>
           </div>
-        </div>
 
-        <!-- Authenticated Buy Bond Ticket -->
-        <form id="buyBondForm" class="bond-ticket hidden">
-          <div class="bond-ticket-row">
+          <div class="grid-4" id="bondTenorCards" style="margin-bottom:16px;">
+            <div class="empty" style="grid-column:1 / -1;">Loading bond curve...</div>
+          </div>
+
+          <form id="buyBondForm" class="bond-ticket">
+            <div class="bond-ticket-row">
+              <div>
+                <label for="bondTermSelect" class="bond-label">Bond Maturity</label>
+                <select id="bondTermSelect" class="select" style="width:100%;">
+                  <option value="1">1-Day Bond</option>
+                  <option value="3">3-Day Bond</option>
+                  <option value="7" selected>7-Day Bond</option>
+                  <option value="30">30-Day Bond</option>
+                </select>
+              </div>
+              <div>
+                <label for="bondAmountInput" class="bond-label">Principal (from unlocked deposits)</label>
+                <input type="number" id="bondAmountInput" class="input" min="10" step="any" placeholder="e.g. 25000" required />
+              </div>
+              <div style="display:flex;align-items:flex-end;gap:6px;">
+                <button type="button" class="btn ghost bond-pct-btn" data-pct="0.25">25%</button>
+                <button type="button" class="btn ghost bond-pct-btn" data-pct="0.5">50%</button>
+                <button type="button" class="btn ghost bond-pct-btn" data-pct="1">Max</button>
+                <button type="submit" class="btn" id="buyBondBtn">Lock Bond</button>
+              </div>
+            </div>
+
+            <div class="grid-4" style="margin-top:12px;margin-bottom:0;">
+              <div class="mini-stat"><div class="k">Locked Daily Rate</div><div class="v gold" id="bondPvRate">—</div></div>
+              <div class="mini-stat"><div class="k">Maturity Payout (Face)</div><div class="v pos" id="bondPvFace">—</div></div>
+              <div class="mini-stat"><div class="k">Fixed Profit at Maturity</div><div class="v gold" id="bondPvProfit">—</div></div>
+              <div class="mini-stat"><div class="k">GoonScore™ Bonus</div><div class="v" id="bondPvScore">Hold ≥3d to earn</div></div>
+            </div>
+            <div id="buyBondFeedback" class="inline-status" style="margin-top:10px;"></div>
+          </form>
+        </section>
+
+        <section id="myBondsCard" class="card">
+          <div class="section-head">
             <div>
-              <label for="bondTermSelect" class="bond-label">Bond Maturity</label>
-              <select id="bondTermSelect" class="select" style="width:100%;">
-                <option value="1">1-Day Bond</option>
-                <option value="3">3-Day Bond</option>
-                <option value="7" selected>7-Day Bond</option>
-                <option value="30">30-Day Bond</option>
-              </select>
+              <h2 class="section-title">My Bonds Portfolio</h2>
+              <p class="muted" style="font-size:12px;margin-top:2px;">
+                Hold to maturity for 100% Face Value, or sell early at live Mark-to-Market PV (0.50% spread).
+              </p>
             </div>
-            <div>
-              <label for="bondAmountInput" class="bond-label">Principal (from GoonBank deposits)</label>
-              <input type="number" id="bondAmountInput" class="input" min="10" step="any" placeholder="e.g. 25000" required />
-            </div>
-            <div style="display:flex;align-items:flex-end;gap:6px;">
-              <button type="button" class="btn ghost bond-pct-btn" data-pct="0.25">25%</button>
-              <button type="button" class="btn ghost bond-pct-btn" data-pct="0.5">50%</button>
-              <button type="button" class="btn ghost bond-pct-btn" data-pct="1">Max</button>
-              <button type="submit" class="btn" id="buyBondBtn">Lock Bond</button>
-            </div>
+            <span class="mono muted" id="myBondsSummary" style="font-size:12px;">0 active</span>
           </div>
-
-          <div class="grid-4" style="margin-top:12px;margin-bottom:0;">
-            <div class="mini-stat"><div class="k">Locked Daily Rate</div><div class="v gold" id="bondPvRate">—</div></div>
-            <div class="mini-stat"><div class="k">Maturity Payout (Face)</div><div class="v pos" id="bondPvFace">—</div></div>
-            <div class="mini-stat"><div class="k">Fixed Profit at Maturity</div><div class="v gold" id="bondPvProfit">—</div></div>
-            <div class="mini-stat"><div class="k">GoonScore™ Bonus</div><div class="v" id="bondPvScore">Hold ≥3d to earn</div></div>
+          <div id="redeemBondFeedback" class="inline-status" style="margin-bottom:10px;"></div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Bond</th>
+                  <th class="num">Principal</th>
+                  <th class="num">Locked vs Mkt</th>
+                  <th class="num">Book / MTM Value</th>
+                  <th class="num">Early Buyback</th>
+                  <th class="num">Maturity (Face)</th>
+                  <th class="num">Action</th>
+                </tr>
+              </thead>
+              <tbody id="myBondsBody">
+                <tr><td colspan="7" class="empty">No bonds yet. Lock a fixed-rate bond above to start.</td></tr>
+              </tbody>
+            </table>
           </div>
-          <div id="buyBondFeedback" class="inline-status" style="margin-top:10px;"></div>
-        </form>
-      </section>
-
-      <!-- Active & Historical GoonBank Bonds Portfolio (Mark-to-Market Buyback) -->
-      <section id="myBondsCard" class="card hidden">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title">My Bonds Portfolio</h2>
-            <p class="muted" style="font-size:12px;margin-top:2px;">
-              Hold to maturity for 100% Face Value, or sell early to GoonBank at live Mark-to-Market PV (0.50% spread).
-            </p>
-          </div>
-          <span class="mono muted" id="myBondsSummary" style="font-size:12px;">0 active</span>
-        </div>
-        <div id="redeemBondFeedback" class="inline-status" style="margin-bottom:10px;"></div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Bond</th>
-                <th class="num">Principal</th>
-                <th class="num">Locked vs Mkt</th>
-                <th class="num">Book / MTM Value</th>
-                <th class="num">Early Buyback</th>
-                <th class="num">Maturity (Face)</th>
-                <th class="num">Action</th>
-              </tr>
-            </thead>
-            <tbody id="myBondsBody">
-              <tr><td colspan="7" class="empty">No bonds yet. Lock a fixed-rate bond above to start.</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </main>`;
+        </section>
+      </div>`;
 
 export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
 
@@ -155,14 +120,8 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
     function renderBondsPage(data) {
       if (!data || !data.current) return;
       const cur = data.current;
-      const bm = data.bondMarket || {};
 
       const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-      setTxt('bondsKpiTvl', fmtNum(bm.activePrincipal || 0));
-      setTxt('bondsKpiActiveCnt', String(bm.activeCount || 0));
-      setTxt('bondsKpiRange', fedFmtPct2(cur.bond1dRateBps) + ' – ' + fedFmtPct2(cur.bond30dRateBps));
-      setTxt('bondsKpiShape', cur.curveShape || 'normal');
-      setTxt('bondsKpiUnlocked', data.myBalance ? fmtNum(data.myBalance.withdrawable) : '—');
 
       const cardsEl = document.getElementById('bondTenorCards');
       if (cardsEl && Array.isArray(cur.curve)) {
@@ -174,7 +133,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
             '<button type="button" class="bond-tenor-card ' + (isSel ? 'is-selected' : '') + '" data-term="' + pt.termDays + '">' +
               '<div class="bond-tenor-head">' +
                 '<span class="bond-tenor-name">' + pt.termDays + '-Day Bond</span>' +
-                '<span class="tag ' + (isSel ? 'gold' : '') + '" style="font-size:10px;">' + durationLabels[pt.termDays] + '</span>' +
+                '<span class="mono ' + (isSel ? 'gold' : 'muted') + '" style="font-size:11px;">' + durationLabels[pt.termDays] + '</span>' +
               '</div>' +
               '<div class="bond-tenor-rate">' + fedFmtPct2(pt.dailyRateBps) + '<span>/day</span></div>' +
               '<div class="bond-tenor-meta">' +
@@ -184,19 +143,6 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
             '</button>'
           );
         }).join('');
-      }
-
-      const isAuthed = Boolean(state.data?.auth?.authenticated || data.myBalance);
-      const oauthOn = state.data?.auth ? Boolean(state.data.auth.enabled) : true;
-      document.getElementById('bondsAuthGate')?.classList.toggle('hidden', isAuthed || !oauthOn);
-      document.getElementById('buyBondForm')?.classList.toggle('hidden', !isAuthed);
-      document.getElementById('myBondsCard')?.classList.toggle('hidden', !isAuthed);
-
-      const unlockEl = document.getElementById('bondUnlockedLabel');
-      if (unlockEl) {
-        unlockEl.textContent = data.myBalance
-          ? 'Unlocked balance: ' + fmtNum(data.myBalance.withdrawable)
-          : 'Sign in to lock bonds';
       }
 
       updateBondPreview();
@@ -214,9 +160,10 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
             const v = b.valuation;
             if (b.status !== 'active') {
               const pnl = (b.settlementPayout ?? b.faceValue) - b.principal;
+              const statusCls = b.status === 'matured' ? 'pos' : 'gold';
               return (
                 '<tr>' +
-                  '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd <span class="tag ' + esc(b.status) + '">' + esc(b.status.replace('_', ' ')) + '</span></td>' +
+                  '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd <span class="' + statusCls + '" style="font-size:11px;margin-left:4px;">' + esc(b.status.replace('_', ' ')) + '</span></td>' +
                   '<td class="num">' + fmtNum(b.principal) + '</td>' +
                   '<td class="num muted">' + fedFmtPct2(b.lockedDailyRateBps) + '/d</td>' +
                   '<td class="num muted">' + (b.settlementMarketRateBps ? 'Sold @ ' + fedFmtPct2(b.settlementMarketRateBps) + '/d' : 'Matured') + '</td>' +
@@ -277,7 +224,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
 
       document.querySelectorAll('.bond-pct-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
-          const avail = state.fed.data?.myBalance?.withdrawable ?? 0;
+          const avail = state.fed.data?.myBalance?.withdrawable ?? state.data?.me?.account?.withdrawable ?? 0;
           const pct = Number(btn.dataset.pct) || 0;
           const val = Math.floor(avail * pct * 100) / 100;
           const inp = document.getElementById('bondAmountInput');
@@ -299,7 +246,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
           document.getElementById('bondAmountInput').value = '';
           showInlineStatus(
             'buyBondFeedback',
-            'Locked ' + res.bond.termDays + 'd GoonBank Bond #' + res.bond.id + ' (' + fmtNum(res.bond.principal) + ' @ ' + fedFmtPct2(res.bond.lockedDailyRateBps) + '/d -> ' + fmtNum(res.bond.faceValue) + ' at maturity).',
+            'Locked ' + res.bond.termDays + 'd GoonBank Bond #' + res.bond.id + ' (' + fmtNum(res.bond.principal) + ' @ ' + fedFmtPct2(res.bond.lockedDailyRateBps) + '/d → ' + fmtNum(res.bond.faceValue) + ' at maturity).',
             'ok',
           );
           await Promise.all([loadFed(), load()]);
@@ -324,7 +271,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
           const res = await apiMutate('POST', '/api/bonds/' + bondId + '/redeem');
           showInlineStatus(
             'redeemBondFeedback',
-            'Sold GoonBank Bond #' + bondId + ' back to GoonBank for ' + fmtNum(res.payout) + ' ClodCoins (credited to your balance).',
+            'Sold GoonBank Bond #' + bondId + ' back to GoonBank for ' + fmtNum(res.payout) + ' ClodCoins.',
             'ok',
           );
           await Promise.all([loadFed(), load()]);

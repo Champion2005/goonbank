@@ -120,6 +120,8 @@ export interface LoanRecord {
   principal: number;
   remainingPrincipal: number;
   accruedInterest: number;
+  interestPaid: number;
+  totalRepaid: number;
   totalOwed: number;
   collateralRequired: number;
   dailyRateBps: number;
@@ -368,11 +370,15 @@ interface RawLoanRow {
   closed_at: string | null;
   last_interest_at: string | null;
   interest_carry: number;
+  interest_paid_units?: number;
+  total_repaid_units?: number;
 }
 
 function mapLoanRow(r: RawLoanRow): LoanRecord {
   const remainingPrincipalUnits = Number(r.remaining_principal);
   const accruedInterestUnits = Number(r.accrued_interest);
+  const interestPaidUnits = Number(r.interest_paid_units ?? 0);
+  const totalRepaidUnits = Number(r.total_repaid_units ?? 0);
   return {
     id: Number(r.id),
     clodRequestId: r.clod_request_id,
@@ -380,6 +386,8 @@ function mapLoanRow(r: RawLoanRow): LoanRecord {
     principal: fromUnits(Number(r.principal)),
     remainingPrincipal: fromUnits(remainingPrincipalUnits),
     accruedInterest: fromUnits(accruedInterestUnits),
+    interestPaid: fromUnits(interestPaidUnits),
+    totalRepaid: fromUnits(totalRepaidUnits),
     totalOwed: fromUnits(remainingPrincipalUnits + accruedInterestUnits),
     collateralRequired: fromUnits(Number(r.collateral_required)),
     dailyRateBps: Number(r.daily_rate_bps),
@@ -1875,17 +1883,21 @@ export class GoonBankDB {
   public getLoansByOwner(clodOwner: string, limit = 25): LoanRecord[] {
     const rows = this.sqlite
       .prepare(
-        `SELECT * FROM loans
-         WHERE clod_owner = ?
+        `SELECT
+           l.*,
+           COALESCE((SELECT SUM(r.applied_interest) FROM loan_repayments r WHERE r.loan_id = l.id), 0) AS interest_paid_units,
+           COALESCE((SELECT SUM(r.amount) FROM loan_repayments r WHERE r.loan_id = l.id), 0) AS total_repaid_units
+         FROM loans l
+         WHERE l.clod_owner = ?
          ORDER BY
-           CASE status
+           CASE l.status
              WHEN 'defaulted' THEN 0
              WHEN 'active' THEN 1
              WHEN 'pending' THEN 2
              WHEN 'repaid' THEN 3
              ELSE 4
            END,
-           created_at DESC, id DESC
+           l.created_at DESC, l.id DESC
          LIMIT ?`,
       )
       .all(clodOwner, limit) as unknown as RawLoanRow[];
@@ -1946,9 +1958,11 @@ export class GoonBankDB {
         : 0;
 
     const totalRepaidUnits = repRows.reduce((sum, r) => sum + Number(r.amount), 0);
+    const interestPaidUnits = repRows.reduce((sum, r) => sum + Number(r.applied_interest), 0);
 
     return {
       ...loan,
+      interestPaid: fromUnits(interestPaidUnits),
       nextMidnightInterest: fromUnits(next24hInterestUnits),
       next24hInterest: fromUnits(next24hInterestUnits),
       nextHourInterest: fromUnits(nextHourInterestUnits),
@@ -1977,16 +1991,20 @@ export class GoonBankDB {
   public getAllLoans(limit = 50): LoanRecord[] {
     const rows = this.sqlite
       .prepare(
-        `SELECT * FROM loans
+        `SELECT
+           l.*,
+           COALESCE((SELECT SUM(r.applied_interest) FROM loan_repayments r WHERE r.loan_id = l.id), 0) AS interest_paid_units,
+           COALESCE((SELECT SUM(r.amount) FROM loan_repayments r WHERE r.loan_id = l.id), 0) AS total_repaid_units
+         FROM loans l
          ORDER BY
-           CASE status
+           CASE l.status
              WHEN 'defaulted' THEN 0
              WHEN 'active' THEN 1
              WHEN 'pending' THEN 2
              WHEN 'repaid' THEN 3
              ELSE 4
            END,
-           created_at DESC, id DESC
+           l.created_at DESC, l.id DESC
          LIMIT ?`,
       )
       .all(limit) as unknown as RawLoanRow[];

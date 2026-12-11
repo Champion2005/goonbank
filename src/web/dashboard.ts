@@ -1,9 +1,9 @@
 import { DASHBOARD_STYLES } from './styles.js';
-import { ACTIVITY_CLIENT_SCRIPT, ACTIVITY_PAGE_HTML } from './activity-view.js';
-import { BONDS_CLIENT_SCRIPT, BONDS_PAGE_HTML } from './bonds-view.js';
+import { ACCOUNT_CLIENT_SCRIPT, ACCOUNT_PAGE_HTML } from './account-view.js';
+import { ACTIVITY_CLIENT_SCRIPT } from './activity-view.js';
+import { BONDS_CLIENT_SCRIPT } from './bonds-view.js';
 import { FED_CLIENT_SCRIPT, FED_PAGE_HTML } from './fed-view.js';
 import { GUIDE_CLIENT_SCRIPT, GUIDE_PAGE_HTML } from './guide-view.js';
-import { RUNNER_ACCOUNT_HTML, RUNNER_CLIENT_SCRIPT } from './runner-view.js';
 
 export function renderDashboardHtml(): string {
   return `<!DOCTYPE html>
@@ -29,10 +29,8 @@ ${DASHBOARD_STYLES}
       </a>
       <nav class="nav" id="mainNav">
         <a href="/" data-route="/">Overview</a>
-        <a href="/loans" data-route="/loans">Loans</a>
+        <a href="/account" data-route="/account">My Account</a>
         <a href="/fed" data-route="/fed">Fed</a>
-        <a href="/bonds" data-route="/bonds">Bonds</a>
-        <a href="/activity" data-route="/activity">Activity</a>
         <a href="/guide" data-route="/guide">Guide</a>
       </nav>
       <div class="topbar-right">
@@ -49,7 +47,7 @@ ${DASHBOARD_STYLES}
     <div id="alertBox" class="alert"></div>
     <div id="actionToast" class="alert"></div>
 
-    <!-- PAGE 1: OVERVIEW -->
+    <!-- PAGE 1: PUBLIC BANK OVERVIEW -->
     <main id="page-overview" class="page">
       <section class="cs-promo" aria-label="ClodStreet, A GoonBank Service">
         <div class="cs-promo-copy">
@@ -102,330 +100,45 @@ ${DASHBOARD_STYLES}
 
         <section class="card">
           <div class="metric-label">
-            <span>Loans</span>
-            <a href="/loans" data-route="/loans" style="color:var(--gold);text-decoration:none;font-size:12px;">Open loans →</a>
+            <span>Loan Pool</span>
+            <a href="/account/loans" data-route="/account/loans" style="color:var(--gold);text-decoration:none;font-size:12px;">My Loans →</a>
           </div>
           <div class="metric-val sm" id="kpiLoansOut">0</div>
           <div class="metric-foot">
             <span>Available to lend: <strong class="gold" id="kpiLoansAvail">0</strong></span>
             <span>Active: <strong id="kpiLoansActive">0</strong></span>
             <span>Defaulted: <strong id="kpiLoansDefault">0</strong></span>
+            <span>Util: <strong id="kpiLoansUtil">0%</strong></span>
           </div>
         </section>
       </div>
 
-      <!-- Signed-out Gate -->
-      <section id="overviewAuthGate" class="card gate-card hidden">
-        <h2 class="section-title">Account Access Restricted</h2>
-        <p>Individual balances, deposits, and loans are private. Sign in with Discord and verify server membership to manage your account.</p>
-        <div class="gate-actions">
-          <a href="https://discord.gg/DKbT7mYXW" target="_blank" rel="noopener noreferrer" class="btn">Join Doom Core Discord ↗</a>
-          <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
-        </div>
-      </section>
-
-      <!-- Authenticated Member: My Account + Command Runner -->
-      <section id="myAccountCard" class="card highlight hidden" style="margin-bottom:20px;">
+      <section class="card">
         <div class="section-head">
-          <h2 class="section-title" id="myAccountTitle">My Account</h2>
-          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;" class="mono muted">
-            <a href="/loans" data-route="/loans" id="myGoonScoreBadge" class="score-badge">GoonScore 500 · Standard</a>
-            <span id="myWithdrawableLabel">Withdrawable: 0</span>
-          </div>
-        </div>
-
-${RUNNER_ACCOUNT_HTML}
-
-        <div class="token-bar">
-          <div id="tokenStatusText">Get your token at <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> → click "show my ledger token" (stored AES-256-GCM encrypted).</div>
-          <form id="saveTokenForm" class="inline-form">
-            <input type="password" id="clodTokenInput" class="input token-input" placeholder="Paste your Clod API token..." autocomplete="off" />
-            <button type="submit" class="btn ghost" id="saveTokenBtn">Save Token</button>
-          </form>
-          <div id="savedTokenActions" class="inline-form hidden">
-            <button type="button" class="btn ghost" id="viewTokenBtn">View Token</button>
-            <button type="button" class="btn danger" id="removeTokenBtn">Remove</button>
-          </div>
-          <div id="tokenRevealBox" class="token-reveal-box hidden">
-            <div class="code" id="revealedTokenCode"></div>
-            <button type="button" class="btn ghost" id="copyRevealedTokenBtn">Copy</button>
-          </div>
-          <div id="tokenFeedback" class="inline-status" style="width:100%;"></div>
-        </div>
-
-        <div id="queuedActionsBox" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
-          <div class="section-head" style="margin-bottom:8px;">
-            <span class="section-title" style="font-size:13px;">Queued Actions (Auto-retry on Clod recovery)</span>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Action</th>
-                  <th class="num">Amount</th>
-                  <th>Status</th>
-                  <th class="num">Created</th>
-                  <th class="num"></th>
-                </tr>
-              </thead>
-              <tbody id="queuedActionsBody"></tbody>
-            </table>
-          </div>
-        </div>
-      </section>
-
-      <!-- Admin-only: All Depositors Table -->
-      <section id="adminDepositorsCard" class="card hidden">
-        <div class="section-head">
-          <h2 class="section-title">All Depositors</h2>
-          <input type="search" id="accountSearch" class="search" placeholder="Search account..." autocomplete="off" />
+          <h2 class="section-title">Daily Interest Runs</h2>
+          <a href="/account" data-route="/account" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">My Account →</a>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Account</th>
-                <th class="num">Total</th>
-                <th class="num">Eligible (≥24h)</th>
-                <th class="num">Locked (&lt;24h)</th>
-                <th class="num">Collateral</th>
-                <th class="num">Loan Owed</th>
+                <th>Date (ET)</th>
+                <th class="num">Federal Reserve Rate</th>
+                <th class="num">Total Paid</th>
+                <th class="num">Executed (UTC)</th>
               </tr>
             </thead>
-            <tbody id="accountsBody">
-              <tr><td colspan="6" class="empty">No deposits yet.</td></tr>
+            <tbody id="interestRunsBody">
+              <tr><td colspan="4" class="empty">No interest runs yet.</td></tr>
             </tbody>
           </table>
         </div>
       </section>
     </main>
 
-    <!-- PAGE 2: LOANS -->
-    <main id="page-loans" class="page">
-      <div class="loan-masthead">
-        <h1 class="loan-masthead-title">GoonBank <em>Treasury</em></h1>
-        <form id="loanLookupForm" class="inline-form hidden">
-          <input type="search" id="loanLookupInput" class="search" placeholder="Admin lookup: username or ID..." autocomplete="off" />
-          <button type="submit" class="btn">Inspect</button>
-        </form>
-      </div>
-
-      <div class="grid-3">
-        <section class="card highlight">
-          <div class="metric-label"><span>Available to Lend</span></div>
-          <div class="metric-val sm gold" id="loanAvail">0</div>
-          <div class="metric-foot"><span>75% cap: <strong id="loanCap">0</strong></span></div>
-        </section>
-        <section class="card">
-          <div class="metric-label"><span>Outstanding (Principal + Interest)</span></div>
-          <div class="metric-val sm" id="loanOut">0</div>
-          <div class="metric-foot"><span>Pool utilization: <strong id="loanUtil">0%</strong></span></div>
-        </section>
-        <section class="card">
-          <div class="metric-label"><span>Total Loan Pool</span></div>
-          <div class="metric-val sm" id="loanPool">0</div>
-          <div class="metric-foot">
-            <span>Active: <strong id="loanActiveCnt">0</strong></span>
-            <span>Defaulted: <strong class="neg" id="loanDefaultCnt">0</strong></span>
-          </div>
-        </section>
-      </div>
-
-      <div class="grid-2" style="margin-bottom:24px;">
-        <div class="card highlight">
-          <div class="metric-label" style="align-items:baseline;">
-            <span class="score-brand">Goon<em>Score</em><sup class="tm">™</sup></span>
-            <span class="mono gold" id="myLoanScoreLabel">Starts at 500 · Standard</span>
-          </div>
-          <div class="score-bar-track">
-            <div class="score-bar-fill" id="scoreBarFill" style="width:33.3%;"></div>
-          </div>
-          <div class="rate-sub" id="myLoanScoreNote" style="margin-top:6px;margin-bottom:12px;">Starts at 500 · See <a class="doc-link" href="/guide" data-route="/guide">Guide</a> for full loan terms</div>
-          <div class="table-wrap">
-            <table class="tier-table">
-              <thead>
-                <tr>
-                  <th>Score</th>
-                  <th>Tier</th>
-                  <th class="num">Rate / Day</th>
-                  <th class="num">Deposit Mult.</th>
-                  <th class="num">Uncollateralized</th>
-                </tr>
-              </thead>
-              <tbody id="loanTiersList">
-                <tr><td class="mono muted">300–400</td><td>Restricted</td><td class="num">18%</td><td class="num">2×</td><td class="num muted">None</td></tr>
-                <tr class="is-current"><td class="mono muted">401–600</td><td>Standard</td><td class="num gold">12%</td><td class="num">5×</td><td class="num">50,000</td></tr>
-                <tr><td class="mono muted">601–800</td><td>Prime</td><td class="num">10%</td><td class="num">10×</td><td class="num">200,000</td></tr>
-                <tr><td class="mono muted">801–900</td><td>Apex</td><td class="num">6%</td><td class="num">20×</td><td class="num">500,000</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div class="card terms-card">
-          <div class="metric-label">
-            <span id="termsCardHeading">Loan Interest &amp; Limits</span>
-            <span class="tag standard" id="termsTierTag">Standard</span>
-          </div>
-          <div class="rate-split">
-            <div>
-              <div class="metric-val sm gold" id="termActiveRate">12% / day</div>
-              <div class="rate-sub" id="termWindow">Standard continuous rate · 7d term</div>
-            </div>
-            <div>
-              <div class="metric-val sm neg" id="termDefault">100% / day</div>
-              <div class="rate-sub" id="termDefaultSub">After 7d unpaid · default penalty</div>
-            </div>
-          </div>
-          <div class="grid-2" style="margin-bottom:0;gap:10px;">
-            <div class="mini-stat">
-              <div class="k">Deposit Multiplier</div>
-              <div class="v" id="termMult">5× deposits</div>
-            </div>
-            <div class="mini-stat">
-              <div class="k">Uncollateralized Cap</div>
-              <div class="v gold" id="termUncol">50,000</div>
-            </div>
-          </div>
-          <div class="metric-foot"><span>1 open loan per user · Collateral seized &amp; deposits garnished on default</span></div>
-        </div>
-      </div>
-
-      <div class="stack">
-        <!-- Logged-out Loans Gate -->
-        <section id="loansAuthGate" class="card gate-card hidden">
-          <h2 class="section-title">Sign in to Borrow or View Your Loan</h2>
-          <p>Loan balances and borrowing actions require Discord server verification.</p>
-          <div class="gate-actions">
-            <a href="https://discord.gg/DKbT7mYXW" target="_blank" rel="noopener noreferrer" class="btn">Join Doom Core Discord ↗</a>
-            <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
-          </div>
-        </section>
-
-        <!-- Authenticated Member: 1-Click Borrow or Repay Panel -->
-        <section id="myLoanActionCard" class="card highlight hidden">
-          <div class="section-head">
-            <h2 class="section-title" id="myLoanActionTitle">Borrow from Treasury</h2>
-            <span class="mono gold" id="myLoanLimitLabel">Max borrowable: 0</span>
-          </div>
-          <div id="myLoanActionBody"></div>
-        </section>
-
-        <!-- Scoped Loans Table (Own loans for member, All loans for admin) -->
-        <section id="loansTableCard" class="card hidden">
-          <div class="section-head">
-            <h2 class="section-title" id="loansTableTitle">My Loans</h2>
-            <span class="muted" style="font-size:12px;">Click any loan for full breakdown &amp; history</span>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Borrower</th>
-                  <th class="num">Principal</th>
-                  <th class="num">Interest</th>
-                  <th class="num">Total Owed</th>
-                  <th class="num">Collateral</th>
-                  <th>Status</th>
-                  <th class="num">Due (UTC)</th>
-                </tr>
-              </thead>
-              <tbody id="loansBody">
-                <tr><td colspan="8" class="empty">No loans yet.</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <!-- Interactive Loan Payoff & Eligibility Calculator (Always available) -->
-        <section class="card">
-          <div class="section-head">
-            <h2 class="section-title">Loan Calculator</h2>
-            <span id="calcEligibility" class="tag credited">Eligible</span>
-          </div>
-          <div class="calc-grid">
-            <div>
-              <div class="field">
-                <label for="calcTier">
-                  <span>GoonScore Tier</span>
-                  <span class="mono muted" id="calcTierMeta">401–600 · 12%/day · 5×</span>
-                </label>
-                <select id="calcTier" class="select" style="width:100%;">
-                  <option value="restricted">Restricted (300–400 · 18% · 2× · none)</option>
-                  <option value="standard" selected>Standard (401–600 · 12% · 5× · 50k)</option>
-                  <option value="prime">Prime (601–800 · 10% · 10× · 200k)</option>
-                  <option value="apex">Apex (801–900 · 6% · 20× · 500k)</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="calcAmount">
-                  <span>Borrow Amount</span>
-                  <span class="mono muted" id="calcMaxHint">Max: 50,000</span>
-                </label>
-                <input type="number" id="calcAmount" min="1" step="100" value="10000" />
-                <div class="presets">
-                  <button type="button" class="btn ghost calc-preset" data-amt="10000">10k</button>
-                  <button type="button" class="btn ghost calc-preset" data-amt="50000">50k</button>
-                  <button type="button" class="btn ghost calc-preset" data-amt="100000">100k</button>
-                  <button type="button" class="btn ghost calc-preset" data-amt="500000">500k</button>
-                </div>
-              </div>
-              <div class="field">
-                <label for="calcDeposits">
-                  <span id="calcDepositsLabel">Your GoonBank Deposits (for 5× collateral tier)</span>
-                </label>
-                <input type="number" id="calcDeposits" min="0" step="any" value="0" />
-              </div>
-              <div class="field">
-                <label for="calcDays">
-                  <span>Repay on Day <strong class="mono gold" id="calcDaysLabel">7</strong></span>
-                  <span class="muted" id="calcRateLabel">12% / day</span>
-                </label>
-                <input type="range" id="calcDays" min="1" max="10" value="7" />
-              </div>
-              <div class="calc-summary">
-                <div class="mini-stat">
-                  <div class="k">Total Payoff</div>
-                  <div class="v gold" id="calcTotal">22,106.81</div>
-                </div>
-                <div class="mini-stat">
-                  <div class="k">Total Interest</div>
-                  <div class="v" id="calcInterest">12,106.81</div>
-                </div>
-                <div class="mini-stat">
-                  <div class="k">Collateral Locked</div>
-                  <div class="v" id="calcCollateral">0</div>
-                </div>
-              </div>
-              <div class="copy-row">
-                <div class="code" id="calcRequestCmd">POST /request ...</div>
-                <button type="button" class="btn ghost" id="copyCalcCmd">Copy</button>
-              </div>
-            </div>
-
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Day</th>
-                    <th>Rate</th>
-                    <th class="num">Daily Interest</th>
-                    <th class="num">Total Owed</th>
-                  </tr>
-                </thead>
-                <tbody id="calcScheduleBody"></tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-      </div>
-    </main>
+${ACCOUNT_PAGE_HTML}
 
 ${FED_PAGE_HTML}
-
-${BONDS_PAGE_HTML}
-
-${ACTIVITY_PAGE_HTML}
 
 ${GUIDE_PAGE_HTML}
   </div>
@@ -436,7 +149,7 @@ ${GUIDE_PAGE_HTML}
       <div class="section-head">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <h2 class="section-title" id="detailHeading">Loan Details</h2>
-          <span id="detailStatusTag" class="tag"></span>
+          <span id="detailStatusTag" class="mono" style="font-size:12px;"></span>
         </div>
         <button type="button" id="closeDetailBtn" class="btn ghost" aria-label="Close modal">Close</button>
       </div>
@@ -448,6 +161,7 @@ ${GUIDE_PAGE_HTML}
     const state = {
       data: null,
       route: '/',
+      accountSub: 'wallet',
       search: '',
       nextInterestIso: null,
       selectedLoanId: null,
@@ -458,13 +172,21 @@ ${GUIDE_PAGE_HTML}
     };
 
     const ROUTES = {
-      '/': 'page-overview',
-      '/loans': 'page-loans',
-      '/fed': 'page-fed',
-      '/research': 'page-fed',
-      '/bonds': 'page-bonds',
-      '/activity': 'page-activity',
-      '/guide': 'page-guide',
+      '/': { page: 'page-overview', nav: '/' },
+      '/account': { page: 'page-account', nav: '/account', sub: 'wallet' },
+      '/account/wallet': { page: 'page-account', nav: '/account', sub: 'wallet' },
+      '/account/loans': { page: 'page-account', nav: '/account', sub: 'loans' },
+      '/account/bonds': { page: 'page-account', nav: '/account', sub: 'bonds' },
+      '/account/collateral': { page: 'page-account', nav: '/account', sub: 'collateral' },
+      '/account/seed': { page: 'page-account', nav: '/account', sub: 'seed' },
+      '/account/activity': { page: 'page-account', nav: '/account', sub: 'activity' },
+      '/account/admin': { page: 'page-account', nav: '/account', sub: 'admin' },
+      '/loans': { page: 'page-account', nav: '/account', sub: 'loans' },
+      '/bonds': { page: 'page-account', nav: '/account', sub: 'bonds' },
+      '/activity': { page: 'page-account', nav: '/account', sub: 'activity' },
+      '/fed': { page: 'page-fed', nav: '/fed' },
+      '/research': { page: 'page-fed', nav: '/fed' },
+      '/guide': { page: 'page-guide', nav: '/guide' },
     };
 
     const DEFAULT_LOAN_TIERS = [
@@ -526,6 +248,13 @@ ${GUIDE_PAGE_HTML}
       return m + 'm';
     }
 
+    function loanStatusTone(status) {
+      if (status === 'repaid') return 'pos';
+      if (status === 'defaulted' || status === 'rejected') return 'neg';
+      if (status === 'active' || status === 'pending') return 'gold';
+      return 'muted';
+    }
+
     function showInlineStatus(elOrId, message, type = 'ok') {
       const el = typeof elOrId === 'string' ? document.getElementById(elOrId) : elOrId;
       if (!el) return;
@@ -561,28 +290,36 @@ ${GUIDE_PAGE_HTML}
 
     function setRoute(path, push = false) {
       const normalized = ROUTES[path] ? path : '/';
-      state.route = normalized;
-      if (push && window.location.pathname !== normalized) {
-        window.history.pushState({}, '', normalized);
+      const cfg = ROUTES[normalized];
+      const canonical =
+        normalized === '/loans' ? '/account/loans' :
+        normalized === '/bonds' ? '/account/bonds' :
+        normalized === '/activity' ? '/account/activity' :
+        normalized === '/research' ? '/fed' :
+        normalized;
+      state.route = canonical;
+      if (push && window.location.pathname !== canonical) {
+        window.history.pushState({}, '', canonical);
       }
-      const activePageId = ROUTES[normalized];
-      new Set(Object.values(ROUTES)).forEach((id) => {
-        document.getElementById(id).classList.toggle('active', id === activePageId);
+
+      const activePageId = cfg.page;
+      new Set(Object.values(ROUTES).map((r) => r.page)).forEach((id) => {
+        document.getElementById(id)?.classList.toggle('active', id === activePageId);
       });
       document.querySelectorAll('#mainNav a').forEach((a) => {
-        const matchRoute = normalized === '/research' ? '/fed' : normalized;
-        a.classList.toggle('active', a.dataset.route === matchRoute);
+        a.classList.toggle('active', a.dataset.route === cfg.nav);
       });
-      if ((normalized === '/fed' || normalized === '/research' || normalized === '/bonds' || normalized === '/' || normalized === '/guide') && typeof loadFed === 'function') {
+
+      if (cfg.sub && typeof activateAccountSubpage === 'function') {
+        activateAccountSubpage(cfg.sub);
+      }
+      if ((cfg.page === 'page-fed' || cfg.sub === 'bonds') && typeof loadFed === 'function') {
         void loadFed();
       }
-      if ((normalized === '/fed' || normalized === '/research') && typeof loadResearch === 'function') {
+      if (cfg.page === 'page-fed' && typeof loadResearch === 'function') {
         void loadResearch();
       }
-      if (normalized === '/' && typeof renderCommandRunner === 'function') {
-        renderCommandRunner(false);
-      }
-      if (normalized === '/guide' && typeof renderGuideDocsDynamic === 'function') {
+      if (cfg.page === 'page-guide' && typeof renderGuideDocsDynamic === 'function') {
         renderGuideDocsDynamic();
       }
     }
@@ -602,6 +339,7 @@ ${GUIDE_PAGE_HTML}
 
     function renderAccounts() {
       const tbody = document.getElementById('accountsBody');
+      if (!tbody) return;
       const rows = (state.data?.accounts ?? []).filter((a) => {
         if (!state.search) return true;
         const q = state.search.toLowerCase();
@@ -623,25 +361,42 @@ ${GUIDE_PAGE_HTML}
       \`).join('');
     }
 
-    function renderLoans() {
-      const tbody = document.getElementById('loansBody');
-      const loans = state.data?.loans ?? [];
-      if (loans.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="empty">No loans yet.</td></tr>';
-        return;
+    function renderLoanRows(loans, includeBorrower) {
+      const cols = includeBorrower ? 8 : 7;
+      if (!Array.isArray(loans) || loans.length === 0) {
+        return '<tr><td colspan="' + cols + '" class="empty">No loans yet.</td></tr>';
       }
-      tbody.innerHTML = loans.map((l) => \`
-        <tr class="clickable \${state.selectedLoanId === l.id ? 'selected-row' : ''}" data-loan-id="\${l.id}">
-          <td class="mono muted">#\${l.id}</td>
-          <td class="mono" title="\${esc(l.clodOwner)}">\${esc(l.displayName || l.clodOwner)}</td>
-          <td class="num">\${fmtNum(l.principal)}</td>
-          <td class="num \${l.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(l.accruedInterest)}</td>
-          <td class="num"><strong>\${fmtNum(l.totalOwed)}</strong></td>
-          <td class="num muted">\${l.collateralRequired > 0 ? fmtNum(l.collateralRequired) : '—'}</td>
-          <td><span class="tag \${esc(l.status)}" title="\${esc(l.rejectionReason || '')}">\${esc(l.status)}</span>\${l.rejectionReason ? ' <span class="muted" style="font-size:11px">' + esc(l.rejectionReason) + '</span>' : ''}</td>
-          <td class="num muted">\${l.status === 'repaid' ? fmtUtc(l.closedAt) : l.status === 'rejected' ? '—' : fmtUtc(l.dueAt)}</td>
-        </tr>
-      \`).join('');
+      return loans.map((l) => {
+        const isRepaid = l.status === 'repaid';
+        const interestDisplay = isRepaid ? (l.interestPaid ?? 0) : l.accruedInterest;
+        const totalDisplay = isRepaid ? (l.totalRepaid ?? (l.principal + (l.interestPaid ?? 0))) : l.totalOwed;
+        const totalLabel = isRepaid ? (fmtNum(totalDisplay) + ' <span class="muted" style="font-size:11px;">paid</span>') : fmtNum(totalDisplay);
+        const statusCls = loanStatusTone(l.status);
+        return \`
+          <tr class="clickable \${state.selectedLoanId === l.id ? 'selected-row' : ''}" data-loan-id="\${l.id}">
+            <td class="mono muted">#\${l.id}</td>
+            \${includeBorrower ? '<td class="mono" title="' + esc(l.clodOwner) + '">' + esc(l.displayName || l.clodOwner) + '</td>' : ''}
+            <td class="num">\${fmtNum(l.principal)}</td>
+            <td class="num \${l.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(interestDisplay)}</td>
+            <td class="num"><strong>\${totalLabel}</strong></td>
+            <td class="num muted">\${l.collateralRequired > 0 ? fmtNum(l.collateralRequired) : '—'}</td>
+            <td class="mono \${statusCls}" title="\${esc(l.rejectionReason || '')}">\${esc(l.status)}\${l.rejectionReason ? ' <span class="muted" style="font-size:11px">· ' + esc(l.rejectionReason) + '</span>' : ''}</td>
+            <td class="num muted">\${isRepaid ? fmtUtc(l.closedAt) : l.status === 'rejected' ? '—' : fmtUtc(l.dueAt)}</td>
+          </tr>
+        \`;
+      }).join('');
+    }
+
+    function renderLoans() {
+      const myBody = document.getElementById('myLoansBody');
+      if (myBody) {
+        const myLoans = state.data?.me?.myLoans ?? (state.data?.auth?.user?.isAdmin ? [] : (state.data?.loans ?? []));
+        myBody.innerHTML = renderLoanRows(myLoans, false);
+      }
+      const adminBody = document.getElementById('adminLoansBody');
+      if (adminBody) {
+        adminBody.innerHTML = renderLoanRows(state.data?.loans ?? [], true);
+      }
     }
 
     function closeLoanDetailModal() {
@@ -659,9 +414,6 @@ ${GUIDE_PAGE_HTML}
       const heading = document.getElementById('detailHeading');
       const tag = document.getElementById('detailStatusTag');
       const content = document.getElementById('detailContent');
-      const bankRef = state.data
-        ? JSON.stringify({ name: state.data.config.bankWalletName, owner: state.data.config.bankClodOwner })
-        : '{"name":"goonbank","owner":"673358575506292746"}';
 
       modal.classList.add('show');
       document.body.style.overflow = 'hidden';
@@ -670,11 +422,11 @@ ${GUIDE_PAGE_HTML}
       if (!loan) {
         state.selectedLoanId = null;
         heading.textContent = (borrowerBal.displayName || borrowerBal.clodOwner) + ' — No Active Loan';
-        tag.className = 'tag credited';
+        tag.className = 'mono pos';
         tag.textContent = 'clear';
         const pastHtml = (pastLoans && pastLoans.length > 0)
-          ? '<div class="table-wrap" style="margin-top:14px;"><table><thead><tr><th>ID</th><th class="num">Principal</th><th>Status</th><th class="num">Created</th></tr></thead><tbody>' +
-            pastLoans.map((l) => \`<tr class="clickable" data-loan-id="\${l.id}"><td class="mono muted">#\${l.id}</td><td class="num">\${fmtNum(l.principal)}</td><td><span class="tag \${esc(l.status)}">\${esc(l.status)}</span></td><td class="num muted">\${fmtUtc(l.createdAt)}</td></tr>\`).join('') +
+          ? '<div class="table-wrap" style="margin-top:14px;"><table><thead><tr><th>ID</th><th class="num">Principal</th><th class="num">Interest Paid</th><th>Status</th><th class="num">Created</th></tr></thead><tbody>' +
+            pastLoans.map((l) => \`<tr class="clickable" data-loan-id="\${l.id}"><td class="mono muted">#\${l.id}</td><td class="num">\${fmtNum(l.principal)}</td><td class="num gold">\${fmtNum(l.interestPaid ?? l.accruedInterest)}</td><td class="mono \${loanStatusTone(l.status)}">\${esc(l.status)}</td><td class="num muted">\${fmtUtc(l.createdAt)}</td></tr>\`).join('') +
             '</tbody></table></div>'
           : '';
         content.innerHTML = \`
@@ -690,11 +442,12 @@ ${GUIDE_PAGE_HTML}
 
       state.selectedLoanId = loan.id;
       heading.textContent = (loan.displayName || loan.clodOwner) + ' · Loan #' + loan.id;
-      tag.className = 'tag ' + loan.status;
+      tag.className = 'mono ' + loanStatusTone(loan.status);
       tag.textContent = loan.status;
 
+      const isRepaid = loan.status === 'repaid';
       const msLeft = new Date(loan.dueAt).getTime() - Date.now();
-      const dueSummary = loan.status === 'repaid'
+      const dueSummary = isRepaid
         ? 'Repaid ' + fmtUtc(loan.closedAt)
         : loan.status === 'rejected'
           ? (loan.rejectionReason || 'Rejected')
@@ -702,33 +455,32 @@ ${GUIDE_PAGE_HTML}
             ? 'Due in ' + fmtDuration(msLeft) + ' (' + fmtUtc(loan.dueAt) + ')'
             : 'Overdue by ' + fmtDuration(msLeft);
 
-      const repayPayload = 'POST /send {"to":' + bankRef + ',"amount":' + loan.totalOwed + ',"memo":"REPAY"}';
       const intRows = (loan.interestHistory ?? []).length > 0
-        ? loan.interestHistory.map((r) => \`<tr><td class="mono">\${esc(r.runDate)}</td><td class="mono muted">\${Math.round(r.rateBps / 100)}%/day</td><td class="num gold">+\${fmtNum(r.interestAdded)}</td></tr>\`).join('')
+        ? loan.interestHistory.map((r) => \`<tr><td class="mono">\${esc(r.runDate)}</td><td class="mono muted">\${(r.rateBps / 100).toFixed(2)}%/day</td><td class="num gold">+\${fmtNum(r.interestAdded)}</td></tr>\`).join('')
         : '<tr><td colspan="3" class="empty">No interest accrued yet.</td></tr>';
       const repRows = (loan.repayments ?? []).length > 0
-        ? loan.repayments.map((r) => \`<tr><td><span class="tag \${esc(r.source === 'collateral_seizure' ? 'collateral_seizure' : 'loan_repayment')}">\${esc(r.source.replace(/_/g, ' '))}</span></td><td class="num pos">\${fmtNum(r.amount)}</td><td class="num muted">\${fmtNum(r.appliedInterest)}</td><td class="num muted">\${fmtNum(r.appliedPrincipal)}</td><td class="num muted">\${fmtUtc(r.createdAt)}</td></tr>\`).join('')
+        ? loan.repayments.map((r) => \`<tr><td class="mono \${r.source === 'collateral_seizure' ? 'neg' : 'pos'}">\${esc(r.source.replace(/_/g, ' '))}</td><td class="num pos">\${fmtNum(r.amount)}</td><td class="num muted">\${fmtNum(r.appliedInterest)}</td><td class="num muted">\${fmtNum(r.appliedPrincipal)}</td><td class="num muted">\${fmtUtc(r.createdAt)}</td></tr>\`).join('')
         : '<tr><td colspan="5" class="empty">No repayments recorded yet.</td></tr>';
+
+      const interestStatLabel = isRepaid ? 'Interest Paid' : 'Accrued Interest';
+      const interestStatVal = isRepaid ? (loan.interestPaid ?? 0) : loan.accruedInterest;
+      const fourthStatLabel = isRepaid ? 'Total Paid' : 'Current Payoff';
+      const fourthStatVal = isRepaid ? (loan.totalRepaid ?? 0) : loan.totalOwed;
 
       content.innerHTML = \`
         <div class="grid-4" style="margin-bottom:14px;">
           <div class="mini-stat"><div class="k">Original Principal</div><div class="v">\${fmtNum(loan.principal)}</div></div>
           <div class="mini-stat"><div class="k">Remaining Principal</div><div class="v">\${fmtNum(loan.remainingPrincipal)}</div></div>
-          <div class="mini-stat"><div class="k">Accrued Interest</div><div class="v \${loan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(loan.accruedInterest)}</div></div>
-          <div class="mini-stat"><div class="k">Current Payoff</div><div class="v \${loan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(loan.totalOwed)}</div></div>
+          <div class="mini-stat"><div class="k">\${interestStatLabel}</div><div class="v \${loan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(interestStatVal)}</div></div>
+          <div class="mini-stat"><div class="k">\${fourthStatLabel}</div><div class="v \${loan.status === 'defaulted' ? 'neg' : isRepaid ? 'pos' : 'gold'}">\${fmtNum(fourthStatVal)}</div></div>
         </div>
-        <div class="metric-foot" style="margin-top:0;margin-bottom:12px;">
-          <span>Deadline: <strong class="\${msLeft < 0 && loan.status !== 'repaid' ? 'neg' : ''}">\${esc(dueSummary)}</strong></span>
+        <div class="metric-foot" style="margin-top:0;margin-bottom:14px;">
+          <span>Deadline: <strong class="\${msLeft < 0 && !isRepaid ? 'neg' : ''}">\${esc(dueSummary)}</strong></span>
+          <span>Rate: <strong>\${(loan.dailyRateBps / 100).toFixed(2)}%/day</strong></span>
           <span>Collateral locked: <strong>\${fmtNum(loan.collateralRequired)}</strong></span>
           <span>Total repaid: <strong class="pos">\${fmtNum(loan.totalRepaid ?? 0)}</strong></span>
-          <span>Est. 1h / 24h interest: <strong class="\${loan.status === 'defaulted' ? 'neg' : 'gold'}">+\${fmtNum(loan.nextHourInterest ?? 0)} / +\${fmtNum(loan.next24hInterest ?? loan.nextMidnightInterest ?? 0)}</strong></span>
+          \${!isRepaid && loan.status !== 'rejected' ? '<span>Est. 1h / 24h interest: <strong class="' + (loan.status === 'defaulted' ? 'neg' : 'gold') + '">+' + fmtNum(loan.nextHourInterest ?? 0) + ' / +' + fmtNum(loan.next24hInterest ?? loan.nextMidnightInterest ?? 0) + '</strong></span>' : ''}
         </div>
-        \${(loan.status === 'active' || loan.status === 'defaulted') ? \`
-          <div class="copy-row" style="margin-bottom:16px;">
-            <div class="code">\${esc(repayPayload)}</div>
-            <button type="button" class="btn ghost" id="copyRepayBtn">Copy Repay</button>
-          </div>
-        \` : ''}
         <div class="grid-2" style="margin-bottom:0;">
           <div class="table-wrap">
             <table>
@@ -744,15 +496,6 @@ ${GUIDE_PAGE_HTML}
           </div>
         </div>
       \`;
-
-      const copyBtn = document.getElementById('copyRepayBtn');
-      if (copyBtn) {
-        copyBtn.addEventListener('click', () => {
-          navigator.clipboard?.writeText(repayPayload);
-          copyBtn.textContent = 'Copied';
-          setTimeout(() => { copyBtn.textContent = 'Copy Repay'; }, 1500);
-        });
-      }
       renderLoans();
     }
 
@@ -800,8 +543,8 @@ ${GUIDE_PAGE_HTML}
         return (
           '<div class="repay-score-impact">' +
             '<div class="repay-score-main">' +
-              '<span class="tag">GoonScore™ +0 pts</span>' +
-              '<span>Partial payment — points are awarded when paid in full.</span>' +
+              '<span class="mono muted">GoonScore™ +0 pts</span>' +
+              '<span>Partial payment — points apply when paid in full.</span>' +
             '</div>' +
             (fullHint ? '<div class="repay-score-meta muted">' + esc(fullHint) + '</div>' : '') +
           '</div>'
@@ -813,14 +556,14 @@ ${GUIDE_PAGE_HTML}
         const capMeta = p.cappedByDailyLimit
           ? ('Capped at ' + p.dailyCap.limit + '/day · resets 12:00 AM ET')
           : ('Today: ' + afterToday + '/' + p.dailyCap.limit + ' pts after · resets 12:00 AM ET');
-        const tierBadge = p.tierUpgraded
-          ? ' <span class="tag interest">Unlocks ' + esc(p.projectedTierName) + '</span>'
+        const tierNote = p.tierUpgraded
+          ? ' · <span class="gold">Unlocks ' + esc(p.projectedTierName) + '</span>'
           : ' <span class="muted">(' + esc(p.projectedTierName) + ')</span>';
         return (
           '<div class="repay-score-impact is-gain">' +
             '<div class="repay-score-main">' +
-              '<span class="tag credited">GoonScore™ +' + p.scoreDelta + ' pts</span>' +
-              '<span class="mono"><strong>' + p.currentScore + ' → ' + p.projectedScore + '</strong>' + tierBadge + '</span>' +
+              '<span class="mono pos"><strong>GoonScore™ +' + p.scoreDelta + ' pts</strong></span>' +
+              '<span class="mono"><strong>' + p.currentScore + ' → ' + p.projectedScore + '</strong>' + tierNote + '</span>' +
             '</div>' +
             '<div class="repay-score-meta mono muted">' + esc(capMeta) + '</div>' +
           '</div>'
@@ -830,7 +573,7 @@ ${GUIDE_PAGE_HTML}
       return (
         '<div class="repay-score-impact">' +
           '<div class="repay-score-main">' +
-            '<span class="tag">GoonScore™ +0 pts</span>' +
+            '<span class="mono muted">GoonScore™ +0 pts</span>' +
             '<span>' + esc(describeFullPayoffScoreReason(p)) + '</span>' +
           '</div>' +
         '</div>'
@@ -842,8 +585,8 @@ ${GUIDE_PAGE_HTML}
       const title = document.getElementById('myLoanActionTitle');
       const limitLabel = document.getElementById('myLoanLimitLabel');
       const body = document.getElementById('myLoanActionBody');
-      if (!d.me) {
-        card.classList.add('hidden');
+      if (!card || !d.me) {
+        if (card) card.classList.add('hidden');
         return;
       }
       card.classList.remove('hidden');
@@ -880,19 +623,19 @@ ${GUIDE_PAGE_HTML}
           if (mode === 'deposits') {
             if (cap.canPayFull) {
               return cap.collateralLocked > 0
-                ? 'Pay from GoonBank deposits (instant, no Clod token needed): ' + fmtNum(cap.totalDeposits) + ' available (includes ' + fmtNum(cap.collateralLocked) + ' collateral unlocked on full payoff).'
-                : 'Pay from GoonBank deposits (instant, no Clod token needed): ' + fmtNum(cap.totalDeposits) + ' available.';
+                ? 'Pay from GoonBank deposits: ' + fmtNum(cap.totalDeposits) + ' available (includes ' + fmtNum(cap.collateralLocked) + ' collateral unlocked on full payoff).'
+                : 'Pay from GoonBank deposits: ' + fmtNum(cap.totalDeposits) + ' available.';
             }
             if (cap.collateralLocked > 0) {
-              return 'Max partial payment from deposits: ' + fmtNum(cap.maxAmount) + ' (' + fmtNum(cap.collateralLocked) + ' locked as collateral — unlocked once full payoff of ' + fmtNum(openLoan.totalOwed) + ' is covered).';
+              return 'Max partial payment from deposits: ' + fmtNum(cap.maxAmount) + ' (' + fmtNum(cap.collateralLocked) + ' locked as collateral until full payoff of ' + fmtNum(openLoan.totalOwed) + ').';
             }
             return 'Available from GoonBank deposits: ' + fmtNum(cap.maxAmount) + ' of ' + fmtNum(openLoan.totalOwed) + ' owed.';
           }
           if (!d.me.hasClodToken) {
-            return 'Save your personal Clod API token on Overview to repay from your Wallet (or switch to GoonBank deposits).';
+            return 'Save your personal Clod API token in Wallet to repay from Wallet, or switch to GoonBank deposits.';
           }
           const wb = d.me.account.clodWalletBalance;
-          return 'Repay from your Clod wallet' + (typeof wb === 'number' ? ' (balance: ' + fmtNum(wb) + ')' : '') + '. Interest ticks continuously; Pay Full closes to 0.00 in one click.';
+          return 'Repay from Clod wallet' + (typeof wb === 'number' ? ' (balance: ' + fmtNum(wb) + ')' : '') + '. Pay Full closes to 0.00 in one click.';
         };
 
         body.innerHTML = \`
@@ -1026,7 +769,7 @@ ${GUIDE_PAGE_HTML}
             <button type="submit" class="btn" id="borrowLoanBtn" \${!clodOffline && d.me.account.maxBorrowable > 0 ? '' : 'disabled'}>Borrow Now</button>
           </form>
           <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
-          <p class="muted" style="font-size:12px;margin-top:8px;">\${clodOffline ? 'New loans automatically resume once Clod API recovers. Withdrawals, deposits, and repayments still auto-queue.' : 'Instant disbursement to your Clod wallet at your current GoonScore rate.'}</p>
+          <p class="muted" style="font-size:12px;margin-top:8px;">\${clodOffline ? 'New loans resume once Clod API recovers.' : 'Disburses to your Clod wallet at your current rate, locked for 7 days.'}</p>
         \`;
 
         document.getElementById('borrowLoanForm').addEventListener('submit', async (e) => {
@@ -1112,22 +855,22 @@ ${GUIDE_PAGE_HTML}
 
       const elig = document.getElementById('calcEligibility');
       if (amt <= 0) {
-        elig.className = 'tag rejected';
+        elig.className = 'mono neg';
         elig.textContent = 'Enter amount';
       } else if (tier.uncollateralizedCap <= 0 && dep <= 0) {
-        elig.className = 'tag rejected';
+        elig.className = 'mono neg';
         elig.textContent = 'Requires deposits (no uncollateralized loans in ' + tier.minScore + '–' + tier.maxScore + ')';
       } else if (amt > personalCap) {
-        elig.className = 'tag rejected';
+        elig.className = 'mono neg';
         elig.textContent = 'Exceeds ' + tier.name + ' cap (' + fmtNum(personalCap) + ')';
       } else if (amt > availPool) {
-        elig.className = 'tag rejected';
+        elig.className = 'mono neg';
         elig.textContent = 'Exceeds 75% pool cap (' + fmtNum(availPool) + ')';
       } else if (collateralReq > 0) {
-        elig.className = 'tag active';
+        elig.className = 'mono gold';
         elig.textContent = 'Collateralized (' + fmtNum(collateralReq) + ' locked)';
       } else {
-        elig.className = 'tag credited';
+        elig.className = 'mono pos';
         elig.textContent = 'Eligible (uncollateralized)';
       }
 
@@ -1143,7 +886,7 @@ ${GUIDE_PAGE_HTML}
         rows.push(\`
           <tr class="\${d === days ? 'selected-row' : ''} \${isDef ? 'default-row' : ''}">
             <td class="mono">Day \${d}\${d === lt.termDays ? ' (due)' : isDef ? ' (default)' : ''}</td>
-            <td class="mono muted">\${rateBps / 100}%</td>
+            <td class="mono muted">\${(rateBps / 100).toFixed(2)}%</td>
             <td class="num \${isDef ? 'neg' : 'gold'}">+\${fmtNum(addUnits / 100)}</td>
             <td class="num"><strong>\${fmtNum(owedUnits / 100)}</strong></td>
           </tr>
@@ -1156,12 +899,6 @@ ${GUIDE_PAGE_HTML}
       document.getElementById('calcInterest').textContent = fmtNum(interestClod);
       document.getElementById('calcCollateral').textContent = fmtNum(collateralReq);
       document.getElementById('calcScheduleBody').innerHTML = rows.join('');
-
-      const bankRef = state.data
-        ? JSON.stringify({ name: state.data.config.bankWalletName, owner: state.data.config.bankClodOwner })
-        : '{"name":"goonbank","owner":"673358575506292746"}';
-      document.getElementById('calcRequestCmd').textContent =
-        'POST /request {"from":' + bankRef + ',"to":{"name":"wallet","owner":"<user_id>"},"amount":' + amt + ',"memo":"LOAN"}';
     }
 
 ${ACTIVITY_CLIENT_SCRIPT}
@@ -1170,7 +907,7 @@ ${FED_CLIENT_SCRIPT}
 
 ${BONDS_CLIENT_SCRIPT}
 
-${RUNNER_CLIENT_SCRIPT}
+${ACCOUNT_CLIENT_SCRIPT}
 
 ${GUIDE_CLIENT_SCRIPT}
 
@@ -1178,19 +915,15 @@ ${GUIDE_CLIENT_SCRIPT}
       const authArea = document.getElementById('authArea');
       const auth = d.auth;
       const isAuthed = auth.authenticated && auth.user;
-      const isAdmin = Boolean(auth.user?.isAdmin);
-      const gated = auth.enabled && !isAuthed;
 
       if (isAuthed) {
         const avatarHtml = auth.user.avatar
           ? '<img class="avatar" src="' + esc(auth.user.avatar) + '" alt="" />'
           : '';
-        const adminBadge = isAdmin ? '<span class="tag interest">admin</span>' : '';
         authArea.innerHTML = \`
           <div class="user-chip">
             \${avatarHtml}
             <span>\${esc(auth.user.username)}</span>
-            \${adminBadge}
             <a href="/auth/logout" class="btn ghost" style="padding:4px 9px;font-size:11px;">Log out</a>
           </div>
         \`;
@@ -1200,46 +933,7 @@ ${GUIDE_CLIENT_SCRIPT}
         authArea.innerHTML = '';
       }
 
-      // Toggle privacy gates vs member/admin views
-      document.getElementById('overviewAuthGate').classList.toggle('hidden', !gated);
-      document.getElementById('myAccountCard').classList.toggle('hidden', !isAuthed);
-      document.getElementById('adminDepositorsCard').classList.toggle('hidden', !(isAdmin || !auth.enabled));
-
-      document.getElementById('loansAuthGate').classList.toggle('hidden', !gated);
-      document.getElementById('loansTableCard').classList.toggle('hidden', gated);
-      document.getElementById('loanLookupForm').classList.toggle('hidden', !(isAdmin || !auth.enabled));
-      document.getElementById('loansTableTitle').textContent = isAdmin || !auth.enabled ? 'All Loans' : 'My Loans';
-
-      document.getElementById('activityAuthGate').classList.toggle('hidden', !gated);
-      document.getElementById('activityTableCard').classList.toggle('hidden', gated);
-      document.getElementById('activityTitle').textContent = isAdmin || !auth.enabled ? 'All Transactions' : 'My Transactions';
-
       if (isAuthed && d.me) {
-        const displayUser = d.me.account.displayName || auth.user.username;
-        const walletTag = 'wallet@' + displayUser;
-        const walletBalText = d.me.account.clodWalletBalance !== null && d.me.account.clodWalletBalance !== undefined
-          ? fmtNum(d.me.account.clodWalletBalance)
-          : '—';
-
-        const gs = d.me.account.goonScore;
-        const badgeEl = document.getElementById('myGoonScoreBadge');
-        if (gs && gs.tier) {
-          badgeEl.textContent = 'GoonScore ' + gs.score + ' · ' + gs.tier.name;
-          badgeEl.className = 'score-badge ' + gs.tier.id;
-        } else {
-          badgeEl.textContent = 'GoonScore 500 · Standard';
-          badgeEl.className = 'score-badge';
-        }
-
-        document.getElementById('myAccountTitle').textContent = 'My Account · ' + displayUser;
-        const extraLock = d.me.account.crossCollateralLocked > 0
-          ? ' · XC pledged: ' + fmtNum(d.me.account.crossCollateralLocked)
-          : '';
-        const bondsNote = d.me.account.activeBondsPrincipal > 0
-          ? ' · Bonds: ' + fmtNum(d.me.account.activeBondsPrincipal)
-          : '';
-        document.getElementById('myWithdrawableLabel').textContent = 'Withdrawable: ' + fmtNum(d.me.account.withdrawable) + extraLock + bondsNote;
-
         const hasToken = d.me.hasClodToken;
         const tokenStatusEl = document.getElementById('tokenStatusText');
         if (hasToken) {
@@ -1263,6 +957,7 @@ ${GUIDE_CLIENT_SCRIPT}
           : '0';
       }
 
+      renderAccountSubpages(d);
       renderMyLoanActionPanel(d);
     }
 
@@ -1308,26 +1003,26 @@ ${GUIDE_CLIENT_SCRIPT}
         dot.className = 'dot live';
       }
 
-      // Queued actions list inside My Account (only shown when actively queued actions exist)
+      // Queued actions list inside Wallet subpage
       const qBox = document.getElementById('queuedActionsBox');
       const qBody = document.getElementById('queuedActionsBody');
       const visibleQueue = (d.queuedActions ?? []).filter((q) => q.status === 'queued');
-      if (d.me && visibleQueue.length > 0) {
+      if (d.me && visibleQueue.length > 0 && qBox && qBody) {
         qBox.classList.remove('hidden');
         qBody.innerHTML = visibleQueue.map((q) => \`
           <tr>
-            <td><span class="tag \${esc(q.actionType === 'withdraw' ? 'withdrawal' : q.actionType === 'repay' ? 'loan_repayment' : 'deposit')}">\${esc(q.actionType)}</span></td>
+            <td class="mono \${q.actionType === 'withdraw' ? 'neg' : 'pos'}">\${esc(q.actionType)}</td>
             <td class="num">\${fmtNum(q.amount)}</td>
-            <td><span class="tag pending" title="\${esc(q.lastError || '')}">queued</span></td>
+            <td class="mono gold" title="\${esc(q.lastError || '')}">queued</td>
             <td class="num muted">\${fmtUtc(q.createdAt)}</td>
             <td class="num"><button type="button" class="btn ghost cancel-queue-btn" data-qid="\${esc(q.id)}" style="padding:3px 8px;font-size:11px;">Cancel</button></td>
           </tr>
         \`).join('');
-      } else {
+      } else if (qBox) {
         qBox.classList.add('hidden');
       }
 
-      // Aggregate Bank KPIs
+      // Public Bank Overview KPIs
       document.getElementById('vaultName').textContent = walletName;
       document.getElementById('kpiVault').textContent = d.clod.vaultBalance !== null ? fmtNum(d.clod.vaultBalance) : '—';
       document.getElementById('kpiSeeded').textContent = fmtNum(d.counters.treasurySeededTotal);
@@ -1357,9 +1052,7 @@ ${GUIDE_CLIENT_SCRIPT}
       document.getElementById('kpiNextPayout').textContent = '+' + fmtNum(d.estNextTotalInterest ?? 0);
       document.getElementById('kpiTotalInterest').textContent = fmtNum(d.counters.cumulativeInterestPaid);
       const activeBondsEl = document.getElementById('kpiActiveBonds');
-      if (activeBondsEl) {
-        activeBondsEl.textContent = fmtNum(d.bondMarket?.activePrincipal ?? 0);
-      }
+      if (activeBondsEl) activeBondsEl.textContent = fmtNum(d.bondMarket?.activePrincipal ?? 0);
       document.getElementById('kpiLastRun').textContent = d.interestRuns[0] ? d.interestRuns[0].run_date : 'none';
 
       // Loan Pool Metrics
@@ -1369,14 +1062,10 @@ ${GUIDE_CLIENT_SCRIPT}
       document.getElementById('kpiLoansAvail').textContent = fmtNum(lp.availableLoanPool);
       document.getElementById('kpiLoansActive').textContent = String(lp.activeLoansCount);
       document.getElementById('kpiLoansDefault').textContent = String(lp.defaultedLoansCount);
-
-      document.getElementById('loanAvail').textContent = fmtNum(lp.availableLoanPool);
-      document.getElementById('loanCap').textContent = fmtNum(lp.globalLoanCap);
-      document.getElementById('loanOut').textContent = fmtNum(lp.totalOutstanding);
-      document.getElementById('loanUtil').textContent = lp.utilizationPct + '%';
-      document.getElementById('loanPool').textContent = fmtNum(lp.totalLoanPool);
-      document.getElementById('loanActiveCnt').textContent = String(lp.activeLoansCount);
-      document.getElementById('loanDefaultCnt').textContent = String(lp.defaultedLoansCount);
+      const kpiUtilEl = document.getElementById('kpiLoansUtil');
+      if (kpiUtilEl) kpiUtilEl.textContent = lp.utilizationPct + '%';
+      const poolSummaryEl = document.getElementById('loanPoolSummaryLabel');
+      if (poolSummaryEl) poolSummaryEl.textContent = 'Pool avail: ' + fmtNum(lp.availableLoanPool) + ' (' + lp.utilizationPct + '% util)';
 
       // GoonScore & Credit Tiers + Loan Rules cards
       const tiers = getLoanTiers();
@@ -1390,7 +1079,7 @@ ${GUIDE_CLIENT_SCRIPT}
 
       document.getElementById('myLoanScoreLabel').textContent = gs && gs.tier
         ? gs.score + ' · ' + gs.tier.name
-        : 'Starts at 500 · Standard';
+        : '500 · Standard';
       const scoreBarFillEl = document.getElementById('scoreBarFill');
       scoreBarFillEl.style.width = scorePct.toFixed(1) + '%';
       scoreBarFillEl.className = 'score-bar-fill ' + activeTierId;
@@ -1398,9 +1087,9 @@ ${GUIDE_CLIENT_SCRIPT}
       const capStr = gs?.dailyCap ? (' · Today: ' + gs.dailyCap.earnedToday + '/' + gs.dailyCap.limit + ' pts (resets 12:00 AM ET)') : '';
       document.getElementById('myLoanScoreNote').innerHTML = gs
         ? (gs.nextTier
-          ? esc(gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.pointsNeeded + ' pts to ' + gs.nextTier.name + capStr) + ' · See ' + guideLink + ' for full loan terms'
-          : esc(gs.score + ' / ' + gs.maxScore + ' · Top tier unlocked' + capStr) + ' · See ' + guideLink + ' for full loan terms')
-        : 'Starts at 500 · Sign in for your score · See ' + guideLink + ' for full loan terms';
+          ? esc(gs.score + ' / ' + gs.maxScore + ' · ' + gs.nextTier.pointsNeeded + ' pts to ' + gs.nextTier.name + capStr) + ' · See ' + guideLink
+          : esc(gs.score + ' / ' + gs.maxScore + ' · Top tier unlocked' + capStr) + ' · See ' + guideLink)
+        : 'Starts at 500 · See ' + guideLink;
 
       document.getElementById('loanTiersList').innerHTML = tiers.map((t) => {
         const isCur = t.id === activeTierId;
@@ -1427,9 +1116,6 @@ ${GUIDE_CLIENT_SCRIPT}
         (actUtilBps > 0 ? (' + ' + (actUtilBps / 100).toFixed(2) + '% util') : '') + ' · locked ' + lt.termDays + 'd';
 
       document.getElementById('termsCardHeading').textContent = gs ? 'Your Loan Interest & Limits' : 'Standard Loan Interest & Limits';
-      const termsTagEl = document.getElementById('termsTierTag');
-      termsTagEl.textContent = activeTier.name + (gs ? ' · ' + gs.score : '');
-      termsTagEl.className = 'tag ' + (activeTierId === 'restricted' ? 'defaulted' : activeTierId === 'prime' ? 'credited' : activeTierId === 'apex' ? 'interest' : 'active');
       document.getElementById('termActiveRate').textContent = (activeTier.dailyRateBps / 100).toFixed(2) + '% / day';
       document.getElementById('termActiveRate').className = 'metric-val sm ' + (activeTierId === 'restricted' ? 'neg' : activeTierId === 'apex' || activeTierId === 'prime' ? 'pos' : 'gold');
       document.getElementById('termWindow').textContent = rateFormulaSub;
@@ -1469,11 +1155,11 @@ ${GUIDE_CLIENT_SCRIPT}
       renderLoans();
       void loadFed();
       void loadActivity();
+      if (d.auth?.user?.isAdmin || !d.auth?.enabled) {
+        void loadAdminActivity();
+      }
       void loadResearch();
       updateCalculator();
-      if (typeof renderCommandRunner === 'function') {
-        renderCommandRunner(false);
-      }
       if (typeof renderGuideDocsDynamic === 'function') {
         renderGuideDocsDynamic();
       }
@@ -1500,14 +1186,14 @@ ${GUIDE_CLIENT_SCRIPT}
 
     window.addEventListener('popstate', () => setRoute(window.location.pathname, false));
 
-    document.getElementById('accountSearch').addEventListener('input', (e) => {
+    document.getElementById('accountSearch')?.addEventListener('input', (e) => {
       state.search = e.target.value;
       renderAccounts();
     });
 
     bindActivityEvents();
 
-    document.getElementById('saveTokenForm').addEventListener('submit', async (e) => {
+    document.getElementById('saveTokenForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const input = document.getElementById('clodTokenInput');
       const btn = document.getElementById('saveTokenBtn');
@@ -1526,7 +1212,7 @@ ${GUIDE_CLIENT_SCRIPT}
       }
     });
 
-    document.getElementById('viewTokenBtn').addEventListener('click', async () => {
+    document.getElementById('viewTokenBtn')?.addEventListener('click', async () => {
       const box = document.getElementById('tokenRevealBox');
       const code = document.getElementById('revealedTokenCode');
       const btn = document.getElementById('viewTokenBtn');
@@ -1551,7 +1237,7 @@ ${GUIDE_CLIENT_SCRIPT}
       }
     });
 
-    document.getElementById('copyRevealedTokenBtn').addEventListener('click', () => {
+    document.getElementById('copyRevealedTokenBtn')?.addEventListener('click', () => {
       const txt = document.getElementById('revealedTokenCode').textContent;
       if (!txt) return;
       navigator.clipboard?.writeText(txt);
@@ -1560,7 +1246,7 @@ ${GUIDE_CLIENT_SCRIPT}
       setTimeout(() => { b.textContent = 'Copy'; }, 1500);
     });
 
-    document.getElementById('removeTokenBtn').addEventListener('click', async () => {
+    document.getElementById('removeTokenBtn')?.addEventListener('click', async () => {
       try {
         await apiMutate('DELETE', '/api/me/clod-token');
         state.tokenRevealed = false;
@@ -1585,7 +1271,7 @@ ${GUIDE_CLIENT_SCRIPT}
       setTimeout(() => { btn.textContent = prev; }, 1500);
     });
 
-    document.getElementById('queuedActionsBox').addEventListener('click', async (e) => {
+    document.getElementById('queuedActionsBox')?.addEventListener('click', async (e) => {
       const btn = e.target.closest('.cancel-queue-btn');
       if (!btn) return;
       btn.disabled = true;
@@ -1599,7 +1285,7 @@ ${GUIDE_CLIENT_SCRIPT}
       }
     });
 
-    document.getElementById('loanLookupForm').addEventListener('submit', (e) => {
+    document.getElementById('loanLookupForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
       void inspectAccount(document.getElementById('loanLookupInput').value);
     });
@@ -1621,22 +1307,22 @@ ${GUIDE_CLIENT_SCRIPT}
       if (e.key === 'Escape') closeLoanDetailModal();
     });
 
-    document.getElementById('page-loans').addEventListener('click', (e) => {
+    document.getElementById('page-account')?.addEventListener('click', (e) => {
       const row = e.target.closest('tr[data-loan-id]');
       if (!row) return;
       void inspectLoanById(row.dataset.loanId);
     });
 
-    document.getElementById('calcTier').addEventListener('change', () => {
+    document.getElementById('calcTier')?.addEventListener('change', () => {
       state.calcTierEdited = true;
       updateCalculator();
     });
-    document.getElementById('calcDeposits').addEventListener('input', () => {
+    document.getElementById('calcDeposits')?.addEventListener('input', () => {
       state.calcDepositsEdited = true;
       updateCalculator();
     });
     ['calcAmount', 'calcDays'].forEach((id) => {
-      document.getElementById(id).addEventListener('input', updateCalculator);
+      document.getElementById(id)?.addEventListener('input', updateCalculator);
     });
 
     document.querySelectorAll('.calc-preset').forEach((btn) => {
@@ -1646,27 +1332,17 @@ ${GUIDE_CLIENT_SCRIPT}
       });
     });
 
-    document.getElementById('copyCalcCmd').addEventListener('click', () => {
-      const txt = document.getElementById('calcRequestCmd').textContent;
-      navigator.clipboard?.writeText(txt);
-      const b = document.getElementById('copyCalcCmd');
-      b.textContent = 'Copied';
-      setTimeout(() => { b.textContent = 'Copy'; }, 1500);
-    });
-
     setRoute(window.location.pathname, false);
     updateCalculator();
-    if (typeof renderCommandRunner === 'function') {
-      renderCommandRunner(false);
-    }
     void load().then(() => {
       const params = new URLSearchParams(window.location.search);
       if (params.get('loan')) {
-        setRoute('/loans', false);
+        setRoute('/account/loans', false);
         void inspectLoanById(params.get('loan'));
       } else if (params.get('account')) {
-        setRoute('/loans', false);
-        document.getElementById('loanLookupInput').value = params.get('account');
+        setRoute('/account/admin', false);
+        const inp = document.getElementById('loanLookupInput');
+        if (inp) inp.value = params.get('account');
         void inspectAccount(params.get('account'));
       }
     });

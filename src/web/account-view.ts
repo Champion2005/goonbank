@@ -1,0 +1,528 @@
+import { ACTIVITY_SUBPAGE_HTML } from './activity-view.js';
+import { BONDS_SUBPAGE_HTML } from './bonds-view.js';
+import { LOANS_SUBPAGE_HTML } from './loans-view.js';
+
+export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
+    <main id="page-account" class="page">
+      <div class="loan-masthead">
+        <h1 class="loan-masthead-title">My <em>Account</em></h1>
+        <span class="mono muted" id="accountHeaderMeta" style="font-size:12px;">Sign in to manage your account</span>
+      </div>
+
+      <!-- Single Auth Gate for all My Account subpages -->
+      <section id="accountAuthGate" class="card gate-card hidden">
+        <h2 class="section-title">Account Access Restricted</h2>
+        <p>Sign in with Discord and verify server membership to manage deposits, withdrawals, loans, bonds, and cross-collateral.</p>
+        <div class="gate-actions">
+          <a href="https://discord.gg/DKbT7mYXW" target="_blank" rel="noopener noreferrer" class="btn">Join Doom Core Discord ↗</a>
+          <a href="/auth/discord" class="btn discord">Sign in with Discord</a>
+        </div>
+      </section>
+
+      <!-- Authenticated My Account Shell -->
+      <div id="accountAuthedShell" class="stack hidden">
+        <!-- Persistent Summary Strip -->
+        <div class="grid-4" style="margin-bottom:0;">
+          <div class="mini-stat"><div class="k">GoonBank Balance</div><div class="v" id="acctSumTotal">0</div></div>
+          <div class="mini-stat"><div class="k">Withdrawable</div><div class="v pos" id="acctSumWithdrawable">0</div></div>
+          <div class="mini-stat"><div class="k">Active Loan Owed</div><div class="v gold" id="acctSumLoanOwed">0</div></div>
+          <div class="mini-stat"><div class="k">Active Bonds</div><div class="v gold" id="acctSumBonds">0</div></div>
+        </div>
+
+        <!-- Subpage Navigation -->
+        <nav class="subnav" id="accountSubNav" aria-label="Account sections">
+          <a href="/account/wallet" data-route="/account/wallet" data-sub="wallet" class="active">Wallet</a>
+          <a href="/account/loans" data-route="/account/loans" data-sub="loans">Loans</a>
+          <a href="/account/bonds" data-route="/account/bonds" data-sub="bonds">Bonds</a>
+          <a href="/account/collateral" data-route="/account/collateral" data-sub="collateral">Cross-Collateral</a>
+          <a href="/account/seed" data-route="/account/seed" data-sub="seed">Seed</a>
+          <a href="/account/activity" data-route="/account/activity" data-sub="activity">Activity</a>
+          <a href="/account/admin" data-route="/account/admin" data-sub="admin" id="adminSubNavLink" class="hidden">Admin</a>
+        </nav>
+
+        <!-- SUBPAGE: WALLET (/account or /account/wallet) -->
+        <div id="sub-wallet" class="account-subpage active stack">
+          <section class="card highlight">
+            <div class="grid-4" style="margin-bottom:14px;">
+              <div class="mini-stat"><div class="k" id="walletClodLabel">wallet@user</div><div class="v gold" id="walletClodBal">—</div></div>
+              <div class="mini-stat"><div class="k">Eligible (≥24h)</div><div class="v pos" id="walletEligible">0</div></div>
+              <div class="mini-stat"><div class="k">Locked (&lt;24h)</div><div class="v muted" id="walletLocked">0</div></div>
+              <div class="mini-stat"><div class="k">Collateral / XC</div><div class="v muted" id="walletCollateral">0</div></div>
+            </div>
+
+            <div class="action-grid" style="margin-top:0;">
+              <form id="depositForm" class="action-box">
+                <div class="metric-label" style="margin-bottom:0;">
+                  <span>Deposit to GoonBank</span>
+                  <span class="runner-quick-group">
+                    <button type="button" class="btn ghost runner-qf wallet-qf" data-wqf="deposit-0.25">25%</button>
+                    <button type="button" class="btn ghost runner-qf wallet-qf" data-wqf="deposit-0.5">50%</button>
+                    <button type="button" class="btn ghost runner-qf wallet-qf" data-wqf="deposit-1">Max</button>
+                  </span>
+                </div>
+                <div class="action-row">
+                  <input type="number" id="depositAmount" class="input" min="0.01" step="any" placeholder="Amount" required />
+                  <button type="submit" class="btn" id="depositBtn">Deposit</button>
+                </div>
+                <div id="depositFeedback" class="inline-status"></div>
+              </form>
+
+              <form id="withdrawForm" class="action-box">
+                <div class="metric-label" style="margin-bottom:0;">
+                  <span>Withdraw to Wallet</span>
+                  <span class="runner-quick-group">
+                    <button type="button" class="btn ghost runner-qf wallet-qf" data-wqf="withdraw-0.25">25%</button>
+                    <button type="button" class="btn ghost runner-qf wallet-qf" data-wqf="withdraw-0.5">50%</button>
+                    <button type="button" class="btn ghost runner-qf wallet-qf" data-wqf="withdraw-1">Max</button>
+                  </span>
+                </div>
+                <div class="action-row">
+                  <input type="number" id="withdrawAmount" class="input" min="0.01" step="any" placeholder="Amount" required />
+                  <button type="submit" class="btn" id="withdrawBtn">Withdraw</button>
+                </div>
+                <div id="withdrawFeedback" class="inline-status"></div>
+              </form>
+            </div>
+
+            <div class="token-bar">
+              <div id="tokenStatusText">Get your token at <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> → click &ldquo;show my ledger token&rdquo; (stored AES-256-GCM encrypted).</div>
+              <form id="saveTokenForm" class="inline-form">
+                <input type="password" id="clodTokenInput" class="input token-input" placeholder="Paste your Clod API token..." autocomplete="off" />
+                <button type="submit" class="btn ghost" id="saveTokenBtn">Save Token</button>
+              </form>
+              <div id="savedTokenActions" class="inline-form hidden">
+                <button type="button" class="btn ghost" id="viewTokenBtn">View Token</button>
+                <button type="button" class="btn danger" id="removeTokenBtn">Remove</button>
+              </div>
+              <div id="tokenRevealBox" class="token-reveal-box hidden">
+                <div class="code" id="revealedTokenCode"></div>
+                <button type="button" class="btn ghost" id="copyRevealedTokenBtn">Copy</button>
+              </div>
+              <div id="tokenFeedback" class="inline-status" style="width:100%;"></div>
+            </div>
+
+            <div id="queuedActionsBox" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+              <div class="section-head" style="margin-bottom:8px;">
+                <span class="section-title" style="font-size:13px;">Queued Actions (Auto-retry on Clod recovery)</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Action</th>
+                      <th class="num">Amount</th>
+                      <th>Status</th>
+                      <th class="num">Created</th>
+                      <th class="num"></th>
+                    </tr>
+                  </thead>
+                  <tbody id="queuedActionsBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+        </div>
+
+${LOANS_SUBPAGE_HTML}
+
+${BONDS_SUBPAGE_HTML}
+
+        <!-- SUBPAGE: CROSS-COLLATERAL (/account/collateral) -->
+        <div id="sub-collateral" class="account-subpage stack">
+          <section class="card highlight">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title">ClodStreet Cross-Collateral</h2>
+                <p class="muted" id="acctXcSubtitle" style="font-size:12.5px;margin-top:2px;">Disabled · Opt in to back up to 80% LTV of ClodStreet margin with your unlocked GoonBank deposits.</p>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <button type="button" id="acctXcToggleBtn" class="btn">Enable Cross-Collateral</button>
+                <a href="https://clodstreet.apatel.xyz" target="_blank" rel="noopener noreferrer" class="btn ghost">ClodStreet ↗</a>
+              </div>
+            </div>
+
+            <div class="grid-4" style="margin-bottom:14px;">
+              <div class="mini-stat"><div class="k">Max Pledgeable</div><div class="v" id="acctXcMax">0</div></div>
+              <div class="mini-stat"><div class="k">80% LTV Margin Credit</div><div class="v gold" id="acctXcLimit">0</div></div>
+              <div class="mini-stat"><div class="k">Currently Pledged</div><div class="v" id="acctXcPledged">0</div></div>
+              <div class="mini-stat"><div class="k">Total Seized</div><div class="v muted" id="acctXcSeized">0</div></div>
+            </div>
+
+            <p class="muted" id="acctXcYieldNote" style="font-size:12.5px;">Pledged deposits keep earning today&rsquo;s Federal Reserve savings rate while backing ClodStreet positions. Losses and liquidations settle automatically from pledged funds.</p>
+            <div id="acctXcFeedback" class="inline-status" style="margin-top:10px;"></div>
+          </section>
+        </div>
+
+        <!-- SUBPAGE: RESERVE SEED (/account/seed) -->
+        <div id="sub-seed" class="account-subpage stack">
+          <section class="card highlight">
+            <div class="section-head">
+              <h2 class="section-title">Seed Vault Reserves</h2>
+              <span class="mono muted" id="seedWalletHint" style="font-size:12px;">Requires saved Clod token</span>
+            </div>
+
+            <div class="grid-3" style="margin-bottom:14px;">
+              <div class="mini-stat"><div class="k">Vault Balance</div><div class="v gold" id="seedVaultBal">—</div></div>
+              <div class="mini-stat"><div class="k">Net Reserve</div><div class="v" id="seedNetRes">—</div></div>
+              <div class="mini-stat"><div class="k">Total Seeded</div><div class="v" id="seedTotalSeeded">0</div></div>
+            </div>
+
+            <form id="seedReserveForm" class="action-row" style="flex-wrap:wrap;">
+              <input type="number" id="seedReserveAmount" class="input" min="0.01" step="any" placeholder="Reserve seed amount" required />
+              <button type="submit" class="btn" id="seedReserveBtn">Seed Reserve</button>
+            </form>
+            <p class="muted" style="font-size:12px;margin-top:8px;">Transfers ClodCoins from your personal Clod wallet into vault reserves (memo: <span class="mono">SEED</span>). Does not add to your withdrawable deposit balance.</p>
+            <div id="seedReserveFeedback" class="inline-status" style="margin-top:10px;"></div>
+          </section>
+        </div>
+
+${ACTIVITY_SUBPAGE_HTML}
+
+        <!-- SUBPAGE: ADMIN (/account/admin — admins only) -->
+        <div id="sub-admin" class="account-subpage stack">
+          <section class="card">
+            <div class="section-head">
+              <h2 class="section-title">All Depositors</h2>
+              <input type="search" id="accountSearch" class="search" placeholder="Search account..." autocomplete="off" />
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Account</th>
+                    <th class="num">Total</th>
+                    <th class="num">Eligible (≥24h)</th>
+                    <th class="num">Locked (&lt;24h)</th>
+                    <th class="num">Collateral</th>
+                    <th class="num">Loan Owed</th>
+                  </tr>
+                </thead>
+                <tbody id="accountsBody">
+                  <tr><td colspan="6" class="empty">No deposits yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <h2 class="section-title">All Loans</h2>
+              <form id="loanLookupForm" class="inline-form">
+                <input type="search" id="loanLookupInput" class="search" placeholder="Inspect username or ID..." autocomplete="off" />
+                <button type="submit" class="btn">Inspect</button>
+              </form>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Borrower</th>
+                    <th class="num">Principal</th>
+                    <th class="num">Interest</th>
+                    <th class="num">Owed / Paid</th>
+                    <th class="num">Collateral</th>
+                    <th>Status</th>
+                    <th class="num">Due / Closed (UTC)</th>
+                  </tr>
+                </thead>
+                <tbody id="adminLoansBody">
+                  <tr><td colspan="8" class="empty">No loans yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <h2 class="section-title">All Transactions</h2>
+              <div class="filter-bar">
+                <select id="adminActivityTypeFilter" class="select" aria-label="Filter all activity by type">
+                  <option value="all" selected>All types</option>
+                  <option value="deposit">Deposits</option>
+                  <option value="withdrawal">Withdrawals</option>
+                  <option value="borrow">Loan: Borrow</option>
+                  <option value="repayment">Loan: Repayment</option>
+                  <option value="collateral_seizure">Collateral Seizure</option>
+                  <option value="bond_buy">GoonBank Bond: Buy</option>
+                  <option value="bond_mature">GoonBank Bond: Matured</option>
+                  <option value="bond_redeem">GoonBank Bond: Early Sell</option>
+                  <option value="cross_collateral_seizure">Cross-Collateral Seizure</option>
+                  <option value="interest">Interest</option>
+                  <option value="seed">Seeds</option>
+                </select>
+                <select id="adminActivityOwnerFilter" class="select" aria-label="Filter all activity by person">
+                  <option value="all" selected>All people</option>
+                </select>
+                <select id="adminActivityPerPage" class="select" aria-label="All activity records per page">
+                  <option value="10">10 / page</option>
+                  <option value="25" selected>25 / page</option>
+                  <option value="100">100 / page</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Type</th>
+                    <th>Account</th>
+                    <th class="num">Amount</th>
+                    <th>Status</th>
+                    <th class="num">Time (UTC)</th>
+                  </tr>
+                </thead>
+                <tbody id="adminActivityBody">
+                  <tr><td colspan="5" class="empty">No matching transactions.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="pagination-bar">
+              <span id="adminActivityPageInfo" class="muted">0 transactions</span>
+              <div class="pagination-controls">
+                <button type="button" class="btn ghost" id="adminActivityPrevBtn" disabled>Prev</button>
+                <span id="adminActivityPageNum" class="mono">Page 1 / 1</span>
+                <button type="button" class="btn ghost" id="adminActivityNextBtn" disabled>Next</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>`;
+
+export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
+
+    function renderAccountSubpages(d) {
+      const auth = d.auth;
+      const isAuthed = Boolean(auth.authenticated && auth.user);
+      const isAdmin = Boolean(auth.user?.isAdmin);
+      const gated = auth.enabled && !isAuthed;
+      const showAdmin = isAdmin || !auth.enabled;
+
+      document.getElementById('accountAuthGate')?.classList.toggle('hidden', !gated);
+      document.getElementById('accountAuthedShell')?.classList.toggle('hidden', gated);
+      document.getElementById('adminSubNavLink')?.classList.toggle('hidden', !showAdmin);
+
+      // If non-admin landed on /account/admin, fall back to wallet
+      if (!showAdmin && state.accountSub === 'admin') {
+        state.accountSub = 'wallet';
+        activateAccountSubpage('wallet');
+      }
+
+      const headerMeta = document.getElementById('accountHeaderMeta');
+      if (!isAuthed || !d.me) {
+        if (headerMeta) headerMeta.textContent = showAdmin ? 'Local admin mode' : 'Sign in to manage your account';
+        return;
+      }
+
+      const me = d.me;
+      const displayUser = me.account.displayName || auth.user.username;
+      const gs = me.account.goonScore;
+      if (headerMeta) {
+        headerMeta.textContent = displayUser + (gs && gs.tier ? (' · GoonScore ' + gs.score + ' (' + gs.tier.name + ')') : '');
+      }
+
+      // Persistent 4-card summary
+      document.getElementById('acctSumTotal').textContent = fmtNum(me.account.total);
+      document.getElementById('acctSumWithdrawable').textContent = fmtNum(me.account.withdrawable);
+      const loanOwedEl = document.getElementById('acctSumLoanOwed');
+      loanOwedEl.textContent = fmtNum(me.account.activeLoanOwed);
+      loanOwedEl.className = 'v ' + (me.account.activeLoanStatus === 'defaulted' ? 'neg' : me.account.activeLoanOwed > 0 ? 'gold' : 'muted');
+      const bondsEl = document.getElementById('acctSumBonds');
+      bondsEl.textContent = fmtNum(me.account.activeBondsPrincipal ?? 0);
+      bondsEl.className = 'v ' + ((me.account.activeBondsPrincipal ?? 0) > 0 ? 'gold' : 'muted');
+
+      // Wallet subpage stats
+      const walletTag = 'wallet@' + displayUser;
+      const walletBalText = typeof me.account.clodWalletBalance === 'number'
+        ? fmtNum(me.account.clodWalletBalance)
+        : '—';
+      document.getElementById('walletClodLabel').textContent = walletTag;
+      document.getElementById('walletClodBal').textContent = walletBalText;
+      document.getElementById('walletEligible').textContent = fmtNum(me.account.eligible);
+      document.getElementById('walletLocked').textContent = fmtNum(me.account.locked);
+      const colTotal = (me.account.collateralLocked ?? 0) + (me.account.crossCollateralLocked ?? 0);
+      const colEl = document.getElementById('walletCollateral');
+      colEl.textContent = colTotal > 0 ? fmtNum(colTotal) : '0';
+      colEl.className = 'v ' + (colTotal > 0 ? 'gold' : 'muted');
+
+      const hasToken = Boolean(me.hasClodToken);
+      const depBtn = document.getElementById('depositBtn');
+      if (depBtn) depBtn.disabled = !hasToken;
+
+      // Cross-Collateral subpage
+      const cc = me.crossCollateral || { enabled: false, pledgedAmount: 0, maxPledgeable: 0, totalSeized: 0 };
+      const ltvLimit = Math.floor((cc.maxPledgeable || 0) * 0.8 * 100) / 100;
+      const xcSubEl = document.getElementById('acctXcSubtitle');
+      const xcBtn = document.getElementById('acctXcToggleBtn');
+      if (xcSubEl) {
+        xcSubEl.textContent = cc.enabled
+          ? 'Enabled · Up to 80% LTV of your unlocked GoonBank deposits can back ClodStreet margin.'
+          : 'Disabled · Opt in to back up to 80% LTV of ClodStreet margin with your unlocked GoonBank deposits.';
+      }
+      if (xcBtn) {
+        xcBtn.textContent = cc.enabled ? 'Disable Cross-Collateral' : 'Enable Cross-Collateral';
+        xcBtn.className = cc.enabled ? 'btn ghost' : 'btn';
+        xcBtn.dataset.nextEnabled = cc.enabled ? 'false' : 'true';
+        xcBtn.disabled = cc.enabled && (cc.pledgedAmount || 0) > 0.005;
+        xcBtn.title = xcBtn.disabled ? 'Close cross-collateralized ClodStreet positions before disabling' : '';
+      }
+      document.getElementById('acctXcMax').textContent = fmtNum(cc.maxPledgeable || 0);
+      document.getElementById('acctXcLimit').textContent = fmtNum(ltvLimit);
+      document.getElementById('acctXcPledged').textContent = fmtNum(cc.pledgedAmount || 0);
+      const seizedEl = document.getElementById('acctXcSeized');
+      seizedEl.textContent = fmtNum(cc.totalSeized || 0);
+      seizedEl.className = 'v ' + ((cc.totalSeized || 0) > 0 ? 'neg' : 'muted');
+      const fedRateBps = d.fed?.baseDailyRateBps ?? 100;
+      const xcNoteEl = document.getElementById('acctXcYieldNote');
+      if (xcNoteEl) {
+        xcNoteEl.textContent =
+          'Pledged deposits keep earning today\\'s Federal Reserve rate (' + (fedRateBps / 100).toFixed(2) +
+          '%/day) while backing ClodStreet trades. Realized losses and liquidations settle automatically from pledged funds.';
+      }
+
+      // Seed Reserve subpage
+      const vb = d.clod?.vaultBalance;
+      document.getElementById('seedVaultBal').textContent = typeof vb === 'number' ? fmtNum(vb) : '—';
+      const netResEl = document.getElementById('seedNetRes');
+      if (typeof vb === 'number') {
+        const net = vb - d.liabilities.total;
+        netResEl.textContent = (net < 0 ? '−' : '') + fmtNum(Math.abs(net));
+        netResEl.className = 'v ' + (net < 0 ? 'neg' : '');
+      } else {
+        netResEl.textContent = '—';
+        netResEl.className = 'v';
+      }
+      document.getElementById('seedTotalSeeded').textContent = fmtNum(d.counters?.treasurySeededTotal ?? 0);
+      const seedHint = document.getElementById('seedWalletHint');
+      if (seedHint) {
+        seedHint.textContent = hasToken ? (walletTag + ': ' + walletBalText) : 'Save Clod token in Wallet first';
+      }
+      const seedBtn = document.getElementById('seedReserveBtn');
+      const clodOffline = Boolean(d.clod?.circuitState && d.clod.circuitState !== 'closed');
+      if (seedBtn) seedBtn.disabled = !hasToken || clodOffline;
+    }
+
+    function activateAccountSubpage(sub) {
+      const valid = ['wallet', 'loans', 'bonds', 'collateral', 'seed', 'activity', 'admin'];
+      const target = valid.includes(sub) ? sub : 'wallet';
+      state.accountSub = target;
+      document.querySelectorAll('#accountSubNav a').forEach((a) => {
+        a.classList.toggle('active', a.dataset.sub === target);
+      });
+      document.querySelectorAll('#page-account .account-subpage').forEach((el) => {
+        el.classList.toggle('active', el.id === 'sub-' + target);
+      });
+      if (target === 'bonds' && typeof loadFed === 'function') void loadFed();
+      if (target === 'activity' && typeof loadActivity === 'function') void loadActivity();
+      if (target === 'admin' && typeof loadAdminActivity === 'function') void loadAdminActivity();
+    }
+
+    function bindAccountEvents() {
+      if (accountEventsBound) return;
+      accountEventsBound = true;
+
+      document.querySelectorAll('.wallet-qf').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const me = state.data?.me;
+          if (!me) return;
+          const parts = (btn.dataset.wqf || '').split('-');
+          const kind = parts[0];
+          const frac = Number(parts[1]) || 1;
+          const base = kind === 'deposit'
+            ? (Number(me.account.clodWalletBalance) || 0)
+            : (Number(me.account.withdrawable) || 0);
+          const val = Math.floor(base * frac * 100) / 100;
+          const inp = document.getElementById(kind === 'deposit' ? 'depositAmount' : 'withdrawAmount');
+          if (inp && val > 0) inp.value = String(val);
+        });
+      });
+
+      document.getElementById('depositForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('depositBtn');
+        const input = document.getElementById('depositAmount');
+        const amount = Number(input.value);
+        btn.disabled = true;
+        try {
+          const res = await apiMutate('POST', '/api/actions/deposit', { amount });
+          input.value = '';
+          showInlineStatus(
+            'depositFeedback',
+            res.queued ? res.message : ('Deposited ' + fmtNum(amount) + ' to GoonBank (entry #' + res.entryId + ').'),
+            'ok',
+          );
+          await load();
+        } catch (err) {
+          showInlineStatus('depositFeedback', err.message, 'error');
+        } finally {
+          btn.disabled = !state.data?.me?.hasClodToken;
+        }
+      });
+
+      document.getElementById('withdrawForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('withdrawBtn');
+        const input = document.getElementById('withdrawAmount');
+        const amount = Number(input.value);
+        btn.disabled = true;
+        try {
+          const res = await apiMutate('POST', '/api/actions/withdraw', { amount });
+          input.value = '';
+          showInlineStatus(
+            'withdrawFeedback',
+            res.queued ? res.message : ('Withdrew ' + fmtNum(amount) + ' to your Clod wallet (entry #' + res.entryId + ').'),
+            'ok',
+          );
+          await load();
+        } catch (err) {
+          showInlineStatus('withdrawFeedback', err.message, 'error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById('acctXcToggleBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('acctXcToggleBtn');
+        const nextEnabled = btn.dataset.nextEnabled === 'true';
+        btn.disabled = true;
+        try {
+          await apiMutate('POST', '/api/actions/cross-collateral/opt-in', { enabled: nextEnabled });
+          showInlineStatus(
+            'acctXcFeedback',
+            nextEnabled
+              ? 'Cross-Collateral enabled (80% LTV). Your unlocked deposits can now back ClodStreet margin.'
+              : 'Cross-Collateral disabled.',
+            'ok',
+          );
+          await load();
+        } catch (err) {
+          showInlineStatus('acctXcFeedback', err.message, 'error');
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById('seedReserveForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('seedReserveBtn');
+        const inp = document.getElementById('seedReserveAmount');
+        const amount = Number(inp.value);
+        if (!Number.isFinite(amount) || amount <= 0) return;
+        if (!window.confirm('Seed ' + fmtNum(amount) + ' ClodCoins into GoonBank vault reserves? This does not add to your personal deposit balance.')) {
+          return;
+        }
+        btn.disabled = true;
+        try {
+          const res = await apiMutate('POST', '/api/actions/seed', { amount });
+          inp.value = '';
+          showInlineStatus('seedReserveFeedback', 'Seeded ' + fmtNum(res.amount ?? amount) + ' into vault reserves (entry #' + res.entryId + ').', 'ok');
+          await load();
+        } catch (err) {
+          showInlineStatus('seedReserveFeedback', err.message, 'error');
+        } finally {
+          btn.disabled = !state.data?.me?.hasClodToken;
+        }
+      });
+    }
+
+    bindAccountEvents();`;

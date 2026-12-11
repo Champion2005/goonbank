@@ -33,12 +33,12 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <div class="doc-step">
               <span class="doc-step-num">02</span>
               <h3>Save Clod Token</h3>
-              <p>Copy <strong>&ldquo;show my ledger token&rdquo;</strong> at <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> and save it in <a class="doc-link" href="/" data-route="/">Overview → My Account</a> (AES-256-GCM encrypted). Required for Deposits, Wallet Repayments, and Seeds.</p>
+              <p>Copy <strong>&ldquo;show my ledger token&rdquo;</strong> at <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> and save it under <a class="doc-link" href="/account/wallet" data-route="/account/wallet">My Account → Wallet</a> (AES-256-GCM encrypted). Required for Deposits, Wallet Repayments, and Seeds.</p>
             </div>
             <div class="doc-step">
               <span class="doc-step-num">03</span>
-              <h3>Manage from Overview</h3>
-              <p>Use <strong>My Account</strong> on <a class="doc-link" href="/" data-route="/">Overview</a> for deposits, withdrawals, loans, bonds, and reserve seeding.</p>
+              <h3>Manage in My Account</h3>
+              <p>Use <a class="doc-link" href="/account" data-route="/account">My Account</a> for Wallet, Loans, Bonds, Cross-Collateral, Reserve Seeding, and Activity.</p>
             </div>
           </div>
         </section>
@@ -47,7 +47,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
         <section class="card doc-section" data-doc-topic="savings">
           <div class="section-head" style="margin-bottom:14px;">
             <h2 class="section-title">Savings: Deposits &amp; Withdrawals</h2>
-            <a href="/" data-route="/" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Overview →</a>
+            <a href="/account/wallet" data-route="/account/wallet" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Wallet →</a>
           </div>
           <div class="grid-3 doc-stat-strip">
             <div class="mini-stat">
@@ -67,7 +67,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <div class="doc-pane">
               <h4>Deposits &amp; Interest</h4>
               <ul>
-                <li>Deposit via <strong>Overview → My Account</strong> or direct Clod transfer to <span class="mono" id="docVault">goonbank@Champion</span>.</li>
+                <li>Deposit via <a class="doc-link" href="/account/wallet" data-route="/account/wallet">My Account → Wallet</a> or direct Clod transfer to <span class="mono" id="docVault">goonbank@Champion</span>.</li>
                 <li>Deposits become interest-eligible after <strong>24 hours</strong> and compound nightly at <strong>12:00 AM ET</strong> at today&rsquo;s <strong>Federal Reserve</strong> base rate (<span class="mono">0.25%–2.00%/day</span>).</li>
                 <li>Deposits stay withdrawable unless locked as loan collateral, active bonds, or ClodStreet cross-collateral.</li>
               </ul>
@@ -87,7 +87,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
         <section class="card doc-section" data-doc-topic="loans">
           <div class="section-head" style="margin-bottom:14px;">
             <h2 class="section-title">Loans &amp; Collateral</h2>
-            <a href="/loans" data-route="/loans" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Treasury →</a>
+            <a href="/account/loans" data-route="/account/loans" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">My Loans →</a>
           </div>
           <div class="grid-4 doc-stat-strip">
             <div class="mini-stat">
@@ -160,15 +160,15 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
               <div class="doc-rule-list">
                 <div class="doc-rule-item">
                   <span>Full repayment of loan held <strong>&gt;4h</strong> <span class="muted">(cap: 1 pt / 250 interest paid)</span></span>
-                  <span class="tag credited">+50 + 10/hr</span>
+                  <span class="mono pos">+50 + 10/hr</span>
                 </div>
                 <div class="doc-rule-item">
                   <span>Matured <strong>GoonBank Bonds</strong> <span class="muted">(3d / 7d / 30d; ≥1k &amp; ≥50 yield)</span></span>
-                  <span class="tag credited">+10 / +20 / +45</span>
+                  <span class="mono pos">+10 / +20 / +45</span>
                 </div>
                 <div class="doc-rule-item">
                   <span>Clean <strong>Cross-Collateral</strong> ClodStreet close (&gt;4h hold)</span>
-                  <span class="tag credited">up to +30</span>
+                  <span class="mono pos">up to +30</span>
                 </div>
               </div>
             </div>
@@ -177,15 +177,15 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
               <div class="doc-rule-list">
                 <div class="doc-rule-item">
                   <span>Loan default <span class="muted">(&gt;7d unpaid + collateral seizure)</span></span>
-                  <span class="tag defaulted">−150 pts</span>
+                  <span class="mono neg">−150 pts</span>
                 </div>
                 <div class="doc-rule-item">
                   <span>ClodStreet margin liquidation</span>
-                  <span class="tag defaulted">−25 pts</span>
+                  <span class="mono neg">−25 pts</span>
                 </div>
                 <div class="doc-rule-item">
                   <span>Liquidation triggering GoonBank Cross-Collateral seizure</span>
-                  <span class="tag defaulted">−50 pts</span>
+                  <span class="mono neg">−50 pts</span>
                 </div>
               </div>
             </div>
@@ -198,7 +198,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <h2 class="section-title">Federal Reserve &amp; GoonBank Bonds</h2>
             <div style="display:flex;gap:14px;align-items:center;">
               <a href="/fed" data-route="/fed" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Federal Reserve →</a>
-              <a href="/bonds" data-route="/bonds" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Bonds →</a>
+              <a href="/account/bonds" data-route="/account/bonds" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Bonds →</a>
             </div>
           </div>
           <div class="doc-cols">

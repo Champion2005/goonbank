@@ -9,10 +9,10 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
       <section class="card highlight" style="margin-bottom:20px;">
         <div class="section-head">
           <h2 class="section-title">Daily Policy Rate</h2>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span class="tag balanced" id="fedStanceTag">neutral</span>
-            <span class="tag" id="fedCurveTag">normal curve</span>
-            <a href="/bonds" data-route="/bonds" style="color:var(--gold);text-decoration:none;font-size:12px;margin-left:4px;">Trade Bonds →</a>
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px;">
+            <span class="mono" id="fedStanceTag">neutral</span>
+            <span class="mono muted" id="fedCurveTag">normal curve</span>
+            <a href="/account/bonds" data-route="/account/bonds" style="color:var(--gold);text-decoration:none;font-size:12px;">Trade Bonds →</a>
           </div>
         </div>
 
@@ -70,9 +70,9 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
       <section class="card" style="margin-bottom:20px;">
         <div class="section-head">
           <h2 class="section-title">Treasury Flow Research</h2>
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
             <span class="mono muted" id="researchSyncedAt" style="font-size:11.5px;">Syncing...</span>
-            <span class="tag dormant" id="macroRegimeTag">syncing</span>
+            <span class="mono muted" id="macroRegimeTag" style="font-size:12px;">syncing</span>
           </div>
         </div>
 
@@ -297,13 +297,13 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       const stanceEl = document.getElementById('fedStanceTag');
       if (stanceEl) {
         stanceEl.textContent = cur.stance;
-        stanceEl.className = 'tag ' + (cur.stance === 'hawkish' ? 'high_issuance' : cur.stance === 'dovish' ? 'contractionary' : 'balanced');
+        stanceEl.className = 'mono ' + (cur.stance === 'hawkish' ? 'gold' : cur.stance === 'dovish' ? 'neg' : 'muted');
       }
 
       const curveEl = document.getElementById('fedCurveTag');
       if (curveEl) {
         curveEl.textContent = cur.curveShape + ' curve';
-        curveEl.className = 'tag ' + (cur.curveShape === 'inverted' ? 'defaulted' : cur.curveShape === 'flat' ? 'pending' : 'credited');
+        curveEl.className = 'mono ' + (cur.curveShape === 'inverted' ? 'neg' : cur.curveShape === 'flat' ? 'gold' : 'pos');
       }
 
       const curRateEl = document.getElementById('fedCurrentRate');
@@ -341,7 +341,7 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
           histBody.innerHTML = history.map((h) => (
             '<tr>' +
               '<td class="mono">' + esc(h.runDate) + '</td>' +
-              '<td><span class="tag ' + (h.stance === 'hawkish' ? 'high_issuance' : h.stance === 'dovish' ? 'contractionary' : 'balanced') + '">' + esc(h.stance) + '</span></td>' +
+              '<td class="mono ' + (h.stance === 'hawkish' ? 'gold' : h.stance === 'dovish' ? 'neg' : 'muted') + '">' + esc(h.stance) + '</td>' +
               '<td class="num gold"><strong>' + fedFmtPct2(h.baseDailyRateBps) + '</strong></td>' +
               '<td class="num">' + fedFmtPct2(h.bond1dRateBps) + '</td>' +
               '<td class="num">' + fedFmtPct2(h.bond3dRateBps) + '</td>' +
@@ -355,9 +355,6 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
 
       if (typeof renderBondsPage === 'function') {
         renderBondsPage(data);
-      }
-      if (typeof renderCommandRunner === 'function') {
-        renderCommandRunner(false);
       }
       if (typeof renderGuideDocsDynamic === 'function') {
         renderGuideDocsDynamic();
@@ -383,7 +380,7 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
         if (syncedEl) syncedEl.textContent = m.syncedAt ? 'Synced ' + fmtUtc(m.syncedAt) : 'Synced';
         const regime = String(m.regime || 'dormant');
         if (regimeEl) {
-          regimeEl.className = 'tag ' + regime;
+          regimeEl.className = 'mono ' + (regime === 'high_issuance' ? 'gold' : regime === 'expansionary' ? 'pos' : regime === 'contractionary' ? 'neg' : 'muted');
           regimeEl.textContent = regime.replace(/_/g, ' ');
         }
         if (needleEl) {
