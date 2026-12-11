@@ -255,7 +255,7 @@ export function buildGoonBankGuidePayload(params: {
         'Active bonds are counted in vault liabilities and are never lent out.',
       ],
       edgeCases: [
-        'Fed rate stability: uses 24h TWAP macro samples, excludes self/wash transfers and [SEED] injections from inflation/velocity, and caps daily base-rate moves to ±15 bps/day.',
+        'Fed rate stability: uses 24h TWAP macro samples, excludes self/wash transfers and [SEED] injections from inflation/velocity, and caps daily base-rate moves to ±50 bps/day.',
         'Bond issuance requires free vault liquidity to cover the incremental promised yield (Face Value - Principal) so maturity obligations stay 100% backed.',
         'Early exit MTM formula: PV = Face / (1 + r_mkt)^daysLeft minus term-scaled spread (0.50% for 1d/3d, 1.00% for 7d, 2.00% for 30d). Early exits within the first 24h cap MTM upside at principal. Falling Fed rates create gains after 24h; rising Fed rates can return less than original principal.',
         'Default garnishment: if you have a defaulted loan when a bond matures or is redeemed early, proceeds garnish the defaulted loan first and any remainder sends directly to wallet@<user>.',

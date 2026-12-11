@@ -9,7 +9,7 @@ export const BOND_TERMS: readonly BondTermDays[] = [1, 3, 7, 30] as const;
 export const FED_NEUTRAL_BASE_RATE_BPS = 100; // 1.00% / day neutral baseline
 export const FED_MIN_BASE_RATE_BPS = 25; // 0.25% / day floor
 export const FED_MAX_BASE_RATE_BPS = 200; // 2.00% / day ceiling
-export const FED_MAX_DAILY_STEP_BPS = 15; // ±0.15% / day max base rate move vs prior day
+export const FED_MAX_DAILY_STEP_BPS = 50; // ±0.50% / day max base rate move vs prior day
 export const BOND_MIN_DAILY_RATE_BPS = 25; // 0.25% / day floor
 export const BOND_MAX_DAILY_RATE_BPS = 250; // 2.50% / day ceiling
 

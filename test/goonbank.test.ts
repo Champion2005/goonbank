@@ -3152,7 +3152,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     }
   });
 
-  it('enforces earned uncollateralized cap, +/-15 bps/d Fed step cap, term-scaled bond spreads, 5x default cap, XC protection, and pro-rata savings scaling', async () => {
+  it('enforces earned uncollateralized cap, +/-50 bps/d Fed step cap, term-scaled bond spreads, 5x default cap, XC protection, and pro-rata savings scaling', async () => {
     // 1. Earned uncollateralized cap formula
     assert.equal(computeEffectiveUncollateralizedCap({ tierCap: 50_000, lifetimeInterestPaid: 0, totalLoanPool: 1_000_000 }), 0);
     assert.equal(computeEffectiveUncollateralizedCap({ tierCap: 50_000, lifetimeInterestPaid: 40_000, totalLoanPool: 1_000_000 }), 20_000);
@@ -3165,7 +3165,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.equal(getBondEarlyExitSpreadBps(7), 100);
     assert.equal(getBondEarlyExitSpreadBps(30), 200);
 
-    // 3. Fed +/-15 bps/day step cap
+    // 3. Fed +/-50 bps/day step cap
     const macroHawk = {
       syncedAt: '2026-07-02T00:00:00.000Z',
       treasuryBalance: 100_000,
@@ -3194,7 +3194,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       loanUtilizationPct: 60,
       prevBaseDailyRateBps: 100,
     });
-    assert.equal(steppedUp.baseDailyRateBps, 115);
+    assert.equal(steppedUp.baseDailyRateBps, 150);
 
     const db = new GoonBankDB(':memory:');
     try {
