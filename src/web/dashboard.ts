@@ -779,7 +779,7 @@ ${GUIDE_PAGE_HTML}
             <button type="submit" class="btn" id="borrowLoanBtn" \${!clodOffline && d.me.account.maxBorrowable > 0 ? '' : 'disabled'}>Borrow Now</button>
           </form>
           <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
-          <p class="muted" style="font-size:12px;margin-top:8px;">\${clodOffline ? 'New loans resume once Clod API recovers.' : 'Disburses to your Clod wallet at your current rate, locked for 7 days.'}</p>
+          <p class="muted" style="font-size:12px;margin-top:8px;">\${clodOffline ? 'New loans resume once Clod API recovers.' : (d.me.account.earnedUncollateralizedCap > 0 ? 'Disburses to your Clod wallet at your current rate, locked for 7d. Earned uncollateralized: ' + fmtNum(d.me.account.earnedUncollateralizedCap) + ' / ' + fmtNum(d.me.account.tierUncollateralizedCap ?? d.me.account.goonScore.tier.uncollateralizedCap) + '.' : 'Disburses to your Clod wallet at your current rate, locked for 7d. 0 earned uncollateralized cap — lock unlocked deposits (' + d.me.account.goonScore.tier.collateralMultiplier + '×) or repay on-time loans to unlock.')}</p>
         \`;
 
         document.getElementById('borrowLoanForm').addEventListener('submit', async (e) => {
@@ -842,9 +842,18 @@ ${GUIDE_PAGE_HTML}
       const dep = Math.max(0, Number(document.getElementById('calcDeposits').value) || 0);
       const days = Math.min(10, Math.max(1, Number(document.getElementById('calcDays').value) || 7));
 
-      const personalCap = Math.max(tier.uncollateralizedCap, dep * tier.collateralMultiplier);
+      const totalPool = state.data?.loanPool?.totalLoanPool ?? 0;
+      const repaidInterest = state.data?.me?.account?.lifetimeRepaidLoanInterest ?? 0;
+      const earnedCapForTier = tier.uncollateralizedCap <= 0
+        ? 0
+        : Math.max(0, Math.min(
+            tier.uncollateralizedCap,
+            Math.floor(repaidInterest * 0.5),
+            totalPool > 0 ? Math.floor(totalPool * 0.15) : tier.uncollateralizedCap,
+          ));
+      const personalCap = Math.max(earnedCapForTier, dep * tier.collateralMultiplier);
       const effectiveMax = Math.min(personalCap, availPool);
-      const collateralReq = amt <= tier.uncollateralizedCap
+      const collateralReq = amt <= earnedCapForTier
         ? 0
         : Math.ceil((amt / tier.collateralMultiplier) * 100) / 100;
 
@@ -1136,8 +1145,22 @@ ${GUIDE_CLIENT_SCRIPT}
       document.getElementById('termDefault').textContent = (lt.defaultDailyRateBps / 100) + '% / day';
       document.getElementById('termDefaultSub').textContent = 'After ' + lt.termDays + 'd unpaid · default penalty';
       document.getElementById('termMult').textContent = activeTier.collateralMultiplier + '× deposits';
-      document.getElementById('termUncol').textContent = activeTier.uncollateralizedCap > 0 ? fmtNum(activeTier.uncollateralizedCap) : 'None';
-      document.getElementById('termUncol').className = 'v ' + (activeTier.uncollateralizedCap > 0 ? 'gold' : 'neg');
+      const uncolEl = document.getElementById('termUncol');
+      const acct = d.me?.account;
+      const earnedUncol = acct?.earnedUncollateralizedCap ?? 0;
+      const tierUncol = activeTier.uncollateralizedCap;
+      if (uncolEl) {
+        if (tierUncol <= 0) {
+          uncolEl.textContent = 'None';
+          uncolEl.className = 'v neg';
+        } else if (acct) {
+          uncolEl.textContent = fmtNum(earnedUncol) + ' / ' + fmtNum(tierUncol);
+          uncolEl.className = 'v ' + (earnedUncol > 0 ? 'gold' : 'muted');
+        } else {
+          uncolEl.textContent = '0 / ' + fmtNum(tierUncol);
+          uncolEl.className = 'v muted';
+        }
+      }
 
       const calcTierEl = document.getElementById('calcTier');
       const prevCalcTier = calcTierEl.value || 'standard';

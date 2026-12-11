@@ -12,7 +12,8 @@ import {
 import { computeGoonWorth } from '../src/goonworth.js';
 import { computeMacroSnapshot } from '../src/macro.js';
 import { computeFedDecision } from '../src/fed.js';
-import { evaluateBondMarkToMarket } from '../src/bonds.js';
+import { evaluateBondMarkToMarket, getBondEarlyExitSpreadBps } from '../src/bonds.js';
+import { computeEffectiveUncollateralizedCap } from '../src/credit.js';
 import { renderDashboardHtml } from '../src/web/dashboard.js';
 import { AuthCrypto } from '../src/web/auth.js';
 import {
@@ -738,16 +739,84 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
     const db = new GoonBankDB(':memory:');
     try {
       const now = new Date('2026-06-15T12:00:00.000Z');
-      // Deposit 20,000 for whale (default 5x collateralized cap = 100,000); 0 for bob (uncollateralized cap = 50,000).
+      // Deposit 30,000 for whale (25,000 collateral + 5,000 withdrawable on 75k loan with 50k earned uncol cap); 0 for bob.
+      // First seed bob and whale with >= 100,000 repaid loan interest so both unlock the 50k tier uncollateralized cap.
+      const seedStart = new Date('2026-06-01T00:00:00.000Z');
+      const seedEnd = new Date('2026-06-11T00:00:00.000Z');
+      for (const owner of ['bob', 'whale']) {
+        db.insertDepositIfNew({
+          clodOwner: owner,
+          clodEntryId: `dep-seed-${owner}`,
+          amount: 100_000,
+          createdAt: '2026-05-30T00:00:00.000Z',
+        });
+        const r = db.underwriteAndReserveLoan({
+          clodRequestId: `seed-loan-${owner}`,
+          clodOwner: owner,
+          amount: 100_000,
+          liveVaultBalance: 2_500_000,
+          loanConfig: DEFAULT_LOAN_CONFIG,
+          createdAt: seedStart,
+          now: seedStart,
+        });
+        assert.equal(r.action, 'reserved');
+        db.activatePendingLoan(`seed-loan-${owner}`, seedStart);
+      }
+      db.accrueContinuousLoanInterest(seedEnd);
+      for (const owner of ['bob', 'whale']) {
+        const l = db.getLoansByOwner(owner)[0]!;
+        db.ingestIncomingTransfer({
+          clodOwner: owner,
+          clodEntryId: `repay-seed-${owner}`,
+          amount: l.totalOwed,
+          isRepaymentMemo: true,
+          createdAt: seedEnd,
+        });
+        // Keep bob & whale in Standard tier (500..600 -> 50k tier cap, 5x collateral) while retaining >= 100k repaid interest
+        db.recordCreditEvent({
+          eventKey: `ev-reset-${owner}`,
+          clodOwner: owner,
+          eventType: 'clodstreet_liquidation',
+          pointsDelta: -50,
+          amount: 0,
+          now: seedEnd,
+        });
+      }
+      // Withdraw seeded 100k deposits so bob=0 and whale=30k cleanly
+      let vaultBalance = 2_230_000;
+      const seedPaid: Array<string | number> = [];
+      const seedClod = createMockClod({
+        async getWallets() { return [{ name: 'goonbank', owner: 'champion', balance: vaultBalance }]; },
+        async getBankWallet() { return { name: 'goonbank', owner: 'champion', balance: vaultBalance }; },
+        async getRequests() {
+          return [
+            { id: 'w-seed-bob', ts: seedEnd.toISOString(), from: { name: 'goonbank', owner: 'champion' }, to: { name: 'wallet', owner: 'bob' }, amount: 100_000 },
+            { id: 'w-seed-whale', ts: seedEnd.toISOString(), from: { name: 'goonbank', owner: 'champion' }, to: { name: 'wallet', owner: 'whale' }, amount: 100_000 },
+          ];
+        },
+        async payRequest(id) {
+          seedPaid.push(id);
+          vaultBalance -= 100_000;
+          return { entry: { id: `e-${id}`, ts: seedEnd.toISOString(), from: { name: 'goonbank', owner: 'champion' }, to: { name: 'wallet', owner: 'user' }, amount: 100_000 }, from_balance: vaultBalance, to_balance: 100_000 };
+        },
+      });
+      await pollWithdrawalsOnce({
+        db,
+        clod: seedClod,
+        config: { bankClodOwner: 'champion', bankWalletName: 'goonbank', withdrawalOrder: 'LIFO', withdrawalRequestDirection: 'auto' },
+        now: seedEnd,
+        logger: silentLogger,
+      });
+
       db.insertDepositIfNew({
         clodOwner: 'whale',
         clodEntryId: 'dep-whale',
         amount: 20_000,
-        createdAt: '2026-06-10T00:00:00.000Z',
+        createdAt: '2026-06-12T00:00:00.000Z',
       });
 
       // Live vault = 2,020,000 (2,000,000 treasury pool + 20,000 customer liability) => 75% cap = 1,500,000.
-      let vaultBalance = 2_020_000;
+      vaultBalance = 2_020_000;
       const paid: Array<string | number> = [];
       const cancelled: Array<string | number> = [];
 
@@ -1027,6 +1096,11 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
         poolUtilizationCap: 0.75,
         minAmount: 1,
       };
+
+      // Seed collateral deposits so 0-repaid-interest users can borrow cleanly
+      db.insertDepositIfNew({ clodOwner: 'alice', clodEntryId: 'dep-cont-alice', amount: 10_000, createdAt: '2026-06-09T00:00:00.000Z' });
+      db.insertDepositIfNew({ clodOwner: 'tiny', clodEntryId: 'dep-cont-tiny', amount: 100, createdAt: '2026-06-09T00:00:00.000Z' });
+      db.insertDepositIfNew({ clodOwner: 'sameday', clodEntryId: 'dep-cont-sameday', amount: 10_000, createdAt: '2026-06-09T00:00:00.000Z' });
 
       // Loan 1: 10,000 Clod ticked every 10 seconds for a full 24h (8,640 ticks)
       db.underwriteAndReserveLoan({
@@ -1482,6 +1556,7 @@ describe('GoonBank Paginated Activity Query', () => {
 
       // Charlie borrows later (still active on 2026-06-14) and makes a repayment
       const charlieLoanStart = new Date('2026-06-10T12:00:00.000Z');
+      db.insertDepositIfNew({ clodOwner: 'charlie', clodEntryId: 'dep-charlie-act', amount: 1_000, createdAt: '2026-06-09T00:00:00.000Z' });
       const rCharlie = db.underwriteAndReserveLoan({
         clodRequestId: 'loan-charlie-1',
         clodOwner: 'charlie',
@@ -1521,19 +1596,19 @@ describe('GoonBank Paginated Activity Query', () => {
       assert.equal(defaulted.length, 1);
       assert.ok(defaulted[0]!.seizedCollateral > 0);
 
-      // Total rows: 1 seed + 28 deposits + 1 withdrawal + 2 interest + 2 loans (borrow) + 1 repayment + 1 collateral_seizure = 36
+      // Total rows: 1 seed + 29 deposits + 1 withdrawal + 2 interest + 2 loans (borrow) + 1 repayment + 1 collateral_seizure = 37
       const p10Page1 = db.getPaginatedActivity({ page: 1, perPage: 10 });
-      assert.equal(p10Page1.total, 36);
+      assert.equal(p10Page1.total, 37);
       assert.equal(p10Page1.perPage, 10);
       assert.equal(p10Page1.totalPages, 4);
       assert.equal(p10Page1.page, 1);
       assert.equal(p10Page1.items.length, 10);
       assert.deepEqual(p10Page1.uniqueOwners, ['alice', 'bob', 'charlie', 'treasury']);
 
-      // Page 4 with perPage=10 should have the remaining 6 items, disjoint from page 1
+      // Page 4 with perPage=10 should have the remaining 7 items, disjoint from page 1
       const p10Page4 = db.getPaginatedActivity({ page: 4, perPage: 10 });
       assert.equal(p10Page4.page, 4);
-      assert.equal(p10Page4.items.length, 6);
+      assert.equal(p10Page4.items.length, 7);
       assert.equal(
         p10Page1.items.some((a) => p10Page4.items.some((b) => b.id === a.id && b.type === a.type)),
         false,
@@ -1543,20 +1618,20 @@ describe('GoonBank Paginated Activity Query', () => {
       assert.equal(db.getPaginatedActivity({ page: 999, perPage: 10 }).page, 4);
       assert.equal(db.getPaginatedActivity({ page: -5, perPage: 10 }).page, 1);
 
-      // perPage = 25 (2 pages: 25 + 11) and invalid perPage falls back to 25
+      // perPage = 25 (2 pages: 25 + 12) and invalid perPage falls back to 25
       const p25Page1 = db.getPaginatedActivity({ page: 1, perPage: 25 });
       assert.equal(p25Page1.perPage, 25);
       assert.equal(p25Page1.totalPages, 2);
       assert.equal(p25Page1.items.length, 25);
       const p25Page2 = db.getPaginatedActivity({ page: 2, perPage: 25 });
-      assert.equal(p25Page2.items.length, 11);
+      assert.equal(p25Page2.items.length, 12);
       assert.equal(db.getPaginatedActivity({ perPage: 42 }).perPage, 25);
 
-      // perPage = 100 (1 page with all 36 items)
+      // perPage = 100 (1 page with all 37 items)
       const p100 = db.getPaginatedActivity({ page: 1, perPage: 100 });
       assert.equal(p100.perPage, 100);
       assert.equal(p100.totalPages, 1);
-      assert.equal(p100.items.length, 36);
+      assert.equal(p100.items.length, 37);
 
       // Type filters: borrow, repayment, collateral_seizure, seed, withdrawal, interest, deposit
       const borrows = db.getPaginatedActivity({ type: 'borrow', perPage: 100 });
@@ -1581,7 +1656,7 @@ describe('GoonBank Paginated Activity Query', () => {
       assert.equal(db.getPaginatedActivity({ type: 'seed' }).total, 1);
       assert.equal(db.getPaginatedActivity({ type: 'withdrawal' }).total, 1);
       assert.equal(db.getPaginatedActivity({ type: 'interest' }).total, 2);
-      assert.equal(db.getPaginatedActivity({ type: 'deposit', perPage: 100 }).total, 28);
+      assert.equal(db.getPaginatedActivity({ type: 'deposit', perPage: 100 }).total, 29);
 
       // filterOwner filters items & total, while uniqueOwners retains ALL people in scope
       const adminFiltered = db.getPaginatedActivity({
@@ -1589,7 +1664,7 @@ describe('GoonBank Paginated Activity Query', () => {
         filterOwner: 'charlie',
         perPage: 25,
       });
-      assert.equal(adminFiltered.total, 2); // 1 borrow + 1 repayment
+      assert.equal(adminFiltered.total, 3); // 1 deposit + 1 borrow + 1 repayment
       assert.ok(adminFiltered.items.every((item) => item.clodOwner === 'charlie'));
       assert.deepEqual(adminFiltered.uniqueOwners, ['alice', 'bob', 'charlie', 'treasury']);
 
@@ -1599,7 +1674,7 @@ describe('GoonBank Paginated Activity Query', () => {
         filterOwner: 'alice',
         perPage: 25,
       });
-      assert.equal(userScoped.total, 2);
+      assert.equal(userScoped.total, 3);
       assert.ok(userScoped.items.every((item) => item.clodOwner === 'charlie'));
       assert.deepEqual(userScoped.uniqueOwners, ['charlie']);
     } finally {
@@ -1626,6 +1701,7 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
 
       // Anti-gaming: take loan and repay after exactly 4h (NOT > 4h) -> must NOT raise score!
       const t0 = new Date('2026-06-01T00:00:00.000Z');
+      db.insertDepositIfNew({ clodOwner: 'alice', clodEntryId: 'dep-gs-alice', amount: 50_000, createdAt: '2026-05-31T00:00:00.000Z' });
       const rShort = db.underwriteAndReserveLoan({
         clodRequestId: 'gs-short-1',
         clodOwner: 'alice',
@@ -1730,7 +1806,7 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
       db.insertDepositIfNew({
         clodOwner: 'alice',
         clodEntryId: 'dep-alice-col',
-        amount: 30_000,
+        amount: 100_000,
         createdAt: real1End,
       });
       const real2Start = new Date(real1End.getTime() + 25 * 60 * 60 * 1000);
@@ -1797,12 +1873,13 @@ describe('GoonScore Credit Tiers (300-900) & Anti-Gaming 4h Hold Rule', () => {
         now: new Date(cursorMs),
       });
       assert.equal(primeLoanRes.action, 'reserved');
-      assert.equal(primeLoanRes.collateralRequired, 0);
+      assert.equal(primeLoanRes.collateralRequired, 20_000);
       const primeLoan = db.getOpenLoanByOwner('alice');
       assert.equal(primeLoan?.dailyRateBps, 1000);
 
       // Default test on a separate borrower 'bob': 1 default drops 500 -> 350 (Restricted: 18%/2x/0 uncollateralized)
       const defStart = new Date('2026-06-01T00:00:00.000Z');
+      db.insertDepositIfNew({ clodOwner: 'bob', clodEntryId: 'dep-bob-def', amount: 10_000, createdAt: '2026-05-31T00:00:00.000Z' });
       db.underwriteAndReserveLoan({
         clodRequestId: 'gs-bob-def',
         clodOwner: 'bob',
@@ -1936,7 +2013,7 @@ describe('GoonBank Research Treasury Flow Macro Telemetry', () => {
     assert.equal(macro.treasuryInflow24h, 10_000);
     assert.equal(macro.treasuryNetFlow24h, 40_000);
     assert.equal(macro.inflation24hPct, 8); // 40k / 500k = 8%
-    assert.equal(macro.treasuryRunwayDays, 12.5); // 500k / 40k
+    assert.equal(macro.treasuryRunwayDays, 87.5); // 500k / (40k / 7d)
     assert.equal(macro.regime, 'high_issuance');
     assert.ok(macro.gaugePosition > 60);
     assert.equal(macro.dailyFlows.length, 7);
@@ -2382,6 +2459,11 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(!html.includes('<h2 class="section-title">My Goon'));
     assert.ok(!html.includes('GoonFed'));
     assert.ok(!html.includes('GoonBond'));
+    assert.ok(html.includes('id="fedCurveSvg"'));
+    assert.ok(html.includes('id="fedHistoryChartSvg"'));
+    assert.ok(!html.includes('id="fedStanceTag"'));
+    assert.ok(!html.includes('id="fedCurveTag"'));
+    assert.ok(!html.includes('id="macroRegimeTag"'));
     // Ensure .account-subpage cannot be overridden by .stack display:flex
     assert.ok(html.includes('.account-subpage { display: none !important; }'));
     assert.ok(html.includes('.account-subpage.active { display: flex !important;'));
@@ -2473,6 +2555,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       const carolBeforeMidnight = new Date('2026-06-15T03:50:00.000Z'); // 2026-06-14 23:50 EDT (7h50m held, same ET day!)
       const carolAfterMidnight = new Date('2026-06-15T04:05:00.000Z'); // 2026-06-15 00:05 EDT (next ET day — just 35m after 125pt award!)
 
+      db.insertDepositIfNew({ clodOwner: 'carol', clodEntryId: 'dep-carol-mid', amount: 50_000, createdAt: '2026-06-10T00:00:00.000Z' });
       const cRes = db.underwriteAndReserveLoan({
         clodRequestId: 'carol-mid-1',
         clodOwner: 'carol',
@@ -2552,12 +2635,17 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       const fed = db.ensureFedDecisionForDate({ now: t0, liveVaultBalance: 1_000_000 });
       assert.ok(fed.baseDailyRateBps > 150, `Expected hawkish Fed rate > 150 bps, got ${fed.baseDailyRateBps}`);
 
-      // Borrower #1 (Standard, spread +1100 bps) takes 50,000 when pool util is 0% (<=50% => 0 surcharge)
+      // Seed collateral deposits so pool stays 1,000,000 across all 3 loans
+      db.insertDepositIfNew({ clodOwner: 'u1', clodEntryId: 'dep-u1', amount: 50_000, createdAt: t0 });
+      db.insertDepositIfNew({ clodOwner: 'whale', clodEntryId: 'dep-w', amount: 550_000, createdAt: t0 });
+      db.insertDepositIfNew({ clodOwner: 'u2', clodEntryId: 'dep-u2', amount: 50_000, createdAt: t0 });
+
+      // Borrower #1 (Standard, spread +1100 bps) takes 50,000 when pool util is 0%->5% (midpoint 2.5% <= 50% => 0 surcharge)
       const r1 = db.underwriteAndReserveLoan({
         clodRequestId: 'fed-loan-1',
         clodOwner: 'u1',
         amount: 50_000,
-        liveVaultBalance: 1_000_000,
+        liveVaultBalance: 1_650_000,
         loanConfig: cfg,
         createdAt: t0,
         now: t0,
@@ -2569,13 +2657,12 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.equal(l1.dailyRateBps, fed.baseDailyRateBps + 1100);
       }
 
-      // Now push pool utilization above 50% (e.g. whale borrows 550,000 against 1,000,000 total pool -> ~60% util)
-      db.insertDepositIfNew({ clodOwner: 'whale', clodEntryId: 'dep-w', amount: 200_000, createdAt: t0 });
+      // Now push pool utilization above 50% (whale borrows 550,000 against 1,000,000 total pool -> 60% util)
       const rWhale = db.underwriteAndReserveLoan({
         clodRequestId: 'fed-loan-whale',
         clodOwner: 'whale',
         amount: 550_000,
-        liveVaultBalance: 1_000_000,
+        liveVaultBalance: 1_600_000,
         loanConfig: cfg,
         createdAt: t0,
         now: t0,
@@ -2585,13 +2672,12 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         db.activatePendingLoan('fed-loan-whale', t0);
       }
 
-      // Borrower #2 takes a loan while pool utilization is 60% (>50% => +100 bps utilization surcharge!)
-      // Pool = 600k vault + 600k outstanding - 200k liabilities = 1,000,000 -> utilization = 60% -> +100 bps surcharge!
+      // Borrower #2 takes a loan while pool utilization is 60%->65% (midpoint 62.5% > 50% => +125 bps utilization surcharge!)
       const r2 = db.underwriteAndReserveLoan({
         clodRequestId: 'fed-loan-2',
         clodOwner: 'u2',
         amount: 50_000,
-        liveVaultBalance: 600_000,
+        liveVaultBalance: 1_050_000,
         loanConfig: cfg,
         createdAt: t0,
         now: t0,
@@ -2600,7 +2686,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       if (r2.action === 'reserved') {
         db.activatePendingLoan('fed-loan-2', t0);
         const l2 = db.getLoanDetail(r2.loanId)!;
-        assert.equal(l2.dailyRateBps, fed.baseDailyRateBps + 1100 + 100);
+        assert.equal(l2.dailyRateBps, fed.baseDailyRateBps + 1100 + 125);
         assert.equal(l2.defaultDailyRateBps, 10_000); // Default stays fixed at 100%/day
       }
     } finally {
@@ -3058,6 +3144,115 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       assert.equal(db.getBalanceBreakdown('bob', t0).total, 31_490); // 30,990 + 500 (1201 was not double-counted)
       assert.equal(db.getBalanceBreakdown('Champion', t0).total, 2_015); // 1,010 + 1,005
       assert.equal(db.getBalanceBreakdown('charlie', t0).total, 0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('enforces earned uncollateralized cap, +/-15 bps/d Fed step cap, term-scaled bond spreads, 5x default cap, XC protection, and pro-rata savings scaling', async () => {
+    // 1. Earned uncollateralized cap formula
+    assert.equal(computeEffectiveUncollateralizedCap({ tierCap: 50_000, lifetimeInterestPaid: 0, totalLoanPool: 1_000_000 }), 0);
+    assert.equal(computeEffectiveUncollateralizedCap({ tierCap: 50_000, lifetimeInterestPaid: 40_000, totalLoanPool: 1_000_000 }), 20_000);
+    assert.equal(computeEffectiveUncollateralizedCap({ tierCap: 100_000, lifetimeInterestPaid: 500_000, totalLoanPool: 400_000 }), 60_000); // 15% of 400k pool
+    assert.equal(computeEffectiveUncollateralizedCap({ tierCap: 50_000, lifetimeInterestPaid: 500_000, totalLoanPool: 2_000_000 }), 50_000);
+
+    // 2. Term-scaled bond early-exit spreads
+    assert.equal(getBondEarlyExitSpreadBps(1), 50);
+    assert.equal(getBondEarlyExitSpreadBps(3), 50);
+    assert.equal(getBondEarlyExitSpreadBps(7), 100);
+    assert.equal(getBondEarlyExitSpreadBps(30), 200);
+
+    // 3. Fed +/-15 bps/day step cap
+    const macroHawk = {
+      syncedAt: '2026-07-02T00:00:00.000Z',
+      treasuryBalance: 100_000,
+      circulatingSupply: 1_000_000,
+      bankBalance: 100_000,
+      bankShareOfCirculationPct: 10,
+      top3SharePct: 40,
+      treasuryOutflow24h: 300_000,
+      treasuryInflow24h: 0,
+      treasuryNetFlow24h: 300_000,
+      treasuryOutflow7d: 600_000,
+      treasuryInflow7d: 0,
+      treasuryNetFlow7d: 600_000,
+      inflation24hPct: 30,
+      inflation7dPct: 60,
+      treasuryRunwayDays: 1,
+      velocity24hPct: 45,
+      activeOwners7d: 20,
+      gaugePosition: 95,
+      regime: 'high_issuance' as const,
+      dailyFlows: [],
+    };
+    const steppedUp = computeFedDecision({
+      rateDate: '2026-07-02',
+      macro: macroHawk,
+      loanUtilizationPct: 60,
+      prevBaseDailyRateBps: 100,
+    });
+    assert.equal(steppedUp.baseDailyRateBps, 115);
+
+    const db = new GoonBankDB(':memory:');
+    try {
+      const cfg = DEFAULT_LOAN_CONFIG;
+      const t0 = new Date('2026-07-01T00:00:00.000Z');
+      // 4. 5x principal cap on defaulted loan interest & XC-pledged deposit protection
+      db.insertDepositIfNew({ clodOwner: 'defaulter', clodEntryId: 'dep-def-1', amount: 10_000, createdAt: '2026-06-20T00:00:00.000Z' });
+      db.setCrossCollateralOptIn('defaulter', true, t0);
+      db.syncCrossCollateralLock({ clodOwner: 'defaulter', pledgedAmount: 6_000, now: t0 });
+      const rDef = db.underwriteAndReserveLoan({
+        clodRequestId: 'loan-def-cap',
+        clodOwner: 'defaulter',
+        amount: 2_000,
+        liveVaultBalance: 1_000_000,
+        loanConfig: cfg,
+        createdAt: t0,
+        now: t0,
+      });
+      assert.equal(rDef.action, 'reserved');
+      db.activatePendingLoan('loan-def-cap', t0);
+
+      // Default after 10 days -> only non-XC portion (4,000) can be seized, 6,000 XC pledge stays intact!
+      const t10 = new Date(t0.getTime() + 10 * 24 * 60 * 60 * 1000);
+      db.processOverdueLoans(t10);
+      assert.equal(db.getCrossCollateralState('defaulter').pledgedAmount, 6_000);
+
+      // Accrue 30 more days at 100%/day default -> accruedInterest must be capped at 5x principal (10,000)
+      const t40 = new Date(t0.getTime() + 40 * 24 * 60 * 60 * 1000);
+      db.accrueContinuousLoanInterest(t40);
+      const defLoan = db.getLoansByOwner('defaulter')[0]!;
+      assert.ok(defLoan.accruedInterest <= 10_000, `Expected <= 10,000 interest, got ${defLoan.accruedInterest}`);
+
+      // 5. Pro-rata equal scaling when vault surplus < scheduled nightly interest
+      const dbPro = new GoonBankDB(':memory:');
+      try {
+        dbPro.insertDepositIfNew({ clodOwner: 's1', clodEntryId: 'd-s1', amount: 100_000, createdAt: '2026-06-01T00:00:00.000Z' });
+        dbPro.insertDepositIfNew({ clodOwner: 's2', clodEntryId: 'd-s2', amount: 100_000, createdAt: '2026-06-01T00:00:00.000Z' });
+        const payouts: Array<{ toOwner: string; amount: number }> = [];
+        const proClod = createMockClod({
+          async getWallets() { return [{ name: 'goonbank', owner: 'champion', balance: 201_000 }]; },
+          async getBankWallet() { return { name: 'goonbank', owner: 'champion', balance: 201_000 }; },
+          async send(p) {
+            payouts.push({ toOwner: p.to.owner, amount: p.amount });
+            return { entry: { id: `int-${p.to.owner}`, ts: '2026-07-02T04:00:00.000Z', from: p.from, to: p.to, amount: p.amount }, from_balance: 200_000, to_balance: p.amount };
+          },
+        });
+        const res = await runDailyInterestOnce({
+          db: dbPro,
+          clod: proClod,
+          config: { bankClodOwner: 'champion', bankWalletName: 'goonbank' },
+          now: new Date('2026-07-02T04:00:00.000Z'),
+          logger: silentLogger,
+        });
+        // Surplus = 1,000 across 2 equal savers (scheduled 1,000 each) -> 500 each!
+        assert.equal(res.totalPaid, 1_000);
+        assert.equal(payouts.length, 2);
+        assert.equal(payouts[0]!.amount, 500);
+        assert.equal(payouts[1]!.amount, 500);
+      } finally {
+        dbPro.close();
+      }
     } finally {
       db.close();
     }

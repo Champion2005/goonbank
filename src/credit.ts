@@ -215,6 +215,18 @@ export function getLoanTiers(
   ];
 }
 
+export function computeEffectiveUncollateralizedCap(params: {
+  tierCap: number;
+  lifetimeInterestPaid: number;
+  totalLoanPool: number;
+}): number {
+  if (params.tierCap <= 0) return 0;
+  const earnedCap = Math.floor(Math.max(0, params.lifetimeInterestPaid) * 0.5);
+  const poolCap =
+    params.totalLoanPool > 0 ? Math.floor(params.totalLoanPool * 0.15) : params.tierCap;
+  return Math.max(0, Math.min(params.tierCap, earnedCap, poolCap));
+}
+
 export function getTierForScore(
   score: number,
   baseLoanConfig: LoanConfig,

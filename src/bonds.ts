@@ -1,9 +1,15 @@
 import { interpolateMarketBondRateBps, type BondTermDays, type FedRateDecision } from './fed.js';
 import { fromUnits, toUnits } from './money.js';
 
-export const BOND_EARLY_EXIT_SPREAD_BPS = 50; // 0.50% bid-ask spread on secondary buybacks
+export const BOND_EARLY_EXIT_SPREAD_BPS = 50; // 0.50% default / 1d-3d spread
 export const BOND_MIN_PRINCIPAL = 10; // 10 ClodCoins minimum purchase
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function getBondEarlyExitSpreadBps(termDays: BondTermDays): number {
+  if (termDays >= 30) return 200; // 2.00%
+  if (termDays >= 7) return 100; // 1.00%
+  return 50; // 0.50% for 1d & 3d
+}
 
 export type BondStatus = 'active' | 'matured' | 'redeemed_early';
 
@@ -69,7 +75,7 @@ export function evaluateBondMarkToMarket(
   bond: BondRecord,
   currentCurve: Pick<FedRateDecision, 'bond1dRateBps' | 'bond3dRateBps' | 'bond7dRateBps' | 'bond30dRateBps'>,
   now: Date = new Date(),
-  spreadBps: number = BOND_EARLY_EXIT_SPREAD_BPS,
+  spreadBps: number = getBondEarlyExitSpreadBps(bond.termDays),
 ): BondValuation {
   const nowMs = now.getTime();
   const startMs = new Date(bond.purchasedAt).getTime();

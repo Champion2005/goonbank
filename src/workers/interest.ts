@@ -372,9 +372,40 @@ export async function runDailyInterestOnce(deps: {
   let failedPayouts = 0;
   const memo = `Interest ${runDate}`;
 
+  // Pro-rata equal scaling if free vault surplus is tighter than total scheduled interest (Law 1 equal treatment).
+  const totalScheduledUnits = plan.payouts.reduce((sum, item) => sum + toUnits(item.payout), 0);
+  const scaleFactor =
+    liveVaultUnits === null || remainingSurplusUnits <= 0
+      ? 0
+      : remainingSurplusUnits < totalScheduledUnits && totalScheduledUnits > 0
+        ? remainingSurplusUnits / totalScheduledUnits
+        : 1;
+  if (scaleFactor < 1 && totalScheduledUnits > 0) {
+    underfundedWarning = true;
+    logger.warn(
+      `[interest] Pro-rata scaling ${runDate} savings interest to ${(scaleFactor * 100).toFixed(2)}% (${fromUnits(Math.max(0, remainingSurplusUnits))} surplus / ${fromUnits(totalScheduledUnits)} scheduled).`,
+    );
+  }
+
   for (const item of plan.payouts) {
-    const payoutUnits = toUnits(item.payout);
-    if (payoutUnits <= 0) continue;
+    const rawPayoutUnits = toUnits(item.payout);
+    if (rawPayoutUnits <= 0) continue;
+    const payoutUnits =
+      scaleFactor >= 1 ? rawPayoutUnits : Math.floor(rawPayoutUnits * scaleFactor);
+    if (payoutUnits <= 0) {
+      skippedUnbacked += 1;
+      db.recordInterestPayout({
+        runDate,
+        clodOwner: item.clodOwner,
+        eligibleBalance: item.eligibleBalance,
+        interestAmount: fromUnits(rawPayoutUnits),
+        clodEntryId: null,
+        status: 'skipped_unbacked',
+        now,
+      });
+      continue;
+    }
+    const effectivePayoutAmount = fromUnits(payoutUnits);
 
     // Crash-safe idempotency: check if this payout was already sent on Clod for this runDate.
     const existing = findMatchingBankOutgoingEntry(existingEntries, {
@@ -390,7 +421,7 @@ export async function runDailyInterestOnce(deps: {
         runDate,
         clodOwner: item.clodOwner,
         eligibleBalance: item.eligibleBalance,
-        interestAmount: item.payout,
+        interestAmount: effectivePayoutAmount,
         clodEntryId: entryId,
         status: 'sent',
         now,
@@ -408,13 +439,13 @@ export async function runDailyInterestOnce(deps: {
         runDate,
         clodOwner: item.clodOwner,
         eligibleBalance: item.eligibleBalance,
-        interestAmount: item.payout,
+        interestAmount: effectivePayoutAmount,
         clodEntryId: null,
         status: 'skipped_unbacked',
         now,
       });
       logger.warn(
-        `[interest] Skipped unbacked interest payout for ${item.clodOwner} (${item.payout} needed, ${fromUnits(Math.max(0, remainingSurplusUnits))} free vault surplus available).`,
+        `[interest] Skipped unbacked interest payout for ${item.clodOwner} (${effectivePayoutAmount} needed, ${fromUnits(Math.max(0, remainingSurplusUnits))} free vault surplus available).`,
       );
       continue;
     }
@@ -423,7 +454,7 @@ export async function runDailyInterestOnce(deps: {
       const transfer = await clod.send({
         from: { name: config.bankWalletName, owner: config.bankClodOwner },
         to: { name: 'wallet', owner: item.clodOwner },
-        amount: item.payout,
+        amount: effectivePayoutAmount,
         memo,
       });
       const entryId = extractClodEntryId(transfer.entry);
@@ -436,7 +467,7 @@ export async function runDailyInterestOnce(deps: {
         runDate,
         clodOwner: item.clodOwner,
         eligibleBalance: item.eligibleBalance,
-        interestAmount: item.payout,
+        interestAmount: effectivePayoutAmount,
         clodEntryId: entryId,
         status: 'sent',
         now,
@@ -447,13 +478,13 @@ export async function runDailyInterestOnce(deps: {
         runDate,
         clodOwner: item.clodOwner,
         eligibleBalance: item.eligibleBalance,
-        interestAmount: item.payout,
+        interestAmount: effectivePayoutAmount,
         clodEntryId: null,
         status: 'failed',
         now,
       });
       logger.error(
-        `[interest] Failed direct wallet interest payout for ${item.clodOwner} (${item.payout}): ${error instanceof Error ? error.message : String(error)}`,
+        `[interest] Failed direct wallet interest payout for ${item.clodOwner} (${effectivePayoutAmount}): ${error instanceof Error ? error.message : String(error)}`,
       );
     }
   }

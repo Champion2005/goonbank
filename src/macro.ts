@@ -187,6 +187,9 @@ export function computeMacroSnapshot(params: ComputeMacroSnapshotParams): MacroT
   let ledgerTxCount7d = 0;
   const activeOwnersSet24h = new Set<string>();
   const activeOwnersSet7d = new Set<string>();
+  const pairVolume24h = new Map<string, number>();
+  const pairVolumeCap24h = Math.max(10_000, circulatingSupply * 0.05);
+  const seedMemoRe = /^\[?\s*seed\s*\]?(\b|:|-|$)/i;
 
   for (const entry of entries) {
     const amount = typeof entry.amount === 'number' ? entry.amount : Number(entry.amount);
@@ -201,14 +204,16 @@ export function computeMacroSnapshot(params: ComputeMacroSnapshotParams): MacroT
     const toOwnerLower = toRef.owner.trim().toLowerCase();
     const fromIsTreasury = fromOwnerLower !== '' && treasurySet.has(fromOwnerLower);
     const toIsTreasury = toOwnerLower !== '' && treasurySet.has(toOwnerLower);
-    const isTreasuryOutflow = fromIsTreasury && !toIsTreasury;
+    const isSeedTransfer = seedMemoRe.test(String(entry.memo ?? '').trim());
+    const isTreasuryOutflow = fromIsTreasury && !toIsTreasury && !isSeedTransfer;
     const isTreasuryInflow = toIsTreasury && !fromIsTreasury;
+    const isSelfTransfer = fromOwnerLower !== '' && fromOwnerLower === toOwnerLower;
 
     const in7d = tsMs >= cutoff7dMs;
     const in24h = tsMs >= cutoff24hMs;
 
     if (in7d) {
-      rawLedgerVolume7d += amount;
+      if (!isSelfTransfer) rawLedgerVolume7d += amount;
       ledgerTxCount7d += 1;
       if (fromOwnerLower && !fromIsTreasury) activeOwnersSet7d.add(fromOwnerLower);
       if (toOwnerLower && !toIsTreasury) activeOwnersSet7d.add(toOwnerLower);
@@ -220,7 +225,13 @@ export function computeMacroSnapshot(params: ComputeMacroSnapshotParams): MacroT
     }
 
     if (in24h) {
-      rawLedgerVolume24h += amount;
+      if (!isSelfTransfer) {
+        const pairKey = [fromOwnerLower, toOwnerLower].sort().join('|');
+        const prevPairVol = pairVolume24h.get(pairKey) ?? 0;
+        const allowed = Math.max(0, Math.min(amount, pairVolumeCap24h - prevPairVol));
+        rawLedgerVolume24h += allowed;
+        pairVolume24h.set(pairKey, prevPairVol + allowed);
+      }
       ledgerTxCount24h += 1;
       if (fromOwnerLower && !fromIsTreasury) activeOwnersSet24h.add(fromOwnerLower);
       if (toOwnerLower && !toIsTreasury) activeOwnersSet24h.add(toOwnerLower);
@@ -267,9 +278,10 @@ export function computeMacroSnapshot(params: ComputeMacroSnapshotParams): MacroT
     circulatingSupply > 0 ? round2((treasuryNetFlow24h / circulatingSupply) * 100) : 0;
   const inflation7dPct =
     circulatingSupply > 0 ? round2((treasuryNetFlow7d / circulatingSupply) * 100) : 0;
+  const avgDailyNetOutflow7d = treasuryNetFlow7d > 0 ? treasuryNetFlow7d / 7 : treasuryNetFlow24h;
   const treasuryRunwayDays =
-    treasuryNetFlow24h > 0 && treasuryBalance > 0
-      ? round1(treasuryBalance / treasuryNetFlow24h)
+    avgDailyNetOutflow7d > 0 && treasuryBalance > 0
+      ? round1(treasuryBalance / avgDailyNetOutflow7d)
       : null;
 
   const ledgerVolume24h = round2(rawLedgerVolume24h);

@@ -94,7 +94,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
           <div class="doc-details hidden">
             <div class="doc-details-head">Full Rules &amp; Edge Cases</div>
             <ul>
-              <li><strong>Direct Wallet Payouts:</strong> Nightly interest transfers directly to <span class="mono">wallet@&lt;user&gt;</span> (floored to whole cents, never internal compounding IOUs; skipped if free vault reserves cannot cover it). The 24h lockup applies only to interest eligibility, never to withdrawals.</li>
+              <li><strong>Direct Wallet Payouts &amp; Pro-Rata Scaling:</strong> Nightly interest transfers directly to <span class="mono">wallet@&lt;user&gt;</span> (floored to whole cents; never internal compounding IOUs). If free vault surplus is ever tighter than scheduled interest, payouts scale proportionally and equally across all savers. The 24h lockup applies only to interest eligibility, never to withdrawals.</li>
               <li><strong>LIFO Order &amp; Locks:</strong> Withdrawals deduct newest lots first (<span class="mono">LIFO</span>) so older 24h+ lots keep earning. Funds locked as loan collateral, active bonds, ClodStreet cross-collateral, or frozen by a defaulted loan cannot be withdrawn.</li>
               <li><strong>Wealth Tax Formula:</strong> When Clod collects its daily 1% wealth tax (&gt;¢1M wallet threshold) from the vault, GoonBank computes <span class="mono">combined = wallet@user + GoonBank deposits + active bonds</span> and deducts <span class="mono">floor(max(0, min(deposits, combined − 1,000,000)) × 1%)</span> in LIFO order — zero shelter for whales.</li>
               <li><strong>Outage Queue &amp; Seeds:</strong> Auto-queuing applies strictly to transient Clod API network outages. Sending via <strong>Seed</strong> (or memo starting with <span class="mono">SEED</span>) adds non-withdrawable vault liquidity — never start regular deposit memos with <span class="mono">SEED</span>.</li>
@@ -133,19 +133,20 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             </div>
             <div class="doc-pane">
               <h4>Collateral &amp; Repayment</h4>
-              <p>1 open loan per user. Borrow up to your uncollateralized cap, or lock <span class="mono">loan ÷ multiplier</span> of unlocked deposits. Repay anytime from your Clod Wallet or GoonBank Deposits.</p>
+              <p>1 open loan per user. Borrow up to your earned uncollateralized cap (<span class="mono">50%</span> of repaid on-time loan interest, up to tier &amp; pool caps), or lock unlocked deposits (<span class="mono">loan ÷ multiplier</span>). Repay anytime from Wallet or Deposits.</p>
             </div>
             <div class="doc-pane">
               <h4>Default</h4>
-              <p>Loans unpaid past <strong>7 days</strong> jump to <strong>100%/day</strong>, seize GoonBank deposits, freeze withdrawals and bond buys, and deduct <strong>−150</strong> GoonScore™.</p>
+              <p>Loans unpaid past <strong>7 days</strong> jump to <strong>100%/day</strong> (capped at <span class="mono">5×</span> principal), seize unlocked GoonBank deposits (protecting XC pledges), freeze withdrawals and bond buys, and deduct <strong>−150</strong> GoonScore™.</p>
             </div>
           </div>
           <div class="doc-details hidden">
             <div class="doc-details-head">Full Rules &amp; Edge Cases</div>
             <ul>
-              <li><strong>Exact Accrual &amp; Surcharge:</strong> Compounds continuously via <span class="mono">(1 + r)^(elapsed / 24h)</span> (min <span class="mono">1 CC</span>; accrues during Clod outages while default transitions pause). Above <strong>50%</strong> pool utilization, new loans add <strong>+0.10%/day</strong> per 1% over 50% (max <strong>+2.50%/day</strong> at the 75% pool cap).</li>
+              <li><strong>Exact Accrual &amp; Midpoint Surcharge:</strong> Compounds continuously via <span class="mono">(1 + r)^(elapsed / 24h)</span> (min <span class="mono">1 CC</span>; accrues during Clod outages while default transitions pause). Above <strong>50%</strong> pool utilization (averaged pre/post-loan), new loans add <strong>+0.10%/day</strong> per 1% over 50% (max <strong>+2.50%/day</strong> at the 75% pool cap). Loans defaulted &gt;30 days exit pool utilization metrics.</li>
+              <li><strong>Earned Uncollateralized &amp; Unsecured Caps:</strong> New accounts start with <strong>¢0</strong> uncollateralized capacity; repaying on-time loans unlocks <span class="mono">min(tier cap, 50% of repaid loan interest, 15% of loan pool)</span>. Collateralized loans also cap net unsecured exposure above collateral at <span class="mono">25%</span> of the loan pool.</li>
               <li><strong>Repayment &amp; Memo Rules:</strong> Payments cover interest first, then principal. Partial deposit repayments must keep required collateral covered (XC-pledged deposits cannot repay loans). Direct transfers with memo <span class="mono">REPAY</span> repay your loan; <span class="mono">/request</span> memos starting with <span class="mono">LOAN</span> originate a loan — avoid starting withdrawal memos with <span class="mono">LOAN</span>.</li>
-              <li><strong>Default Garnishment:</strong> On default, savings interest drops to <strong>0%</strong> and future incoming deposits plus bond maturity/redemption payouts are auto-garnished until repaid.</li>
+              <li><strong>Default Garnishment &amp; XC Protection:</strong> On default, savings interest drops to <strong>0%</strong>, unlocked deposits are seized (Cross-Collateral pledges stay protected), and future incoming deposits plus bond payouts are auto-garnished until repaid.</li>
             </ul>
           </div>
         </section>
@@ -255,8 +256,8 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
           <div class="doc-details hidden">
             <div class="doc-details-head">Full Rules &amp; Edge Cases</div>
             <ul>
-              <li><strong>Issuance &amp; Backing:</strong> Min principal <span class="mono">10 CC</span>; fixed curve capped at <span class="mono">2.50%/day</span>. New purchases require free vault liquidity to cover the incremental maturity yield (<span class="mono">Face − Principal</span>).</li>
-              <li><strong>Early Exit (MTM) Formula:</strong> <span class="mono">PV = Face ÷ (1 + r_mkt)^daysLeft</span> minus a <strong>0.50%</strong> spread. Falling Fed rates create gains; rising rates can return less than original principal.</li>
+              <li><strong>Issuance, Backing &amp; Fed Stability:</strong> Min principal <span class="mono">10 CC</span>; fixed curve capped at <span class="mono">2.50%/day</span>. Fed policy uses a 24h TWAP (filtering wash volume &amp; <span class="mono">SEED</span> injections) with a <strong>±0.15%/day</strong> max daily step. New bond buys require free vault liquidity to cover <span class="mono">Face − Principal</span>.</li>
+              <li><strong>Early Exit (MTM) &amp; Spreads:</strong> <span class="mono">PV = Face ÷ (1 + r_mkt)^daysLeft</span> minus term spread (<strong>0.50%</strong> 1d/3d · <strong>1.00%</strong> 7d · <strong>2.00%</strong> 30d). Early exits within the first 24h cap MTM upside at principal. Falling Fed rates create gains after 24h; rising rates can return less than principal.</li>
               <li><strong>Default Garnishment &amp; Wealth Tax:</strong> Defaulted loans are garnished first before sending remaining bond proceeds to <span class="mono">wallet@&lt;user&gt;</span>. Active bond principal counts toward the ¢1M wealth tax combined threshold.</li>
             </ul>
           </div>

@@ -1607,7 +1607,14 @@ export const DASHBOARD_STYLES = `
       width: 100%;
       height: auto;
       display: block;
-      max-height: 190px;
+    }
+    .fed-hist-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      font-size: 11px;
+      color: var(--text-2);
     }
     .bond-tenor-card {
       text-align: left;

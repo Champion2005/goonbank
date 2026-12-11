@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AppConfig } from '../config.js';
 import {
+  computeEffectiveUncollateralizedCap,
   computeLoanUtilizationSurchargeBps,
   getLoanTiers,
   type CreditEventType,
@@ -311,9 +312,17 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     const openLoan = db.getOpenLoanByOwner(session.discordId);
     const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
     const tokenRow = db.getEncryptedClodToken(session.discordId);
+    const cc = db.getCrossCollateralState(session.discordId);
+    const unlockedDeposits = Math.max(0, breakdown.total - cc.pledgedAmount);
+    const lifetimeRepaidLoanInterest = db.getEligibleRepaidLoanInterest(session.discordId);
+    const earnedUncollateralizedCap = computeEffectiveUncollateralizedCap({
+      tierCap: goonScore.tier.uncollateralizedCap,
+      lifetimeInterestPaid: lifetimeRepaidLoanInterest,
+      totalLoanPool: loanPool.totalLoanPool,
+    });
     const personalCap = Math.max(
-      goonScore.tier.uncollateralizedCap,
-      Math.floor(breakdown.total * goonScore.tier.collateralMultiplier * 100) / 100,
+      earnedUncollateralizedCap,
+      Math.floor(unlockedDeposits * goonScore.tier.collateralMultiplier * 100) / 100,
     );
     const maxBorrowable =
       openLoan || vaultState.circuitState !== 'closed'
@@ -327,7 +336,6 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     const goonScorePreview = openLoan
       ? db.getLoanRepaymentGoonScorePreview(session.discordId, config.loans, now)
       : null;
-    const cc = db.getCrossCollateralState(session.discordId);
     const maxPledgeable =
       breakdown.activeLoanStatus === 'defaulted'
         ? 0
@@ -343,6 +351,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         displayName: ownerDisplayMap.get(session.discordId) ?? session.username,
         clodWalletBalance,
         goonScore,
+        lifetimeRepaidLoanInterest,
+        earnedUncollateralizedCap,
+        tierUncollateralizedCap: goonScore.tier.uncollateralizedCap,
         personalLoanCap: personalCap,
         maxBorrowable,
       },
@@ -1057,7 +1068,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           poolUtilizationCap: config.loans.poolUtilizationCap,
           now,
         });
-        const history = db.listFedDecisions(14);
+        const history = db.listFedDecisions(30);
         const bondMarket = db.getBondMarketSummary();
         const ownerDisplayMap = db.getKnownOwnersMap();
 
@@ -1086,6 +1097,12 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             bondRules: {
               minPrincipal: BOND_MIN_PRINCIPAL,
               earlyExitSpreadBps: BOND_EARLY_EXIT_SPREAD_BPS,
+              earlyExitSpreadsBps: {
+                '1d': 50,
+                '3d': 50,
+                '7d': 100,
+                '30d': 200,
+              },
             },
             myBonds,
             allBonds,
@@ -1301,9 +1318,17 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
         const loans = db.getLoansByOwner(resolvedOwner, 25);
         const history = db.getUserHistory(resolvedOwner, 25);
+        const cc = db.getCrossCollateralState(resolvedOwner);
+        const unlockedDeposits = Math.max(0, breakdown.total - cc.pledgedAmount);
+        const lifetimeRepaidLoanInterest = db.getEligibleRepaidLoanInterest(resolvedOwner);
+        const earnedUncollateralizedCap = computeEffectiveUncollateralizedCap({
+          tierCap: goonScore.tier.uncollateralizedCap,
+          lifetimeInterestPaid: lifetimeRepaidLoanInterest,
+          totalLoanPool: loanPool.totalLoanPool,
+        });
         const personalCap = Math.max(
-          goonScore.tier.uncollateralizedCap,
-          Math.floor(breakdown.total * goonScore.tier.collateralMultiplier * 100) / 100,
+          earnedUncollateralizedCap,
+          Math.floor(unlockedDeposits * goonScore.tier.collateralMultiplier * 100) / 100,
         );
         const maxBorrowable =
           openLoan || vaultState.circuitState !== 'closed'
@@ -1319,6 +1344,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               ...breakdown,
               displayName: ownerDisplayMap.get(resolvedOwner) ?? resolvedOwner,
               goonScore,
+              lifetimeRepaidLoanInterest,
+              earnedUncollateralizedCap,
+              tierUncollateralizedCap: goonScore.tier.uncollateralizedCap,
               personalLoanCap: personalCap,
               maxBorrowable,
             },

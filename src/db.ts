@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { DEFAULT_LOAN_CONFIG, type LoanConfig, type WithdrawalOrder } from './config.js';
 import {
   computeBondMaturityCreditPoints,
+  computeEffectiveUncollateralizedCap,
   computeGoonScore,
   getLoanTiers,
   GOONSCORE_BASE,
@@ -719,6 +720,18 @@ export class GoonBankDB {
 
       CREATE INDEX IF NOT EXISTS idx_credit_events_owner
         ON credit_events (clod_owner, created_at ASC);
+
+      CREATE TABLE IF NOT EXISTS macro_samples (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        captured_at TEXT NOT NULL,
+        bank_share_pct REAL NOT NULL,
+        velocity_24h_pct REAL NOT NULL,
+        loan_util_pct REAL NOT NULL,
+        reserve_ratio REAL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_macro_samples_time
+        ON macro_samples (captured_at DESC);
     `);
 
     initGoonPayTables(this.sqlite);
@@ -933,6 +946,86 @@ export class GoonBankDB {
 
   public saveMacroSnapshot(snapshot: unknown): void {
     this.setMeta('macro_telemetry_snapshot', JSON.stringify(snapshot));
+  }
+
+  public recordMacroSample(params: {
+    bankSharePct: number;
+    velocity24hPct: number;
+    loanUtilPct: number;
+    reserveRatio: number | null;
+    now?: Date;
+  }): void {
+    const now = params.now ?? new Date();
+    const nowIso = now.toISOString();
+    const last = this.sqlite
+      .prepare(`SELECT captured_at FROM macro_samples ORDER BY captured_at DESC LIMIT 1`)
+      .get() as { captured_at: string } | undefined;
+    if (last && now.getTime() - new Date(last.captured_at).getTime() < 15 * 60_000) {
+      return;
+    }
+    this.sqlite
+      .prepare(
+        `INSERT INTO macro_samples (captured_at, bank_share_pct, velocity_24h_pct, loan_util_pct, reserve_ratio)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        nowIso,
+        params.bankSharePct,
+        params.velocity24hPct,
+        params.loanUtilPct,
+        params.reserveRatio,
+      );
+    const pruneCutoff = new Date(now.getTime() - 48 * 3600_000).toISOString();
+    this.sqlite.prepare(`DELETE FROM macro_samples WHERE captured_at < ?`).run(pruneCutoff);
+  }
+
+  public getMacro24hTwap(now: Date = new Date()): {
+    bankSharePct: number;
+    velocity24hPct: number;
+    loanUtilPct: number;
+    reserveRatio: number | null;
+    samplesCount: number;
+  } | null {
+    const cutoff = new Date(now.getTime() - 24 * 3600_000).toISOString();
+    const row = this.sqlite
+      .prepare(
+        `SELECT
+           COUNT(*) AS cnt,
+           AVG(bank_share_pct) AS avg_bank_share,
+           AVG(velocity_24h_pct) AS avg_velocity,
+           AVG(loan_util_pct) AS avg_util,
+           AVG(reserve_ratio) AS avg_reserve
+         FROM macro_samples
+         WHERE captured_at >= ?`,
+      )
+      .get(cutoff) as {
+      cnt: number;
+      avg_bank_share: number | null;
+      avg_velocity: number | null;
+      avg_util: number | null;
+      avg_reserve: number | null;
+    };
+    const cnt = Number(row.cnt ?? 0);
+    if (cnt <= 0) return null;
+    return {
+      bankSharePct: Number(row.avg_bank_share ?? 0),
+      velocity24hPct: Number(row.avg_velocity ?? 0),
+      loanUtilPct: Number(row.avg_util ?? 0),
+      reserveRatio: row.avg_reserve !== null ? Number(row.avg_reserve) : null,
+      samplesCount: cnt,
+    };
+  }
+
+  public getEligibleRepaidLoanInterest(clodOwner: string): number {
+    const row = this.sqlite
+      .prepare(
+        `SELECT COALESCE(SUM(lr.applied_interest), 0) AS total
+         FROM loan_repayments lr
+         JOIN loans l ON l.id = lr.loan_id
+         WHERE l.clod_owner = ? AND l.status = 'repaid' AND l.defaulted_at IS NULL`,
+      )
+      .get(clodOwner) as { total: number } | undefined;
+    return fromUnits(Number(row?.total ?? 0));
   }
 
   public getMacroSnapshot<T = unknown>(): T | null {
@@ -2618,15 +2711,29 @@ export class GoonBankDB {
       const prePool = this.getLoanPoolMetrics(
         params.liveVaultBalance,
         params.loanConfig.poolUtilizationCap,
+        now,
       );
+      const preOutUnits = toUnits(prePool.outstandingPrincipal);
+      const totalPoolUnitsForUtil = toUnits(prePool.totalLoanPool);
+      const postUtilPct =
+        totalPoolUnitsForUtil > 0
+          ? Number((((preOutUnits + amountUnits) / totalPoolUnitsForUtil) * 100).toFixed(2))
+          : 0;
+      const midUtilPct = (prePool.utilizationPct + postUtilPct) / 2;
+
       const credit = this.getGoonScore(params.clodOwner, params.loanConfig, now, {
         fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
-        utilizationPct: prePool.utilizationPct,
+        utilizationPct: midUtilPct,
       });
       const tier = credit.tier;
       const effectiveDailyRateBps = tier.dailyRateBps;
       const effectiveMultiplier = tier.collateralMultiplier;
-      const effectiveUncollateralizedCap = tier.uncollateralizedCap;
+      const lifetimeRepaidInterest = this.getEligibleRepaidLoanInterest(params.clodOwner);
+      const effectiveUncollateralizedCap = computeEffectiveUncollateralizedCap({
+        tierCap: tier.uncollateralizedCap,
+        lifetimeInterestPaid: lifetimeRepaidInterest,
+        totalLoanPool: prePool.totalLoanPool,
+      });
 
       const reject = (reason: string): ReserveLoanResult => {
         this.sqlite
@@ -2685,17 +2792,29 @@ export class GoonBankDB {
       if (amountUnits > maxUserLoanUnits) {
         const capDetail =
           effectiveUncollateralizedCap > 0
-            ? `${effectiveUncollateralizedCap.toLocaleString('en-US')} uncollateralized or ${effectiveMultiplier}x GoonBank deposits`
-            : `${effectiveMultiplier}x GoonBank deposits (no uncollateralized loans in ${tier.name} tier)`;
+            ? `${effectiveUncollateralizedCap.toLocaleString('en-US')} earned uncollateralized or ${effectiveMultiplier}x unlocked deposits`
+            : `${effectiveMultiplier}x unlocked GoonBank deposits (0 earned uncollateralized cap; repay on-time loans to unlock)`;
         return reject(
           `Exceeds ${tier.name} (GoonScore ${credit.score}) cap of ${fromUnits(maxUserLoanUnits)} (${capDetail})`,
         );
       }
 
+      const maxUnsecuredUnits =
+        totalPoolUnitsForUtil > 0
+          ? Math.max(uncollateralizedUnits, Math.floor(totalPoolUnitsForUtil * 0.25))
+          : uncollateralizedUnits;
       const collateralRequiredUnits =
         amountUnits <= uncollateralizedUnits
           ? 0
-          : Math.ceil(amountUnits / effectiveMultiplier);
+          : Math.max(
+              Math.ceil(amountUnits / effectiveMultiplier),
+              Math.max(0, amountUnits - maxUnsecuredUnits),
+            );
+      if (userDepositUnits < collateralRequiredUnits) {
+        return reject(
+          `Requires ${fromUnits(collateralRequiredUnits)} unlocked GoonBank deposits as collateral (available: ${fromUnits(userDepositUnits)})`,
+        );
+      }
 
       if (params.liveVaultBalance === null) {
         return reject('Live vault balance unavailable for loan underwriting');
@@ -2720,13 +2839,15 @@ export class GoonBankDB {
       const activeBondsFaceUnits = Number(bondLiabRow.total);
       const totalLiabilitiesUnits = totalDepositsUnits + activeBondsFaceUnits;
 
+      const zombieCutoffIso = new Date(now.getTime() - 30 * DAY_MS).toISOString();
       const outRow = this.sqlite
         .prepare(
           `SELECT COALESCE(SUM(remaining_principal), 0) AS total
            FROM loans
-           WHERE status IN ('pending', 'active', 'defaulted')`,
+           WHERE status IN ('pending', 'active')
+              OR (status = 'defaulted' AND (defaulted_at IS NULL OR defaulted_at > ?))`,
         )
-        .get() as { total: number };
+        .get(zombieCutoffIso) as { total: number };
       const outstandingPrincipalUnits = Number(outRow.total);
 
       const totalLoanPoolUnits = Math.max(
@@ -2835,7 +2956,9 @@ export class GoonBankDB {
         const accInterest = Number(updatedLoan.accrued_interest);
         const totalOwed = remPrincipal + accInterest;
 
-        // Drain borrower's GoonBank deposits up to totalOwed as collateral seizure.
+        // Drain borrower's GoonBank deposits up to totalOwed as collateral seizure,
+        // strictly protecting deposits already pledged to ClodStreet Cross-Collateral.
+        const ccPledgedUnits = this.getCrossCollateralPledgedUnits(loan.clod_owner);
         const lots = this.sqlite
           .prepare(
             `SELECT id, remaining_amount
@@ -2845,7 +2968,9 @@ export class GoonBankDB {
           )
           .all(loan.clod_owner) as Array<{ id: number; remaining_amount: number }>;
 
-        let needed = totalOwed;
+        const totalBorrowerDepUnits = lots.reduce((sum, l) => sum + Number(l.remaining_amount), 0);
+        const seizableBudget = Math.max(0, totalBorrowerDepUnits - ccPledgedUnits);
+        let needed = Math.min(totalOwed, seizableBudget);
         let seizedUnits = 0;
         const updateDepStmt = this.sqlite.prepare(
           'UPDATE deposits SET remaining_amount = remaining_amount - ? WHERE id = ?',
@@ -2964,9 +3089,19 @@ export class GoonBankDB {
     const totalWithCarry = carry + deltaUnits;
 
     // 1e-9 epsilon corrects IEEE-754 under-representation of exact integer boundaries (e.g. 24h jump).
-    const wholeUnits = Math.floor(totalWithCarry + 1e-9);
-    const newCarry = Math.max(0, totalWithCarry - wholeUnits);
-    const newAccrued = Number(loan.accrued_interest) + wholeUnits;
+    let wholeUnits = Math.floor(totalWithCarry + 1e-9);
+    let newCarry = Math.max(0, totalWithCarry - wholeUnits);
+    let newAccrued = Number(loan.accrued_interest) + wholeUnits;
+
+    // Cap defaulted loan accrued interest at 5x original principal to prevent exponential integer overflow.
+    if (loan.status === 'defaulted') {
+      const maxDefaultAccrued = Number(loan.principal) * 5;
+      if (newAccrued >= maxDefaultAccrued) {
+        wholeUnits = Math.max(0, maxDefaultAccrued - Number(loan.accrued_interest));
+        newAccrued = Math.max(Number(loan.accrued_interest), maxDefaultAccrued);
+        newCarry = 0;
+      }
+    }
     const targetIso = targetTime.toISOString();
 
     this.sqlite
@@ -3758,11 +3893,13 @@ export class GoonBankDB {
   public getLoanPoolMetrics(
     liveVaultBalance: number | null,
     poolUtilizationCap: number,
+    now: Date = new Date(),
   ): LoanPoolMetrics {
+    const zombieCutoffIso = new Date(now.getTime() - 30 * DAY_MS).toISOString();
     const stats = this.sqlite
       .prepare(
         `SELECT
-           COALESCE(SUM(CASE WHEN status IN ('pending', 'active', 'defaulted') THEN remaining_principal ELSE 0 END), 0) AS out_principal,
+           COALESCE(SUM(CASE WHEN status IN ('pending', 'active') OR (status = 'defaulted' AND (defaulted_at IS NULL OR defaulted_at > ?)) THEN remaining_principal ELSE 0 END), 0) AS out_principal,
            COALESCE(SUM(CASE WHEN status IN ('pending', 'active', 'defaulted') THEN accrued_interest ELSE 0 END), 0) AS out_interest,
            SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active_cnt,
            SUM(CASE WHEN status = 'defaulted' THEN 1 ELSE 0 END) AS defaulted_cnt,
@@ -3770,7 +3907,7 @@ export class GoonBankDB {
            SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected_cnt
          FROM loans`,
       )
-      .get() as {
+      .get(zombieCutoffIso) as {
       out_principal: number;
       out_interest: number;
       active_cnt: number | null;
@@ -4436,24 +4573,45 @@ export class GoonBankDB {
   }): FedRateDecision {
     const now = params?.now ?? new Date();
     const runDate = params?.runDate ?? getNewYorkDateString(now);
-    const macro = this.getMacroSnapshot<import('./macro.js').MacroTelemetrySnapshot>();
+    const rawMacro = this.getMacroSnapshot<import('./macro.js').MacroTelemetrySnapshot>();
+    const twap = this.getMacro24hTwap(now);
+    const macro =
+      rawMacro && twap
+        ? {
+            ...rawMacro,
+            bankShareOfCirculationPct: Number(twap.bankSharePct.toFixed(2)),
+            velocity24hPct: Number(twap.velocity24hPct.toFixed(2)),
+          }
+        : rawMacro;
     const vaultSnap = this.getVaultSnapshot();
     const liveVaultBalance =
       params?.liveVaultBalance !== undefined ? params.liveVaultBalance : vaultSnap.vaultBalance;
     const poolMetrics = this.getLoanPoolMetrics(
       liveVaultBalance,
       params?.poolUtilizationCap ?? DEFAULT_LOAN_CONFIG.poolUtilizationCap,
+      now,
     );
     const liab = this.getTotalLiabilities(now);
     const totalObligations = liab.total;
-    const reserveRatio =
+    const liveReserveRatio =
       liveVaultBalance !== null && totalObligations > 0 ? liveVaultBalance / totalObligations : null;
+
+    const prevRow = this.sqlite
+      .prepare(
+        `SELECT base_daily_rate_bps
+         FROM fed_rate_decisions
+         WHERE run_date < ?
+         ORDER BY run_date DESC
+         LIMIT 1`,
+      )
+      .get(runDate) as { base_daily_rate_bps: number } | undefined;
 
     return computeFedDecision({
       runDate,
       macro,
-      loanUtilizationPct: poolMetrics.utilizationPct,
-      reserveRatio,
+      loanUtilizationPct: twap ? twap.loanUtilPct : poolMetrics.utilizationPct,
+      reserveRatio: twap?.reserveRatio ?? liveReserveRatio,
+      prevBaseDailyRateBps: prevRow ? Number(prevRow.base_daily_rate_bps) : null,
       now,
     });
   }

@@ -48,7 +48,7 @@ export const BONDS_SUBPAGE_HTML = `      <!-- SUBPAGE: BONDS (/account/bonds) --
             <div>
               <h2 class="section-title">My Bonds Portfolio</h2>
               <p class="muted" style="font-size:12px;margin-top:2px;">
-                Hold to maturity for 100% Face Value, or sell early at live Mark-to-Market PV (0.50% spread).
+                Hold to maturity for 100% Face Value, or sell early at live Mark-to-Market PV (0.50% 1d/3d · 1.00% 7d · 2.00% 30d spread).
               </p>
             </div>
             <span class="mono muted" id="myBondsSummary" style="font-size:12px;">0 active</span>

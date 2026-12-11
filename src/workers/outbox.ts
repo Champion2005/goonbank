@@ -95,6 +95,17 @@ export async function syncVaultSnapshotOnce(deps: {
       now,
     });
     db.saveMacroSnapshot(macro);
+    const poolMetrics = db.getLoanPoolMetrics(snapshot.vaultBalance, 0.75, now);
+    const liab = db.getTotalLiabilities(now);
+    const reserveRatio =
+      snapshot.vaultBalance !== null && liab.total > 0 ? snapshot.vaultBalance / liab.total : null;
+    db.recordMacroSample({
+      bankSharePct: macro.bankShareOfCirculationPct,
+      velocity24hPct: macro.velocity24hPct,
+      loanUtilPct: poolMetrics.utilizationPct,
+      reserveRatio,
+      now,
+    });
     db.ensureFedDecisionForDate({ now, liveVaultBalance: snapshot.vaultBalance });
   }
 

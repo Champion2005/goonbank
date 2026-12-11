@@ -62,8 +62,8 @@ export const LOANS_SUBPAGE_HTML = `      <!-- SUBPAGE: LOANS (/account/loans) --
                 <div class="v" id="termMult">5× deposits</div>
               </div>
               <div class="mini-stat">
-                <div class="k">Uncollateralized Cap</div>
-                <div class="v gold" id="termUncol">50,000</div>
+                <div class="k">Earned Uncollateralized Cap</div>
+                <div class="v gold" id="termUncol">0</div>
               </div>
             </div>
             <div class="metric-foot"><span>1 open loan per user · Collateral seized &amp; deposits garnished on default</span></div>
