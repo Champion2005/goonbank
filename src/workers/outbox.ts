@@ -1,5 +1,6 @@
 import type { AppConfig } from '../config.js';
 import {
+  ClodApiError,
   ClodClient,
   isTransientClodError,
   type ClodClientLike,
@@ -131,6 +132,7 @@ export async function drainActionQueueOnce(deps: {
   let reconciled = 0;
   let failed = 0;
   let stillQueued = 0;
+  let bankCircuitOpen = false;
 
   for (let i = 0; i < pending.length; i++) {
     const action = pending[i]!;
@@ -142,7 +144,7 @@ export async function drainActionQueueOnce(deps: {
     if (existingEntry) {
       const entryId = String(existingEntry.id);
       if (action.actionType === 'withdraw' && action.withdrawalRequestId) {
-        db.markWithdrawalCompleted(action.withdrawalRequestId);
+        db.markWithdrawalCompleted(action.withdrawalRequestId, entryId);
       } else {
         db.ingestIncomingTransfer({
           clodOwner: action.clodOwner,
@@ -160,6 +162,11 @@ export async function drainActionQueueOnce(deps: {
       continue;
     }
 
+    if (action.actionType === 'withdraw' && bankCircuitOpen) {
+      stillQueued += 1;
+      continue;
+    }
+
     try {
       if (action.actionType === 'withdraw') {
         const transfer = await clod.send({
@@ -170,7 +177,7 @@ export async function drainActionQueueOnce(deps: {
         });
         const entryId = extractClodEntryId(transfer.entry);
         if (action.withdrawalRequestId) {
-          db.markWithdrawalCompleted(action.withdrawalRequestId);
+          db.markWithdrawalCompleted(action.withdrawalRequestId, entryId);
         }
         db.markQueuedActionCompleted(action.id, entryId, now);
         completed += 1;
@@ -217,11 +224,23 @@ export async function drainActionQueueOnce(deps: {
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
-      if (isTransientClodError(error)) {
+      const isBankVaultShort =
+        action.actionType === 'withdraw' &&
+        error instanceof ClodApiError &&
+        !error.isNetworkError &&
+        !error.isTimeout &&
+        (error.status === 400 || error.status === 422) &&
+        /insufficient|not enough|exceeds balance|short|balance/i.test(error.message);
+
+      if (isTransientClodError(error) || isBankVaultShort) {
         db.recordQueuedActionRetry(action.id, msg, now);
-        stillQueued += pending.length - i;
-        logger.warn(`[outbox] Transient Clod error on id=${action.id} (will retry): ${msg}`);
-        break;
+        stillQueued += 1;
+        if (action.actionType === 'withdraw' && error instanceof ClodApiError && error.isCircuitOpen) {
+          bankCircuitOpen = true;
+        }
+        logger.warn(`[outbox] Transient/deferred error on ${action.actionType} id=${action.id} (will retry): ${msg}`);
+        // Never `break` so a failing deposit/repay or single large withdrawal never blocks queued withdrawals behind it!
+        continue;
       } else {
         db.markQueuedActionFailed(action.id, msg, now);
         failed += 1;

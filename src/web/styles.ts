@@ -1209,6 +1209,22 @@ export const DASHBOARD_STYLES = `
       gap: 10px 14px;
       padding-top: 4px;
     }
+    .doc-nav-right {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .doc-details-toggle {
+      padding: 5px 11px;
+      font-size: 11.5px;
+      border-radius: 7px;
+    }
+    .doc-details-toggle.is-open {
+      border-color: var(--border-gold);
+      background: var(--gold-soft);
+      color: var(--gold);
+    }
     .doc-nav-heading {
       font-family: var(--font-serif);
       font-size: 1.55rem;
@@ -1309,8 +1325,37 @@ export const DASHBOARD_STYLES = `
       font-size: 12.5px;
       color: var(--text-1);
     }
-    .doc-rule-item .tag {
-      flex-shrink: 0;
+    .doc-details {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 8px;
+      background: var(--bg-0);
+      border: 1px dashed var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .doc-details-head {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+    .doc-details ul {
+      padding-left: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .doc-details li {
+      font-size: 12px;
+      color: var(--text-1);
+      line-height: 1.5;
+    }
+    .doc-details li strong {
+      color: var(--text-0);
+      font-weight: 500;
     }
     .repay-score-impact {
       display: flex;

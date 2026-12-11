@@ -1,5 +1,7 @@
 import { ACTIVITY_SUBPAGE_HTML } from './activity-view.js';
 import { BONDS_SUBPAGE_HTML } from './bonds-view.js';
+import { GOONPAY_SUBPAGE_HTML } from './goonpay-view.js';
+import { GOONWORTH_SUBPAGE_HTML } from './goonworth-view.js';
 import { LOANS_SUBPAGE_HTML } from './loans-view.js';
 
 export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
@@ -32,6 +34,8 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
         <!-- Subpage Navigation -->
         <nav class="subnav" id="accountSubNav" aria-label="Account sections">
           <a href="/account/wallet" data-route="/account/wallet" data-sub="wallet" class="active">Wallet</a>
+          <a href="/account/worth" data-route="/account/worth" data-sub="goonworth">GoonWorth™</a>
+          <a href="/account/goonpay" data-route="/account/goonpay" data-sub="goonpay">GoonPay™</a>
           <a href="/account/loans" data-route="/account/loans" data-sub="loans">Loans</a>
           <a href="/account/bonds" data-route="/account/bonds" data-sub="bonds">Bonds</a>
           <a href="/account/collateral" data-route="/account/collateral" data-sub="collateral">Cross-Collateral</a>
@@ -122,6 +126,10 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
             </div>
           </section>
         </div>
+
+${GOONWORTH_SUBPAGE_HTML}
+
+${GOONPAY_SUBPAGE_HTML}
 
 ${LOANS_SUBPAGE_HTML}
 
@@ -404,7 +412,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
     }
 
     function activateAccountSubpage(sub) {
-      const valid = ['wallet', 'loans', 'bonds', 'collateral', 'seed', 'activity', 'admin'];
+      const valid = ['wallet', 'goonworth', 'goonpay', 'loans', 'bonds', 'collateral', 'seed', 'activity', 'admin'];
       const target = valid.includes(sub) ? sub : 'wallet';
       state.accountSub = target;
       document.querySelectorAll('#accountSubNav a').forEach((a) => {
@@ -413,6 +421,8 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       document.querySelectorAll('#page-account .account-subpage').forEach((el) => {
         el.classList.toggle('active', el.id === 'sub-' + target);
       });
+      if (target === 'goonworth' && typeof loadGoonWorth === 'function') void loadGoonWorth();
+      if (target === 'goonpay' && typeof loadGoonPay === 'function') void loadGoonPay();
       if (target === 'bonds' && typeof loadFed === 'function') void loadFed();
       if (target === 'activity' && typeof loadActivity === 'function') void loadActivity();
       if (target === 'admin' && typeof loadAdminActivity === 'function') void loadAdminActivity();

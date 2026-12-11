@@ -13,6 +13,7 @@ import {
 import { toIsoUtc, type GoonBankDB } from '../db.js';
 import { toUnits } from '../money.js';
 import type { PollerHandle, WorkerStatus } from './deposits.js';
+import { extractClodEntryId } from './outbox.js';
 
 export interface WithdrawalPollResult {
   checked: number;
@@ -26,6 +27,23 @@ export interface WithdrawalPollResult {
 }
 
 const LOAN_MEMO_REGEX = /^\[?\s*loan\s*\]?(\b|:|-|$)/i;
+
+const UNRELATED_BANK_TRANSFER_MEMO_PATTERNS = [
+  /^Interest\s+\d{4}-\d{2}-\d{2}\b/i,
+  /^Bond\s+#\d+\s+(matured|redeemed)\b/i,
+  /^Loan\s+#\d+\b/i,
+  /^Withdraw\s+\[gb:[0-9a-f]+\]/i,
+  /\[gb:[0-9a-f]+\]/i,
+  /^XC\s+Seizure\b/i,
+  /wealth\s+tax/i,
+  /\[for:[^\]]+\]/i,
+];
+
+function isUnrelatedBankTransferMemo(memo?: string | null): boolean {
+  const trimmed = (memo ?? '').trim();
+  if (!trimmed) return false;
+  return UNRELATED_BANK_TRANSFER_MEMO_PATTERNS.some((re) => re.test(trimmed));
+}
 
 export function isLoanRequestMemo(memo?: string | null): boolean {
   const trimmed = (memo ?? '').trim();
@@ -76,6 +94,13 @@ function isDefinitiveClientFailure(error: unknown): boolean {
   return error.status === 400 || error.status === 404 || error.status === 409 || error.status === 422;
 }
 
+export function isVaultShortError(error: unknown): boolean {
+  if (!(error instanceof ClodApiError)) return false;
+  if (error.isNetworkError || error.isTimeout) return false;
+  if (error.status !== 400 && error.status !== 422) return false;
+  return /insufficient|not enough|exceeds balance|short|balance/i.test(error.message);
+}
+
 export async function reconcilePendingWithdrawals(deps: {
   db: GoonBankDB;
   clod: ClodClientLike;
@@ -85,7 +110,11 @@ export async function reconcilePendingWithdrawals(deps: {
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }): Promise<{ reconciled: number; stillPending: number; refunded: number }> {
   const { db, clod, config, openRequests, missingCounts, logger = console } = deps;
-  const pendingRows = db.getPendingWithdrawals();
+  // Skip ui-wdr-* (managed by outbox.ts) and br-wdr-* (synchronous bridge transfers to ClodStreet)
+  // so reconcilePendingWithdrawals never auto-refunds them after 30s and causes double payouts!
+  const pendingRows = db
+    .getPendingWithdrawals()
+    .filter((row) => !row.clod_request_id.startsWith('ui-wdr-') && !row.clod_request_id.startsWith('br-wdr-'));
   const pendingLoans = db.getPendingLoans();
   if (pendingRows.length === 0 && pendingLoans.length === 0) {
     return { reconciled: 0, stillPending: 0, refunded: 0 };
@@ -93,6 +122,7 @@ export async function reconcilePendingWithdrawals(deps: {
 
   const entries = await clod.getEntries();
   const openById = new Map(openRequests.map((r) => [String(r.id), r]));
+  const claimedInDb = db.getClaimedOutgoingEntryIds();
 
   // Candidate outgoing entries sent by the specific bank wallet.
   const outgoingEntries = entries
@@ -104,45 +134,36 @@ export async function reconcilePendingWithdrawals(deps: {
     }))
     .filter((item) => isBankWallet(item.from, config.bankClodOwner, config.bankWalletName));
 
-  const claimedEntryIds = new Set<string>();
+  const claimedEntryIds = new Set<string>(claimedInDb);
   let reconciled = 0;
   let stillPending = 0;
   let refunded = 0;
 
   for (const pending of pendingRows) {
-    const matched = outgoingEntries.find((item) => {
-      const entryId = String(item.entry.id);
-      if (claimedEntryIds.has(entryId)) return false;
-      if (item.to.owner.toLowerCase() !== pending.clod_owner.toLowerCase()) return false;
-      if (toUnits(item.entry.amount) !== toUnits(pending.amount)) return false;
-      const memoMatches =
-        typeof item.entry.memo === 'string' && item.entry.memo.includes(pending.clod_request_id);
-      return memoMatches || item.isoTs >= pending.created_at;
-    });
-
-    if (matched) {
-      claimedEntryIds.add(String(matched.entry.id));
-      db.markWithdrawalCompleted(pending.clod_request_id);
-      missingCounts?.delete(pending.clod_request_id);
-      reconciled += 1;
-      logger.info(
-        `[withdrawals] Reconciled pending request=${pending.clod_request_id} via entry=${matched.entry.id}`,
-      );
-      continue;
-    }
-
+    // If the Clod /request is STILL open, it has NOT been paid on-ledger yet — retry payRequest
+    // directly instead of risking a false match against an unrelated same-amount outgoing transfer!
     const openMatch = openById.get(pending.clod_request_id);
     if (openMatch) {
       missingCounts?.delete(pending.clod_request_id);
       try {
-        await clod.payRequest(openMatch.id);
-        db.markWithdrawalCompleted(pending.clod_request_id);
+        const payRes = await clod.payRequest(openMatch.id);
+        const entryId = extractClodEntryId(payRes.entry);
+        db.markWithdrawalCompleted(pending.clod_request_id, entryId);
+        claimedEntryIds.add(entryId);
         reconciled += 1;
         logger.info(
-          `[withdrawals] Completed pending retry for request=${pending.clod_request_id} user=${pending.clod_owner} amount=${pending.amount}`,
+          `[withdrawals] Completed pending retry for request=${pending.clod_request_id} user=${pending.clod_owner} amount=${pending.amount} entry=${entryId}`,
         );
       } catch (error) {
-        if (isDefinitiveClientFailure(error)) {
+        if (isVaultShortError(error)) {
+          // Vault temporarily short: release reservation & delete pending row so the still-open
+          // /request is cleanly retried on future polls rather than permanently skipped!
+          db.releasePendingWithdrawalForRetry(pending.clod_request_id);
+          stillPending += 1;
+          logger.warn(
+            `[withdrawals] Vault short on pending retry for request=${pending.clod_request_id} — released for retry: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        } else if (isDefinitiveClientFailure(error)) {
           db.refundPendingWithdrawal(pending.clod_request_id);
           refunded += 1;
           logger.warn(
@@ -155,6 +176,31 @@ export async function reconcilePendingWithdrawals(deps: {
           );
         }
       }
+      continue;
+    }
+
+    // Request is no longer open in /requests — reconcile tightly against unclaimed, non-unrelated outgoing entries.
+    const matched = outgoingEntries.find((item) => {
+      const entryId = String(item.entry.id);
+      if (claimedEntryIds.has(entryId)) return false;
+      if (item.to.owner.toLowerCase() !== pending.clod_owner.toLowerCase()) return false;
+      if (toUnits(item.entry.amount) !== toUnits(pending.amount)) return false;
+      const memoMatches =
+        typeof item.entry.memo === 'string' && item.entry.memo.includes(pending.clod_request_id);
+      if (memoMatches) return true;
+      if (isUnrelatedBankTransferMemo(item.entry.memo)) return false;
+      return item.isoTs >= pending.created_at;
+    });
+
+    if (matched) {
+      const entryId = String(matched.entry.id);
+      claimedEntryIds.add(entryId);
+      db.markWithdrawalCompleted(pending.clod_request_id, entryId);
+      missingCounts?.delete(pending.clod_request_id);
+      reconciled += 1;
+      logger.info(
+        `[withdrawals] Reconciled pending request=${pending.clod_request_id} via entry=${entryId}`,
+      );
       continue;
     }
 
@@ -178,30 +224,12 @@ export async function reconcilePendingWithdrawals(deps: {
 
   // Reconcile any pending loan disbursements after a timeout/crash.
   for (const loan of pendingLoans) {
-    const matched = outgoingEntries.find((item) => {
-      const entryId = String(item.entry.id);
-      if (claimedEntryIds.has(entryId)) return false;
-      if (item.to.owner.toLowerCase() !== loan.clodOwner.toLowerCase()) return false;
-      if (toUnits(item.entry.amount) !== toUnits(loan.principal)) return false;
-      return item.isoTs >= loan.createdAt;
-    });
-
-    if (matched) {
-      claimedEntryIds.add(String(matched.entry.id));
-      db.activatePendingLoan(loan.clodRequestId, new Date(matched.isoTs));
-      missingCounts?.delete(`loan:${loan.clodRequestId}`);
-      reconciled += 1;
-      logger.info(
-        `[loans] Reconciled pending loan #${loan.id} (request=${loan.clodRequestId}) via entry=${matched.entry.id}`,
-      );
-      continue;
-    }
-
     const openMatch = openById.get(loan.clodRequestId);
     if (openMatch) {
       missingCounts?.delete(`loan:${loan.clodRequestId}`);
       try {
-        await clod.payRequest(openMatch.id);
+        const payRes = await clod.payRequest(openMatch.id);
+        claimedEntryIds.add(extractClodEntryId(payRes.entry));
         db.activatePendingLoan(loan.clodRequestId);
         reconciled += 1;
         logger.info(`[loans] Completed pending retry for loan #${loan.id} (${loan.clodOwner})`);
@@ -216,6 +244,35 @@ export async function reconcilePendingWithdrawals(deps: {
           stillPending += 1;
         }
       }
+      continue;
+    }
+
+    const isUiLoan = loan.clodRequestId.startsWith('ui-loan-');
+    const expectedUiMemo = `Loan #${loan.id}`;
+    const matched = outgoingEntries.find((item) => {
+      const entryId = String(item.entry.id);
+      if (claimedEntryIds.has(entryId)) return false;
+      if (item.to.owner.toLowerCase() !== loan.clodOwner.toLowerCase()) return false;
+      if (toUnits(item.entry.amount) !== toUnits(loan.principal)) return false;
+      const memo = typeof item.entry.memo === 'string' ? item.entry.memo.trim() : '';
+      if (isUiLoan) {
+        return memo === expectedUiMemo;
+      }
+      if (memo && (memo.includes(loan.clodRequestId) || memo === expectedUiMemo)) {
+        return true;
+      }
+      if (isUnrelatedBankTransferMemo(item.entry.memo)) return false;
+      return item.isoTs >= loan.createdAt;
+    });
+
+    if (matched) {
+      claimedEntryIds.add(String(matched.entry.id));
+      db.activatePendingLoan(loan.clodRequestId, new Date(matched.isoTs));
+      missingCounts?.delete(`loan:${loan.clodRequestId}`);
+      reconciled += 1;
+      logger.info(
+        `[loans] Reconciled pending loan #${loan.id} (request=${loan.clodRequestId}) via entry=${matched.entry.id}`,
+      );
       continue;
     }
 
@@ -394,22 +451,34 @@ export async function pollWithdrawalsOnce(deps: {
     }
 
     try {
-      await clod.payRequest(req.id);
-      db.markWithdrawalCompleted(reqIdStr);
+      const payRes = await clod.payRequest(req.id);
+      const entryId = extractClodEntryId(payRes.entry);
+      db.markWithdrawalCompleted(reqIdStr, entryId);
       completed += 1;
       if (cachedVaultBalance !== null && cachedVaultBalance !== undefined) {
         cachedVaultBalance = Math.max(0, cachedVaultBalance - req.amount);
       }
       logger.info(
-        `[withdrawals] Paid request=${reqIdStr} user=${requester} amount=${req.amount} order=${config.withdrawalOrder}`,
+        `[withdrawals] Paid request=${reqIdStr} user=${requester} amount=${req.amount} order=${config.withdrawalOrder} entry=${entryId}`,
       );
     } catch (error) {
-      if (isDefinitiveClientFailure(error)) {
+      if (isVaultShortError(error)) {
+        // Vault temporarily short: restore balance & remove withdrawal row so this open /request
+        // is NEVER permanently skipped and retries automatically once vault liquidity recovers!
+        db.releasePendingWithdrawalForRetry(reqIdStr, reservation.deductedLots);
+        pending += 1;
+        logger.warn(
+          `[withdrawals] Vault temporarily short for request=${reqIdStr} (released for retry): ${error instanceof Error ? error.message : String(error)}`,
+        );
+      } else if (isDefinitiveClientFailure(error)) {
         db.refundPendingWithdrawal(reqIdStr, reservation.deductedLots);
         rejected += 1;
         logger.error(
           `[withdrawals] Pay request=${reqIdStr} rejected by Clod; balance restored: ${error instanceof Error ? error.message : String(error)}`,
         );
+        if (error instanceof ClodApiError && error.status !== 404) {
+          await clod.cancelRequest(req.id).catch(() => {});
+        }
       } else {
         pending += 1;
         logger.warn(

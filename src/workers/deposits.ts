@@ -12,6 +12,8 @@ export interface DepositPollResult {
   repaymentsAmount: number;
   garnishments: number;
   garnishmentsAmount: number;
+  wealthTaxRuns?: number;
+  wealthTaxPassedThrough?: number;
   genesisResetDetected?: boolean;
 }
 
@@ -31,6 +33,20 @@ export interface PollerHandle {
 
 const SEED_MEMO_REGEX = /^\[?\s*seed\s*\]?(\b|:|-|$)/i;
 const REPAY_MEMO_REGEX = /^\[?\s*(repay|loan[\s_-]*repay|payback)\s*\]?(\b|:|-|$)/i;
+const WEALTH_TAX_MEMO_REGEX = /wealth\s+tax/i;
+
+export function isWealthTaxEntry(memo?: string | null): boolean {
+  const trimmed = (memo ?? '').trim();
+  return Boolean(trimmed && WEALTH_TAX_MEMO_REGEX.test(trimmed));
+}
+
+function parseEntryTsMs(ts: string | number): number {
+  if (typeof ts === 'number') return ts < 1e12 ? ts * 1000 : ts;
+  const num = Number(ts);
+  if (Number.isFinite(num)) return num < 1e12 ? num * 1000 : num;
+  const parsed = Date.parse(ts);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
 
 export function isTreasurySeedEntry(params: {
   fromOwner: string;
@@ -112,28 +128,80 @@ export async function pollDepositsOnce(deps: {
   let repaymentsAmount = 0;
   let garnishments = 0;
   let garnishmentsAmount = 0;
+  let wealthTaxRuns = 0;
+  let wealthTaxPassedThrough = 0;
 
   const bankOwnerLower = config.bankClodOwner.toLowerCase();
   const bankWalletLower = config.bankWalletName.toLowerCase();
 
-  // Process chronologically (oldest first) so repayments/deposits apply in exact ledger order.
-  const orderedEntries = [...entries].sort((a, b) => Number(a.ts) - Number(b.ts));
+  let cachedPersonalWalletBalances: Map<string, number> | null = null;
+  const getPersonalWalletBalances = async (): Promise<Map<string, number>> => {
+    if (cachedPersonalWalletBalances) return cachedPersonalWalletBalances;
+    const wallets = await clod.getWallets();
+    const map = new Map<string, number>();
+    for (const w of wallets) {
+      if (!w.owner || typeof w.balance !== 'number' || !Number.isFinite(w.balance) || w.balance <= 0) {
+        continue;
+      }
+      const wNameLower = w.name.toLowerCase();
+      const wOwnerLower = w.owner.toLowerCase();
+      // Exclude service escrow wallets (bank vault & clodstreet broker) from personal holdings
+      if (
+        (wOwnerLower === bankOwnerLower && (wNameLower === bankWalletLower || wNameLower === 'clodstreet')) ||
+        wNameLower === 'tax' ||
+        wNameLower === 'miner'
+      ) {
+        continue;
+      }
+      map.set(w.owner, (map.get(w.owner) ?? 0) + w.balance);
+      if (wOwnerLower !== w.owner) {
+        map.set(wOwnerLower, (map.get(wOwnerLower) ?? 0) + w.balance);
+      }
+    }
+    cachedPersonalWalletBalances = map;
+    return map;
+  };
+
+  // Process chronologically (oldest first) so repayments/deposits/wealth tax apply in exact ledger order.
+  const orderedEntries = [...entries].sort((a, b) => parseEntryTsMs(a.ts) - parseEntryTsMs(b.ts));
 
   for (const entry of orderedEntries) {
     const to = normalizeWalletRef(entry.to);
     const from = normalizeWalletRef(entry.from);
+    const fromIsBank =
+      from.owner.toLowerCase() === bankOwnerLower && from.name.toLowerCase() === bankWalletLower;
+    const toIsBank =
+      to.owner.toLowerCase() === bankOwnerLower && to.name.toLowerCase() === bankWalletLower;
 
-    if (to.owner.toLowerCase() !== bankOwnerLower) continue;
-    if (to.name.toLowerCase() !== bankWalletLower) continue;
-    // Only ignore exact same-wallet self-transfers; allow the owner's other wallets to seed or deposit.
-    if (
-      from.owner.toLowerCase() === bankOwnerLower &&
-      from.name.toLowerCase() === bankWalletLower
-    ) {
+    // Ignore exact same-wallet self-transfers.
+    if (fromIsBank && toIsBank) {
       continue;
     }
 
     const entryId = String(entry.id);
+
+    // Outgoing Clod 1% Wealth Tax entry from bank vault -> exact personal-threshold pass-through.
+    if (fromIsBank && isWealthTaxEntry(entry.memo)) {
+      if (!db.hasWealthTaxRun(entryId)) {
+        const personalWalletBalances = await getPersonalWalletBalances();
+        const taxRes = db.applyWealthTaxPassThrough({
+          clodEntryId: entryId,
+          bankTaxAmount: entry.amount,
+          personalWalletBalances,
+          createdAt: entry.ts,
+        });
+        if (taxRes.applied) {
+          wealthTaxRuns += 1;
+          wealthTaxPassedThrough = Math.round((wealthTaxPassedThrough + taxRes.passedThroughAmount) * 100) / 100;
+          logger.info(
+            `[wealth-tax] Processed entry=${entryId} date=${taxRes.runDate} bankTax=${taxRes.bankTaxAmount} passedThrough=${taxRes.passedThroughAmount} reserveAbsorbed=${taxRes.reserveAbsorbedAmount} depositorsTaxed=${taxRes.depositorsTaxed}`,
+          );
+        }
+      }
+      continue;
+    }
+
+    if (!toIsBank) continue;
 
     if (
       isTreasurySeedEntry({
@@ -222,6 +290,8 @@ export async function pollDepositsOnce(deps: {
     repaymentsAmount,
     garnishments,
     garnishmentsAmount,
+    wealthTaxRuns,
+    wealthTaxPassedThrough,
   };
 }
 

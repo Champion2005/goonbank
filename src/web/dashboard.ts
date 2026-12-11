@@ -3,6 +3,8 @@ import { ACCOUNT_CLIENT_SCRIPT, ACCOUNT_PAGE_HTML } from './account-view.js';
 import { ACTIVITY_CLIENT_SCRIPT } from './activity-view.js';
 import { BONDS_CLIENT_SCRIPT } from './bonds-view.js';
 import { FED_CLIENT_SCRIPT, FED_PAGE_HTML } from './fed-view.js';
+import { GOONPAY_CLIENT_SCRIPT } from './goonpay-view.js';
+import { GOONWORTH_CLIENT_SCRIPT } from './goonworth-view.js';
 import { GUIDE_CLIENT_SCRIPT, GUIDE_PAGE_HTML } from './guide-view.js';
 
 export function renderDashboardHtml(): string {
@@ -175,12 +177,18 @@ ${GUIDE_PAGE_HTML}
       '/': { page: 'page-overview', nav: '/' },
       '/account': { page: 'page-account', nav: '/account', sub: 'wallet' },
       '/account/wallet': { page: 'page-account', nav: '/account', sub: 'wallet' },
+      '/account/worth': { page: 'page-account', nav: '/account', sub: 'goonworth' },
+      '/account/goonworth': { page: 'page-account', nav: '/account', sub: 'goonworth' },
+      '/account/goonpay': { page: 'page-account', nav: '/account', sub: 'goonpay' },
       '/account/loans': { page: 'page-account', nav: '/account', sub: 'loans' },
       '/account/bonds': { page: 'page-account', nav: '/account', sub: 'bonds' },
       '/account/collateral': { page: 'page-account', nav: '/account', sub: 'collateral' },
       '/account/seed': { page: 'page-account', nav: '/account', sub: 'seed' },
       '/account/activity': { page: 'page-account', nav: '/account', sub: 'activity' },
       '/account/admin': { page: 'page-account', nav: '/account', sub: 'admin' },
+      '/worth': { page: 'page-account', nav: '/account', sub: 'goonworth' },
+      '/goonworth': { page: 'page-account', nav: '/account', sub: 'goonworth' },
+      '/goonpay': { page: 'page-account', nav: '/account', sub: 'goonpay' },
       '/loans': { page: 'page-account', nav: '/account', sub: 'loans' },
       '/bonds': { page: 'page-account', nav: '/account', sub: 'bonds' },
       '/activity': { page: 'page-account', nav: '/account', sub: 'activity' },
@@ -295,6 +303,8 @@ ${GUIDE_PAGE_HTML}
         normalized === '/loans' ? '/account/loans' :
         normalized === '/bonds' ? '/account/bonds' :
         normalized === '/activity' ? '/account/activity' :
+        normalized === '/goonpay' ? '/account/goonpay' :
+        normalized === '/worth' || normalized === '/goonworth' || normalized === '/account/goonworth' ? '/account/worth' :
         normalized === '/research' ? '/fed' :
         normalized;
       state.route = canonical;
@@ -909,6 +919,10 @@ ${BONDS_CLIENT_SCRIPT}
 
 ${ACCOUNT_CLIENT_SCRIPT}
 
+${GOONPAY_CLIENT_SCRIPT}
+
+${GOONWORTH_CLIENT_SCRIPT}
+
 ${GUIDE_CLIENT_SCRIPT}
 
     function renderAuthState(d) {
@@ -1162,6 +1176,12 @@ ${GUIDE_CLIENT_SCRIPT}
       updateCalculator();
       if (typeof renderGuideDocsDynamic === 'function') {
         renderGuideDocsDynamic();
+      }
+      if (state.accountSub === 'goonpay' && typeof loadGoonPay === 'function' && d.me) {
+        void loadGoonPay();
+      }
+      if (state.accountSub === 'goonworth' && typeof loadGoonWorth === 'function' && d.me) {
+        void loadGoonWorth();
       }
       updateCountdown();
     }

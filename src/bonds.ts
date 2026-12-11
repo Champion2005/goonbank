@@ -114,8 +114,10 @@ export function evaluateBondMarkToMarket(
   const bookUnits = Math.round(principalUnits * Math.pow(1 + lockedDaily, elapsedDays));
   const marketDaily = Math.max(0.0001, marketDiscountRateBps / 10_000);
   const fairMtmUnitsRaw = Math.round(faceUnits / Math.pow(1 + marketDaily, remainingDays));
-  // Present value with positive discount rates cannot exceed face value; clamp defensively.
-  const fairMtmUnits = Math.max(1, Math.min(faceUnits, fairMtmUnitsRaw));
+  // Present value with positive discount rates cannot exceed face value;
+  // during the first 24h, cap MTM upside at principal to prevent 11:58 PM -> 12:01 AM midnight rate-cut front-running.
+  const maxEarlyMtmUnits = elapsedMs < DAY_MS ? Math.min(faceUnits, principalUnits) : faceUnits;
+  const fairMtmUnits = Math.max(1, Math.min(maxEarlyMtmUnits, fairMtmUnitsRaw));
 
   const spreadUnits = Math.round(fairMtmUnits * (Math.max(0, spreadBps) / 10_000));
   const netBuybackUnits = Math.max(1, fairMtmUnits - spreadUnits);

@@ -253,7 +253,7 @@ export function computeBondMaturityCreditPoints(params: {
   }
   const termCap = params.termDays >= 30 ? 45 : params.termDays >= 7 ? 20 : 10;
   const yieldCapped = Math.floor(params.profit / GOONSCORE_INTEREST_PER_POINT);
-  return Math.max(1, Math.min(termCap, Math.max(1, yieldCapped)));
+  return Math.min(termCap, Math.max(0, yieldCapped));
 }
 
 export function computeGoonScore(

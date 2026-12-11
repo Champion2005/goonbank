@@ -9,6 +9,12 @@ import {
 } from '../credit.js';
 import { BOND_EARLY_EXIT_SPREAD_BPS, BOND_MIN_PRINCIPAL } from '../bonds.js';
 import { buildGoonBankGuidePayload } from '../guide-data.js';
+import {
+  executeGoonPaySend,
+  getGoonPayOverview,
+  setGoonPayFavorite,
+} from '../goonpay.js';
+import { computeGoonWorth, normalizeGoonWorthRange } from '../goonworth.js';
 import type { MacroTelemetrySnapshot } from '../macro.js';
 import {
   ClodClient,
@@ -17,9 +23,9 @@ import {
   type ClodClientLike,
 } from '../clod.js';
 import type { ActivityFilterType, GoonBankDB } from '../db.js';
-import { toUnits } from '../money.js';
+import { fromUnits, toUnits } from '../money.js';
 import type { PollerHandle, WorkerStatus } from '../workers/deposits.js';
-import type { InterestSchedulerHandle } from '../workers/interest.js';
+import { settleMaturedBondsOnLedger, settlingBondIds, type InterestSchedulerHandle } from '../workers/interest.js';
 import { extractClodEntryId, syncVaultSnapshotOnce } from '../workers/outbox.js';
 import {
   buildCookie,
@@ -92,6 +98,7 @@ const VALID_ACTIVITY_TYPES = new Set<ActivityFilterType>([
   'bond_mature',
   'bond_redeem',
   'cross_collateral_seizure',
+  'wealth_tax',
 ]);
 
 const VALID_CREDIT_EVENT_TYPES = new Set<CreditEventType>([
@@ -211,6 +218,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
   const dashboardHtml = renderDashboardHtml();
   const startedAtMs = Date.now();
+  const redeemingBondIds = settlingBondIds;
   const authCrypto = deps.authCrypto ?? createAuthCrypto(db, config.discord.sessionSecret);
   const oauthEnabled = isDiscordOAuthEnabled(config.discord);
   const expectedOrigin = new URL(config.discord.redirectUri).origin;
@@ -458,7 +466,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             return;
           }
           const now = new Date();
-          db.settleMaturedBonds(now);
+          if (!clod) {
+            db.settleMaturedBonds(now);
+          }
           const vaultState = getNonBlockingVaultState(now);
           const fed = db.ensureFedDecisionForDate({
             now,
@@ -599,6 +609,18 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             now: new Date(),
           });
 
+          if (!outcome.ok) {
+            sendJson(res, 422, {
+              ok: false,
+              error: outcome.error ?? 'Cross-collateral seizure rejected',
+              duplicate: false,
+              seizedAmount: 0,
+              entryId: null,
+              crossCollateral: outcome.state,
+            });
+            return;
+          }
+
           let entryId: string | null = null;
           if (!outcome.duplicate && outcome.seizedAmount > 0 && clod && toWalletName && toWalletOwner) {
             try {
@@ -606,7 +628,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 from: { name: config.bankWalletName, owner: config.bankClodOwner },
                 to: { name: toWalletName, owner: toWalletOwner },
                 amount: outcome.seizedAmount,
-                memo: 'SEED · Cross-collateral seizure',
+                memo: `XC Seizure [${discordId}]`,
               });
               entryId = extractClodEntryId(transfer.entry);
             } catch (err) {
@@ -705,7 +727,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               memo: `${memo} [for:${discordId}]`,
             });
             const entryId = extractClodEntryId(transfer.entry);
-            db.markWithdrawalCompleted(reqId);
+            db.markWithdrawalCompleted(reqId, entryId);
             triggerBackgroundRefresh();
             logger.info(
               `[bridge] Transferred user=${discordId} amount=${normalizedAmount} to=${toWalletName}@${toWalletOwner} entry=${entryId}`,
@@ -786,7 +808,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
       // ---- Read-Only / Scoped GET APIs (100% Non-Blocking!) ----
       if (url.pathname === '/api/overview' && (method === 'GET' || isHead)) {
         const now = new Date();
-        db.settleMaturedBonds(now);
+        if (!clod) {
+          db.settleMaturedBonds(now);
+        }
         const vaultState = getNonBlockingVaultState(now);
         const fedDecision = db.ensureFedDecisionForDate({
           now,
@@ -1018,7 +1042,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
       if (url.pathname === '/api/fed' && (method === 'GET' || isHead)) {
         const now = new Date();
-        db.settleMaturedBonds(now);
+        if (!clod) {
+          db.settleMaturedBonds(now);
+        }
         const vaultState = getNonBlockingVaultState(now);
         const current = db.ensureFedDecisionForDate({
           now,
@@ -1102,6 +1128,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             bank: {
               vaultBalance: vaultState.vaultBalance,
               totalLiabilities: liabilities.total,
+              depositsTotal: liabilities.depositsTotal,
+              activeBondsPrincipal: liabilities.activeBondsPrincipal,
+              activeBondsFaceValue: liabilities.activeBondsFaceValue,
               reserveRatioPct,
               netReserve,
               treasurySeededTotal: counters.treasurySeededTotal,
@@ -1307,6 +1336,39 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         return;
       }
 
+      if (url.pathname === '/api/goonpay' && (method === 'GET' || isHead)) {
+        if (!session) {
+          sendJson(res, 401, { error: 'Sign in with Discord first' }, isHead);
+          return;
+        }
+        const payload = await getGoonPayOverview({
+          db,
+          clod,
+          config,
+          discordId: session.discordId,
+        });
+        sendJson(res, 200, payload, isHead);
+        return;
+      }
+
+      if (url.pathname === '/api/goonworth' && (method === 'GET' || isHead)) {
+        if (!session) {
+          sendJson(res, 401, { error: 'Sign in with Discord first' }, isHead);
+          return;
+        }
+        const range = normalizeGoonWorthRange(url.searchParams.get('range'));
+        const payload = await computeGoonWorth({
+          db,
+          clodOwner: session.discordId,
+          clod,
+          bridgeSecret: config.bridgeSecret,
+          poolUtilizationCap: config.loans.poolUtilizationCap,
+          range,
+        });
+        sendJson(res, 200, payload, isHead);
+        return;
+      }
+
       // ---- Authenticated Mutating Actions (Same-Origin Browser + CSRF + Session) ----
       if (method === 'POST' || method === 'DELETE') {
         const originCheck = verifySameOriginBrowserRequest(req, expectedOrigin);
@@ -1466,7 +1528,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               memo: `Withdraw [${correlationTag}]`,
             });
             const entryId = extractClodEntryId(transfer.entry);
-            db.markWithdrawalCompleted(reqId);
+            db.markWithdrawalCompleted(reqId, entryId);
             triggerBackgroundRefresh();
             logger.info(
               `[actions] UI withdrawal user=${session.discordId} amount=${normalizedAmount} entry=${entryId}`,
@@ -1879,12 +1941,46 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           const termDays = Number(body.termDays);
           const amount = Number(body.amount);
           const now = new Date();
-          db.settleMaturedBonds(now);
+
+          let liveVaultBalance: number | null | undefined = undefined;
+          if (clod) {
+            const health = clod.getHealth?.();
+            if (health && health.circuitState !== 'closed') {
+              sendJson(res, 503, {
+                ok: false,
+                error:
+                  'GoonBank Bond purchases are temporarily paused while Clod API is offline. Please try again once Clod recovers.',
+              });
+              return;
+            }
+            await settleMaturedBondsOnLedger({ db, clod, config, now, logger }).catch(() => []);
+            try {
+              const snapshot = await syncVaultSnapshotOnce({
+                db,
+                clod,
+                config,
+                accountUsername: getInitialClodAccount(),
+                now,
+              });
+              liveVaultBalance = snapshot.vaultBalance;
+            } catch {
+              sendJson(res, 503, {
+                ok: false,
+                error:
+                  'GoonBank Bond purchases are temporarily paused while Clod API is unreachable. Please try again shortly.',
+              });
+              return;
+            }
+          } else {
+            db.settleMaturedBonds(now);
+          }
+
           const result = db.purchaseBond({
             clodOwner: session.discordId,
             termDays,
             amount,
             order: config.withdrawalOrder,
+            liveVaultBalance,
             now,
           });
           if (!result.ok) {
@@ -1902,26 +1998,161 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         if (method === 'POST' && /^\/api\/bonds\/\d+\/redeem$/.test(url.pathname)) {
           const bondId = Number(url.pathname.split('/')[3]);
           const now = new Date();
-          const result = db.redeemBondEarly({
-            bondId,
-            clodOwner: session.discordId,
-            now,
-          });
-          if (!result.ok) {
-            sendJson(res, 422, { ok: false, error: result.error });
+
+          if (!clod) {
+            const result = db.redeemBondEarly({
+              bondId,
+              clodOwner: session.discordId,
+              now,
+            });
+            if (!result.ok) {
+              sendJson(res, 422, { ok: false, error: result.error });
+              return;
+            }
+            const balance = db.getBalanceBreakdown(session.discordId, now);
+            logger.info(
+              `[bonds] Offline buyback GoonBank Bond #${result.bond.id} user=${session.discordId} status=${result.bond.status} payout=${result.payout}`,
+            );
+            sendJson(res, 200, {
+              ok: true,
+              bond: result.bond,
+              valuation: result.valuation,
+              payout: result.payout,
+              balance,
+            });
             return;
           }
-          const balance = db.getBalanceBreakdown(session.discordId, now);
-          logger.info(
-            `[bonds] Early buyback GoonBank Bond #${result.bond.id} user=${session.discordId} status=${result.bond.status} payout=${result.payout}`,
-          );
-          sendJson(res, 200, {
-            ok: true,
-            bond: result.bond,
-            valuation: result.valuation,
-            payout: result.payout,
-            balance,
+
+          const health = clod.getHealth?.();
+          if (health && health.circuitState !== 'closed') {
+            sendJson(res, 503, {
+              ok: false,
+              error:
+                'Clod API is currently offline — bond redemptions are temporarily paused until Clod recovers.',
+            });
+            return;
+          }
+
+          if (redeemingBondIds.has(bondId)) {
+            sendJson(res, 409, { ok: false, error: 'This bond redemption is already in progress.' });
+            return;
+          }
+
+          redeemingBondIds.add(bondId);
+          try {
+            const preview = db.previewBondRedemption({
+              bondId,
+              clodOwner: session.discordId,
+              now,
+            });
+            if (!preview.ok) {
+              sendJson(res, 422, { ok: false, error: preview.error });
+              return;
+            }
+
+            const memo =
+              preview.targetStatus === 'matured'
+                ? `Bond #${preview.bond.id} matured`
+                : `Bond #${preview.bond.id} redeemed`;
+            let entryId: string | null = null;
+
+            if (preview.walletSendUnits > 0) {
+              try {
+                const transfer = await clod.send({
+                  from: { name: config.bankWalletName, owner: config.bankClodOwner },
+                  to: { name: 'wallet', owner: session.discordId },
+                  amount: fromUnits(preview.walletSendUnits),
+                  memo,
+                });
+                entryId = extractClodEntryId(transfer.entry);
+              } catch (error) {
+                const status = isTransientClodError(error) ? 503 : 502;
+                sendJson(res, status, {
+                  ok: false,
+                  error: `On-ledger bond payout failed: ${error instanceof Error ? error.message : String(error)}`,
+                });
+                return;
+              }
+            }
+
+            const fin = db.finalizeBondSettlement({
+              bondId: preview.bond.id,
+              status: preview.targetStatus,
+              payoutUnits: preview.payoutUnits,
+              settlementMarketRateBps: preview.marketRateBps,
+              settlementEntryId: entryId,
+              garnishUnits: preview.garnishUnits,
+              awardCreditPoints: preview.targetStatus === 'matured',
+              now,
+            });
+            if (!fin.ok) {
+              sendJson(res, 422, { ok: false, error: fin.error });
+              return;
+            }
+
+            triggerBackgroundRefresh();
+            const balance = db.getBalanceBreakdown(session.discordId, now);
+            const payout = fromUnits(preview.payoutUnits);
+            logger.info(
+              `[bonds] Direct wallet buyback GoonBank Bond #${fin.bond.id} user=${session.discordId} status=${fin.bond.status} payout=${payout} walletPayout=${fromUnits(preview.walletSendUnits)} garnished=${fin.garnishedAmount} entry=${entryId ?? 'none'}`,
+            );
+            sendJson(res, 200, {
+              ok: true,
+              bond: fin.bond,
+              valuation: preview.valuation,
+              payout,
+              walletPayout: fromUnits(preview.walletSendUnits),
+              garnishedAmount: fin.garnishedAmount,
+              entryId,
+              balance,
+            });
+            return;
+          } finally {
+            redeemingBondIds.delete(bondId);
+          }
+        }
+
+        if (method === 'POST' && url.pathname === '/api/goonpay/favorites') {
+          const body = await readJsonBody(req);
+          const recipientId = typeof body.recipientId === 'string' ? body.recipientId.trim() : '';
+          const favorite = body.favorite !== false;
+          const result = setGoonPayFavorite({
+            sqlite: db.sqlite,
+            clodOwner: session.discordId,
+            recipientId,
+            favorite,
           });
+          if (!result.ok) {
+            sendJson(res, 400, { error: result.error });
+            return;
+          }
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (method === 'POST' && url.pathname === '/api/goonpay/send') {
+          const body = await readJsonBody(req);
+          const recipientId = typeof body.recipientId === 'string' ? body.recipientId.trim() : '';
+          const amount = typeof body.amount === 'number' ? body.amount : Number(body.amount);
+          const note = typeof body.note === 'string' ? body.note : undefined;
+          const result = await executeGoonPaySend({
+            db,
+            clod,
+            authCrypto,
+            config,
+            senderId: session.discordId,
+            senderUsername: session.username,
+            recipientId,
+            amount,
+            note,
+            logger,
+          });
+          if (!result.ok) {
+            sendJson(res, result.status, { error: result.error });
+            return;
+          }
+          triggerBackgroundRefresh();
+          sendJson(res, 200, result);
           return;
         }
 
@@ -1942,12 +2173,18 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           url.pathname === '/index.html' ||
           url.pathname === '/account' ||
           url.pathname === '/account/wallet' ||
+          url.pathname === '/account/goonpay' ||
+          url.pathname === '/account/worth' ||
+          url.pathname === '/account/goonworth' ||
           url.pathname === '/account/loans' ||
           url.pathname === '/account/bonds' ||
           url.pathname === '/account/collateral' ||
           url.pathname === '/account/seed' ||
           url.pathname === '/account/activity' ||
           url.pathname === '/account/admin' ||
+          url.pathname === '/goonpay' ||
+          url.pathname === '/worth' ||
+          url.pathname === '/goonworth' ||
           url.pathname === '/loans' ||
           url.pathname === '/fed' ||
           url.pathname === '/bonds' ||

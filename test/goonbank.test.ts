@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { GoonBankDB } from '../src/db.js';
 import { DEFAULT_LOAN_CONFIG, loadConfig } from '../src/config.js';
 import { buildGoonBankGuidePayload } from '../src/guide-data.js';
+import { computeGoonPayFee, executeGoonPaySend, setGoonPayFavorite } from '../src/goonpay.js';
+import { computeGoonWorth } from '../src/goonworth.js';
 import { computeMacroSnapshot } from '../src/macro.js';
 import { computeFedDecision } from '../src/fed.js';
 import { evaluateBondMarkToMarket } from '../src/bonds.js';
@@ -103,9 +105,32 @@ describe('GoonBank Daily Interest (24h lockup & compounding)', () => {
         createdAt: hoursAgo(48),
       });
 
+      // Underfunded vault (50k < 60,550 liabilities) skips unbacked interest payouts (zero IOUs!)
+      const underfundedClod = createMockClod({
+        async getWallets() {
+          return [{ owner: 'GoonBank', name: 'wallet', balance: 50_000 }];
+        },
+      });
+      const underfundedRes = await runDailyInterestOnce({
+        db,
+        clod: underfundedClod,
+        config: { bankClodOwner: 'GoonBank', bankWalletName: 'wallet' },
+        now: new Date('2026-06-14T04:00:00.000Z'),
+        logger: silentLogger,
+      });
+      assert.equal(underfundedRes.underfundedWarning, true);
+      assert.equal(underfundedRes.totalPaid, 0);
+
+      // Funded vault pays 1% directly on-ledger to wallet@alice (no internal SQLite deposit IOU!)
+      const sentPayouts: Array<{ toOwner: string; amount: number; memo?: string }> = [];
+      let entrySeq = 900;
       const clod = createMockClod({
         async getWallets() {
-          return [{ owner: 'GoonBank', name: 'wallet', balance: 50_000 }]; // Underfunded warning check
+          return [{ owner: 'GoonBank', name: 'wallet', balance: 250_000 }];
+        },
+        async send(params) {
+          sentPayouts.push({ toOwner: params.to.owner, amount: params.amount, memo: params.memo });
+          return { ok: true, entry: { id: ++entrySeq } };
         },
       });
 
@@ -121,16 +146,18 @@ describe('GoonBank Daily Interest (24h lockup & compounding)', () => {
       assert.equal(day1Result.runDate, '2026-06-15');
       assert.equal(day1Result.totalPaid, 105.5);
       assert.equal(day1Result.accountsPaid, 1);
-      assert.equal(day1Result.underfundedWarning, true);
+      assert.equal(day1Result.underfundedWarning, false);
+      assert.equal(sentPayouts.length, 1);
+      assert.equal(sentPayouts[0]!.toOwner, 'alice');
+      assert.equal(sentPayouts[0]!.amount, 105.5);
 
-      // Verify Alice's breakdown right after day 1 interest:
-      // Eligible = 10,000 + 550 + 105.50 (interest created_at = now - 24h) = 10,655.50; Locked = 50,000
+      // Alice's GoonBank deposits remain 60,550 (interest went straight to wallet@alice, not internal IOU!)
       const aliceAfterDay1 = db.getBalanceBreakdown('alice', day1Midnight);
-      assert.equal(aliceAfterDay1.eligible, 10_655.5);
+      assert.equal(aliceAfterDay1.eligible, 10_550);
       assert.equal(aliceAfterDay1.locked, 50_000);
-      assert.equal(aliceAfterDay1.total, 60_655.5);
+      assert.equal(aliceAfterDay1.total, 60_550);
 
-      // Day 2 midnight (24h later): ALL of Alice's 60,655.50 (including day 1 interest & unlocked 50,000) compounds!
+      // Day 2 midnight (24h later): ALL 60,550 of Alice's deposits are now 24h+ eligible -> 605.50 sent to wallet@alice!
       const day2Midnight = new Date('2026-06-16T04:00:00.000Z');
       const day2Result = await runDailyInterestOnce({
         db,
@@ -142,8 +169,10 @@ describe('GoonBank Daily Interest (24h lockup & compounding)', () => {
 
       assert.equal(day2Result.executed, true);
       assert.equal(day2Result.runDate, '2026-06-16');
-      assert.equal(day2Result.totalPaid, 606.55);
-      assert.equal(db.getBalanceBreakdown('alice', day2Midnight).total, 61_262.05);
+      assert.equal(day2Result.totalPaid, 605.5);
+      assert.equal(sentPayouts.length, 2);
+      assert.equal(sentPayouts[1]!.amount, 605.5);
+      assert.equal(db.getBalanceBreakdown('alice', day2Midnight).total, 60_550);
     } finally {
       db.close();
     }
@@ -1378,7 +1407,7 @@ describe('GoonBank Clod Outage Failsafes (Outbox Queue, Reconciliation, Default 
       });
       assert.equal(resGrace.loansDefaulted, 0);
       assert.equal(db.getOpenLoanByOwner('alice')?.status, 'active');
-      assert.equal(db.getBalanceBreakdown('alice').total, 10_100); // Deposits untouched!
+      assert.equal(db.getBalanceBreakdown('alice').total, 10_000); // Deposits untouched (interest pays to wallet, not internal IOU)
     } finally {
       db.close();
     }
@@ -2314,11 +2343,14 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(html.includes('id="page-account"'));
     assert.ok(html.includes('id="page-fed"'));
     assert.ok(html.includes('id="page-guide"'));
-    // All 7 My Account subpages exist inside #page-account
+    // All 9 My Account subpages exist inside #page-account (including GoonPay™ and GoonWorth™)
     const accountSection = html.slice(html.indexOf('id="page-account"'), html.indexOf('id="page-fed"'));
-    for (const sub of ['sub-wallet', 'sub-loans', 'sub-bonds', 'sub-collateral', 'sub-seed', 'sub-activity', 'sub-admin']) {
+    for (const sub of ['sub-wallet', 'sub-goonworth', 'sub-goonpay', 'sub-loans', 'sub-bonds', 'sub-collateral', 'sub-seed', 'sub-activity', 'sub-admin']) {
       assert.ok(accountSection.includes(`id="${sub}"`), `expected subpage ${sub}`);
     }
+    assert.ok(accountSection.includes('Goon<em>Pay</em>'));
+    assert.ok(accountSection.includes('Goon<em>Worth</em>'));
+    assert.ok(html.includes('id="guideDetailsToggle"'));
     // Public Overview stays clean (no personal deposit/withdraw forms, no command runner)
     const overviewSection = html.slice(html.indexOf('id="page-overview"'), html.indexOf('id="page-account"'));
     const guideSection = html.slice(html.indexOf('id="page-guide"'));
@@ -2650,6 +2682,156 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       });
       assert.equal(loansOnly.sections.length, 1);
       assert.equal(loansOnly.sections[0]!.id, 'loans');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('supports GoonPay™ (1k + 0.2% fee into Champion deposits, >500k waiver, favorites) and GoonWorth™ live net worth without double-counting XC', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const cfg = loadConfig({ CLOD_API_TOKEN: 'test-token', BANK_CLOD_OWNER: 'Champion' });
+      const authCrypto = new AuthCrypto(Buffer.alloc(32, 7));
+
+      // 1. GoonPay™ fee math & >500k deposit waiver
+      const fLow = computeGoonPayFee(10_000, 0);
+      assert.equal(fLow.feeWaived, false);
+      assert.equal(fLow.fee, 1_020); // 1,000 + 0.2% of 10,000
+      assert.equal(fLow.total, 11_020);
+
+      const fExact500k = computeGoonPayFee(10_000, 500_000);
+      assert.equal(fExact500k.feeWaived, false); // strictly > 500k
+      const fWaived = computeGoonPayFee(10_000, 500_000.01);
+      assert.equal(fWaived.feeWaived, true);
+      assert.equal(fWaived.fee, 0);
+
+      // Favorites toggle
+      assert.equal(setGoonPayFavorite({ sqlite: db.sqlite, clodOwner: 'alice', recipientId: 'bob', favorite: true }).ok, true);
+
+      // Independent send with 0 deposits -> sends 10,000 to bob + 1,020 fee into Champion's GoonBank deposits!
+      db.saveEncryptedClodToken('alice', authCrypto.encryptSecret('alice-clod-tok'), 'Alice');
+      const sentCalls: Array<{ toWallet: string; toOwner: string; amount: number; memo?: string }> = [];
+      let seq = 500;
+      const mockClod = createMockClod({
+        async getWallets() {
+          return [
+            { owner: 'alice', name: 'wallet', balance: 50_000 },
+            { owner: 'bob', name: 'wallet', balance: 1_000 },
+            { owner: 'Champion', name: 'goonbank', balance: 500_000 },
+          ];
+        },
+        async send(p) {
+          sentCalls.push({ toWallet: p.to.name, toOwner: p.to.owner, amount: p.amount, memo: p.memo });
+          return { ok: true, entry: { id: ++seq } };
+        },
+      });
+
+      const sendRes = await executeGoonPaySend({
+        db,
+        clod: mockClod,
+        authCrypto,
+        config: cfg,
+        senderId: 'alice',
+        senderUsername: 'Alice',
+        recipientId: 'bob',
+        amount: 10_000,
+        note: 'lunch',
+        createUserClod: () => mockClod,
+        logger: silentLogger,
+      });
+      assert.equal(sendRes.ok, true);
+      if (sendRes.ok) {
+        assert.equal(sendRes.fee, 1_020);
+        assert.equal(sendRes.feeWaived, false);
+        assert.equal(sentCalls.length, 2);
+        assert.equal(sentCalls[0]!.toOwner, 'bob');
+        assert.equal(sentCalls[0]!.amount, 10_000);
+        assert.equal(sentCalls[1]!.toWallet, 'goonbank');
+        assert.equal(sentCalls[1]!.toOwner, 'Champion');
+        assert.equal(sentCalls[1]!.amount, 1_020);
+        // Champion's GoonBank deposits were credited with the 1,020 fee!
+        assert.equal(db.getBalanceBreakdown('Champion').total, 1_020);
+      }
+
+      // 2. GoonWorth™ live net worth = wallet + deposits + bonds(MTM) + clodStreet(excl XC) - loans
+      db.insertDepositIfNew({
+        clodOwner: 'alice',
+        clodEntryId: 'dep-gw-1',
+        amount: 100_000,
+        createdAt: '2026-06-01T00:00:00.000Z',
+      });
+      const worth = await computeGoonWorth({
+        db,
+        clodOwner: 'alice',
+        clod: mockClod,
+        bridgeSecret: 'test-bridge',
+        clodStreetBaseUrl: 'https://clodstreet.test',
+        range: '7d',
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              ok: true,
+              discordId: 'alice',
+              cash: 15_000,
+              positionsEquity: 25_000,
+              crossCollateralPledged: 10_000,
+              netClodStreetEquity: 30_000, // 15k cash + (25k posEq - 10k XC)
+              openPositionsCount: 1,
+              unrealizedPnl: 5_000,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      });
+      assert.equal(worth.wallet, 50_000);
+      assert.equal(worth.deposits, 100_000);
+      assert.equal(worth.clodStreet, 30_000);
+      assert.equal(worth.loans, 0);
+      assert.equal(worth.netWorth, 180_000);
+      assert.equal(worth.clodStreetConnected, true);
+      assert.ok(worth.history.length >= 1);
+
+      // 3. Bond 24h early-exit MTM cap prevents 11:58 PM -> 12:01 AM instant rate-cut free profit
+      const tBuy = new Date('2026-07-01T23:58:00.000Z');
+      const tCut = new Date('2026-07-02T00:01:00.000Z');
+      const bondEval = evaluateBondMarkToMarket(
+        {
+          id: 1,
+          clodOwner: 'alice',
+          termDays: 30,
+          principal: 10_000,
+          lockedDailyRateBps: 155,
+          faceValue: 15_864,
+          status: 'active',
+          purchasedAt: tBuy.toISOString(),
+          maturityAt: new Date(tBuy.getTime() + 30 * 86400_000).toISOString(),
+          settledAt: null,
+          settlementPayout: null,
+          settlementMarketRateBps: null,
+          creditPointsAwarded: 0,
+        },
+        {
+          runDate: '2026-07-02',
+          baseDailyRateBps: 70,
+          bond1dRateBps: 75,
+          bond3dRateBps: 85,
+          bond7dRateBps: 100,
+          bond30dRateBps: 120, // -35 bps cut 3 minutes after purchase!
+          curveShape: 'normal',
+          stance: 'dovish',
+          drivers: {
+            neutralBps: 100,
+            inflationAdjBps: 0,
+            hoardingAdjBps: -20,
+            velocityAdjBps: -10,
+            creditReserveAdjBps: 0,
+            rawTotalBps: 70,
+          },
+          summary: 'test',
+          decidedAt: tCut.toISOString(),
+        },
+        tCut,
+      );
+      assert.ok(bondEval.netBuybackPayout <= 10_000, `Expected <= principal within 24h, got ${bondEval.netBuybackPayout}`);
     } finally {
       db.close();
     }
