@@ -411,21 +411,21 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
       return '0';
     }
 
-    function gwFmtTimeTick(ms, spanMs, sameUtcDay, sameUtcYear) {
-      const d = new Date(ms);
+    function gwFmtTimeTick(ms, spanMs, sameEstDay, sameEstYear) {
+      const d = new Date(ms - 5 * 60 * 60 * 1000);
       if (Number.isNaN(d.getTime())) return '';
       const iso = d.toISOString();
-      if (spanMs < 2 * 60 * 1000) return iso.slice(11, 19) + 'Z';
-      if (spanMs <= 24 * 60 * 60 * 1000 && sameUtcDay) return iso.slice(11, 16) + 'Z';
+      if (spanMs < 2 * 60 * 1000) return iso.slice(11, 19) + ' EST';
+      if (spanMs <= 24 * 60 * 60 * 1000 && sameEstDay) return iso.slice(11, 16) + ' EST';
       if (spanMs <= 72 * 60 * 60 * 1000) return iso.slice(5, 10) + ' ' + iso.slice(11, 16);
-      if (sameUtcYear) return iso.slice(5, 10);
+      if (sameEstYear) return iso.slice(5, 10);
       return iso.slice(0, 10);
     }
 
     function gwFmtTooltipTs(iso) {
       if (typeof fmtUtc === 'function') return fmtUtc(iso);
-      const d = new Date(iso);
-      return Number.isNaN(d.getTime()) ? String(iso || '') : d.toISOString().replace('T', ' ').slice(0, 16) + 'Z';
+      const d = new Date(new Date(iso).getTime() - 5 * 60 * 60 * 1000);
+      return Number.isNaN(d.getTime()) ? String(iso || '') : d.toISOString().replace('T', ' ').slice(0, 16) + ' EST';
     }
 
     function renderGoonWorthChart(data) {
@@ -533,8 +533,8 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         );
       }
 
-      const sameUtcDay = new Date(minT).toISOString().slice(0, 10) === new Date(maxT).toISOString().slice(0, 10);
-      const sameUtcYear = new Date(minT).toISOString().slice(0, 4) === new Date(maxT).toISOString().slice(0, 4);
+      const sameUtcDay = new Date(minT - 5 * 60 * 60 * 1000).toISOString().slice(0, 10) === new Date(maxT - 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      const sameUtcYear = new Date(minT - 5 * 60 * 60 * 1000).toISOString().slice(0, 4) === new Date(maxT - 5 * 60 * 60 * 1000).toISOString().slice(0, 4);
       const tickCount = 5;
       const rawTicks = [];
       for (let i = 0; i < tickCount; i++) {

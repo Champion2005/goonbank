@@ -158,7 +158,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
         </div>
         <div class="fed-curve-wrap" style="margin-bottom:16px;">
           <div class="section-head" style="margin-bottom:6px;">
-            <span class="mono muted" id="fedHistHoverInfo" style="font-size:11.5px;">Historical Daily Yields (12:00 AM ET)</span>
+            <span class="mono muted" id="fedHistHoverInfo" style="font-size:11.5px;">Historical Daily Yields (12:00 AM EST)</span>
             <div class="fed-hist-legend">
               <span><span style="color:#a4acb8;">●</span> Savings</span>
               <span><span style="color:#22c55e;">●</span> 1D</span>
@@ -173,7 +173,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
           <table>
             <thead>
               <tr>
-                <th>Date (ET)</th>
+                <th>Date (EST)</th>
                 <th>Stance</th>
                 <th class="num">Savings / d</th>
                 <th class="num">1D Bond</th>
@@ -188,6 +188,42 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
             </tbody>
           </table>
         </div>
+      </section>
+
+      <!-- Economy Supply Breakdown Over Time -->
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Economy Supply Breakdown</h2>
+            <div class="mono muted" style="font-size:11.5px; margin-top:2px;">Total Supply: 1,000,000,000 ClodCoins · EST (UTC-5)</div>
+          </div>
+          <div class="tabs" id="econCompTabs" role="tablist" aria-label="Economy supply component">
+            <button type="button" class="tab active" data-comp="all">All</button>
+            <button type="button" class="tab" data-comp="treasury">Treasury</button>
+            <button type="button" class="tab" data-comp="minerBank">Miner</button>
+            <button type="button" class="tab" data-comp="goonbank">GoonBank</button>
+            <button type="button" class="tab" data-comp="clodstreet">ClodStreet</button>
+            <button type="button" class="tab" data-comp="playerWallets">Players</button>
+            <button type="button" class="tab" data-comp="gameBanks">Game Banks</button>
+            <button type="button" class="tab" data-comp="tax">Tax</button>
+          </div>
+        </div>
+        <div class="fed-curve-wrap" style="margin-bottom:14px;">
+          <div class="section-head" style="margin-bottom:6px;">
+            <span class="mono muted" id="econHoverInfo" style="font-size:11.5px;">Hover chart to inspect EST component balances</span>
+            <div class="fed-hist-legend">
+              <span><span style="color:#d4a843;">●</span> Treasury</span>
+              <span><span style="color:#38bdf8;">●</span> Miner</span>
+              <span><span style="color:#22c55e;">●</span> GoonBank</span>
+              <span><span style="color:#a78bfa;">●</span> ClodStreet</span>
+              <span><span style="color:#f472b6;">●</span> Players</span>
+              <span><span style="color:#fb923c;">●</span> Game Banks</span>
+              <span><span style="color:#94a3b8;">●</span> Tax</span>
+            </div>
+          </div>
+          <svg id="economyComponentsChartSvg" viewBox="0 0 820 240" class="fed-curve-svg" role="img" aria-label="Economy Supply Breakdown Over Time"></svg>
+        </div>
+        <div id="econLegendGrid" class="grid-4" style="gap:10px;"></div>
       </section>
     </main>`;
 
@@ -342,9 +378,9 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
         { key: '7d', label: '7D', color: '#f59e0b', field: 'bond7dRateBps' },
         { key: '30d', label: '30D', color: '#d4a843', field: 'bond30dRateBps' },
       ];
-      const activeSeries = mode === 'all' ? seriesDefs : seriesDefs.filter((s) => s.key === mode);
+      // Always compute Y-axis domain across ALL maturities so clicking individual tabs never rescales Y
       const vals = [];
-      for (const s of activeSeries) {
+      for (const s of seriesDefs) {
         for (const r of rows) vals.push(Number(r[s.field] ?? 0));
       }
       const minR = Math.max(0, Math.min.apply(null, vals) - 10);
@@ -382,15 +418,24 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       }
       if (lastDate && lastDate !== firstDate) xLabels.push('<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" fill="#666f7d" font-size="10.5" font-family="JetBrains Mono,monospace">' + esc(lastDate) + '</text>');
 
-      const paths = activeSeries.map((s) => {
+      // Draw dimmed unselected lines first, then selected line(s) on top
+      const orderedSeries = mode === 'all'
+        ? seriesDefs
+        : seriesDefs.filter((s) => s.key !== mode).concat(seriesDefs.filter((s) => s.key === mode));
+
+      const paths = orderedSeries.map((s) => {
+        const isSelected = mode === 'all' || s.key === mode;
+        const lineOpacity = isSelected ? (mode === 'all' ? '0.95' : '1') : '0.20';
+        const strokeW = isSelected ? (mode === 'all' ? '2' : '2.6') : '1.3';
+        const dotR = isSelected ? (mode === 'all' ? '3.5' : '4.5') : '2.5';
         if (rows.length === 1) {
-          return '<circle cx="' + xFor(0).toFixed(1) + '" cy="' + yFor(Number(rows[0][s.field] ?? 0)).toFixed(1) + '" r="4" fill="' + s.color + '" />';
+          return '<circle cx="' + xFor(0).toFixed(1) + '" cy="' + yFor(Number(rows[0][s.field] ?? 0)).toFixed(1) + '" r="' + dotR + '" fill="' + s.color + '" opacity="' + lineOpacity + '" />';
         }
         const d = rows.map((r, i) => (i === 0 ? 'M' : 'L') + xFor(i).toFixed(1) + ',' + yFor(Number(r[s.field] ?? 0)).toFixed(1)).join(' ');
         const lastX = xFor(rows.length - 1);
         const lastY = yFor(Number(rows[rows.length - 1][s.field] ?? 0));
-        return '<path d="' + d + '" fill="none" stroke="' + s.color + '" stroke-width="2" />' +
-          '<circle cx="' + lastX.toFixed(1) + '" cy="' + lastY.toFixed(1) + '" r="3.5" fill="' + s.color + '" />';
+        return '<path d="' + d + '" fill="none" stroke="' + s.color + '" stroke-width="' + strokeW + '" opacity="' + lineOpacity + '" />' +
+          '<circle cx="' + lastX.toFixed(1) + '" cy="' + lastY.toFixed(1) + '" r="' + dotR + '" fill="' + s.color + '" opacity="' + lineOpacity + '" />';
       }).join('');
 
       const hitCols = rows.map((r, i) => {
@@ -407,9 +452,136 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
           hit.addEventListener('mouseenter', () => {
             const r = rows[Number(hit.dataset.hidx)];
             if (!r) return;
-            infoEl.textContent = r.runDate + ' ET · Savings ' + fedFmtPct2(r.baseDailyRateBps) + ' · 1D ' + fedFmtPct2(r.bond1dRateBps) + ' · 3D ' + fedFmtPct2(r.bond3dRateBps) + ' · 7D ' + fedFmtPct2(r.bond7dRateBps) + ' · 30D ' + fedFmtPct2(r.bond30dRateBps);
+            infoEl.textContent = r.runDate + ' EST · Savings ' + fedFmtPct2(r.baseDailyRateBps) + ' · 1D ' + fedFmtPct2(r.bond1dRateBps) + ' · 3D ' + fedFmtPct2(r.bond3dRateBps) + ' · 7D ' + fedFmtPct2(r.bond7dRateBps) + ' · 30D ' + fedFmtPct2(r.bond30dRateBps);
           });
         });
+      }
+    }
+
+    function fmtCompactCc(val) {
+      const n = Number(val || 0);
+      if (n >= 1e9) return '¢' + (n / 1e9).toFixed(2) + 'B';
+      if (n >= 1e6) return '¢' + (n / 1e6).toFixed(2) + 'M';
+      if (n >= 1e3) return '¢' + (n / 1e3).toFixed(1) + 'K';
+      return '¢' + n.toFixed(0);
+    }
+
+    function renderEconomyComponentsChart(econ) {
+      const svg = document.getElementById('economyComponentsChartSvg');
+      const legendGrid = document.getElementById('econLegendGrid');
+      if (!svg) return;
+      const rows = Array.isArray(econ?.history) ? econ.history : [];
+      if (rows.length === 0) {
+        svg.innerHTML = '<text x="410" y="120" text-anchor="middle" fill="#666f7d" font-size="12" font-family="JetBrains Mono,monospace">Economy telemetry syncing from Clod Ledger...</text>';
+        if (legendGrid) legendGrid.innerHTML = '';
+        return;
+      }
+
+      const mode = state.fed?.econComp || 'all';
+      const seriesDefs = [
+        { key: 'treasury', label: 'Treasury', color: '#d4a843' },
+        { key: 'minerBank', label: 'Miner', color: '#38bdf8' },
+        { key: 'goonbank', label: 'GoonBank', color: '#22c55e' },
+        { key: 'clodstreet', label: 'ClodStreet', color: '#a78bfa' },
+        { key: 'playerWallets', label: 'Players', color: '#f472b6' },
+        { key: 'gameBanks', label: 'Game Banks', color: '#fb923c' },
+        { key: 'tax', label: 'Tax', color: '#94a3b8' },
+      ];
+
+      // Fixed Y-axis across ALL 7 components so clicking individual tabs never rescales Y
+      let maxVal = 1_000_000;
+      for (const s of seriesDefs) {
+        for (const r of rows) {
+          const v = Number(r[s.key] ?? 0);
+          if (v > maxVal) maxVal = v;
+        }
+      }
+      maxVal = maxVal * 1.08;
+
+      const W = 820;
+      const H = 240;
+      const padL = 64;
+      const padR = 24;
+      const padT = 18;
+      const padB = 30;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const xFor = (i) => rows.length <= 1 ? padL + plotW / 2 : padL + (i / (rows.length - 1)) * plotW;
+      const yFor = (v) => padT + plotH - (Math.max(0, v) / maxVal) * plotH;
+
+      const grid = [];
+      for (let i = 0; i <= 4; i++) {
+        const v = (maxVal * i) / 4;
+        const y = yFor(v);
+        grid.push(
+          '<line x1="' + padL + '" y1="' + y.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + y.toFixed(1) + '" stroke="rgba(255,255,255,0.06)" stroke-dasharray="3,4" />' +
+          '<text x="' + (padL - 8) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end" fill="#666f7d" font-size="10.5" font-family="JetBrains Mono,monospace">' + esc(fmtCompactCc(v)) + '</text>'
+        );
+      }
+
+      const xLabels = [];
+      const firstLbl = rows[0]?.estLabel || '';
+      const lastLbl = rows[rows.length - 1]?.estLabel || '';
+      if (firstLbl) xLabels.push('<text x="' + padL + '" y="' + (H - 8) + '" text-anchor="start" fill="#666f7d" font-size="10.5" font-family="JetBrains Mono,monospace">' + esc(firstLbl) + '</text>');
+      if (rows.length > 2) {
+        const mid = rows[Math.floor(rows.length / 2)];
+        xLabels.push('<text x="' + (padL + plotW / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" fill="#666f7d" font-size="10.5" font-family="JetBrains Mono,monospace">' + esc(mid.estLabel || '') + '</text>');
+      }
+      if (lastLbl && lastLbl !== firstLbl) xLabels.push('<text x="' + (W - padR) + '" y="' + (H - 8) + '" text-anchor="end" fill="#666f7d" font-size="10.5" font-family="JetBrains Mono,monospace">' + esc(lastLbl) + '</text>');
+
+      const orderedSeries = mode === 'all'
+        ? seriesDefs
+        : seriesDefs.filter((s) => s.key !== mode).concat(seriesDefs.filter((s) => s.key === mode));
+
+      const paths = orderedSeries.map((s) => {
+        const isSelected = mode === 'all' || s.key === mode;
+        const lineOpacity = isSelected ? (mode === 'all' ? '0.95' : '1') : '0.20';
+        const strokeW = isSelected ? (mode === 'all' ? '2' : '2.6') : '1.3';
+        const dotR = isSelected ? (mode === 'all' ? '3.5' : '4.5') : '2.5';
+        if (rows.length === 1) {
+          return '<circle cx="' + xFor(0).toFixed(1) + '" cy="' + yFor(Number(rows[0][s.key] ?? 0)).toFixed(1) + '" r="' + dotR + '" fill="' + s.color + '" opacity="' + lineOpacity + '" />';
+        }
+        const d = rows.map((r, i) => (i === 0 ? 'M' : 'L') + xFor(i).toFixed(1) + ',' + yFor(Number(r[s.key] ?? 0)).toFixed(1)).join(' ');
+        const lastX = xFor(rows.length - 1);
+        const lastY = yFor(Number(rows[rows.length - 1][s.key] ?? 0));
+        return '<path d="' + d + '" fill="none" stroke="' + s.color + '" stroke-width="' + strokeW + '" opacity="' + lineOpacity + '" />' +
+          '<circle cx="' + lastX.toFixed(1) + '" cy="' + lastY.toFixed(1) + '" r="' + dotR + '" fill="' + s.color + '" opacity="' + lineOpacity + '" />';
+      }).join('');
+
+      const hitCols = rows.map((r, i) => {
+        const colW = rows.length <= 1 ? plotW : plotW / rows.length;
+        const cx = xFor(i) - colW / 2;
+        return '<rect x="' + Math.max(padL, cx).toFixed(1) + '" y="' + padT + '" width="' + Math.max(8, colW).toFixed(1) + '" height="' + plotH + '" fill="transparent" class="econ-hist-hit" data-eidx="' + i + '" />';
+      }).join('');
+
+      svg.innerHTML = grid.join('') + xLabels.join('') + paths + hitCols;
+
+      const infoEl = document.getElementById('econHoverInfo');
+      if (infoEl) {
+        svg.querySelectorAll('.econ-hist-hit').forEach((hit) => {
+          hit.addEventListener('mouseenter', () => {
+            const r = rows[Number(hit.dataset.eidx)];
+            if (!r) return;
+            infoEl.textContent = (r.estLabel || '') + ' · Treasury ' + fmtCompactCc(r.treasury) + ' · Miner ' + fmtCompactCc(r.minerBank) + ' · GoonBank ' + fmtCompactCc(r.goonbank) + ' · ClodStreet ' + fmtCompactCc(r.clodstreet) + ' · Players ' + fmtCompactCc(r.playerWallets) + ' · Games ' + fmtCompactCc(r.gameBanks) + ' · Tax ' + fmtCompactCc(r.tax);
+          });
+        });
+      }
+
+      if (legendGrid && econ.current) {
+        const total = Math.max(1, Number(econ.totalSupply || econ.current.totalSupply || 1_000_000_000));
+        const gamesSub = Array.isArray(econ.gameBanksBreakdown) && econ.gameBanksBreakdown.length > 0
+          ? econ.gameBanksBreakdown.map((g) => g.name + ': ' + fmtCompactCc(g.balance)).join(' · ')
+          : 'Dynamic ledger game/service banks';
+        legendGrid.innerHTML = seriesDefs.map((s) => {
+          const val = Number(econ.current[s.key] ?? 0);
+          const pct = ((val / total) * 100).toFixed(1);
+          const sub = s.key === 'gameBanks' ? gamesSub : pct + '% of supply';
+          return '<div class="stat-tile">' +
+            '<div class="label"><span style="color:' + s.color + ';">●</span> ' + esc(s.label) + '</div>' +
+            '<div class="value mono">' + esc(fmtCompactCc(val)) + '</div>' +
+            '<div class="sub mono muted" style="font-size:11px;">' + esc(sub) + '</div>' +
+          '</div>';
+        }).join('');
       }
     }
 
@@ -422,7 +594,7 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       const deltaBps = Number(data.projectedDeltaBps || 0);
 
       const dateEl = document.getElementById('fedDecisionDate');
-      if (dateEl) dateEl.textContent = 'Policy Date: ' + cur.runDate + ' ET';
+      if (dateEl) dateEl.textContent = 'Policy Date: ' + cur.runDate + ' EST';
 
       const curRateEl = document.getElementById('fedCurrentRate');
       if (curRateEl) curRateEl.textContent = fedFmtPct2(cur.baseDailyRateBps) + ' / day';
@@ -453,6 +625,7 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       const histBody = document.getElementById('fedHistoryBody');
       const history = Array.isArray(data.history) ? data.history : [];
       renderFedHistoryChart(history);
+      renderEconomyComponentsChart(data.economy || null);
       if (histBody) {
         if (history.length === 0) {
           histBody.innerHTML = '<tr><td colspan="8" class="empty">No policy history yet.</td></tr>';
@@ -606,5 +779,18 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       });
       if (state.fed?.data?.history) {
         renderFedHistoryChart(state.fed.data.history);
+      }
+    });
+
+    document.getElementById('econCompTabs')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-comp]');
+      if (!btn) return;
+      const comp = btn.dataset.comp || 'all';
+      state.fed.econComp = comp;
+      document.querySelectorAll('#econCompTabs .tab').forEach((b) => {
+        b.classList.toggle('active', b.dataset.comp === comp);
+      });
+      if (state.fed?.data?.economy) {
+        renderEconomyComponentsChart(state.fed.data.economy);
       }
     });`;

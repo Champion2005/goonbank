@@ -10,7 +10,7 @@ import {
   setGoonPayFavorite,
 } from '../src/goonpay.js';
 import { computeGoonWorth } from '../src/goonworth.js';
-import { computeMacroSnapshot } from '../src/macro.js';
+import { classifyEconomyWallet, computeEconomyTelemetry, computeMacroSnapshot } from '../src/macro.js';
 import { computeFedDecision } from '../src/fed.js';
 import { evaluateBondMarkToMarket, getBondEarlyExitSpreadBps } from '../src/bonds.js';
 import { computeEffectiveUncollateralizedCap } from '../src/credit.js';
@@ -2461,6 +2461,9 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(!html.includes('GoonBond'));
     assert.ok(html.includes('id="fedCurveSvg"'));
     assert.ok(html.includes('id="fedHistoryChartSvg"'));
+    assert.ok(html.includes('id="economyComponentsChartSvg"'));
+    assert.ok(html.includes('id="econCompTabs"'));
+    assert.ok(html.includes('EST (UTC-5)'));
     assert.ok(!html.includes('id="fedStanceTag"'));
     assert.ok(!html.includes('id="fedCurveTag"'));
     assert.ok(!html.includes('id="macroRegimeTag"'));
@@ -3256,5 +3259,51 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     } finally {
       db.close();
     }
+  });
+
+  it('classifies ledger wallets dynamically and reconstructs EST economy component history', () => {
+    assert.equal(classifyEconomyWallet({ name: 'god_wallet_do_not_use', owner: 'clod' }), null);
+    assert.equal(classifyEconomyWallet({ name: 'treasury', owner: 'clod' }), 'treasury');
+    assert.equal(classifyEconomyWallet({ name: 'miner', owner: 'clod' }), 'minerBank');
+    assert.equal(classifyEconomyWallet({ name: 'goonbank', owner: 'Champion' }), 'goonbank');
+    assert.equal(classifyEconomyWallet({ name: 'clodstreet', owner: 'Champion' }), 'clodstreet');
+    assert.equal(classifyEconomyWallet({ name: 'wallet', owner: 'alice' }), 'playerWallets');
+    assert.equal(classifyEconomyWallet({ name: 'tax', owner: 'clod' }), 'tax');
+    assert.equal(classifyEconomyWallet({ name: 'dungeon', owner: 'clod' }), 'gameBanks');
+    assert.equal(classifyEconomyWallet({ name: 'casino', owner: 'clod' }), 'gameBanks');
+
+    const now = new Date('2026-12-11T22:00:00.000Z'); // 17:00 EST
+    const econ = computeEconomyTelemetry({
+      wallets: [
+        { name: 'god_wallet_do_not_use', owner: 'clod', balance: -999_999_999 },
+        { name: 'treasury', owner: 'clod', balance: 400_000_000 },
+        { name: 'miner', owner: 'clod', balance: 300_000_000 },
+        { name: 'goonbank', owner: 'Champion', balance: 150_000_000 },
+        { name: 'clodstreet', owner: 'Champion', balance: 50_000_000 },
+        { name: 'wallet', owner: 'alice', balance: 60_000_000 },
+        { name: 'dungeon', owner: 'clod', balance: 20_000_000 },
+        { name: 'casino', owner: 'clod', balance: 15_000_000 },
+        { name: 'tax', owner: 'clod', balance: 5_000_000 },
+      ],
+      entries: [
+        {
+          id: 1,
+          ts: new Date(now.getTime() - 2 * 3600 * 1000).toISOString(),
+          from: { name: 'miner', owner: 'clod' },
+          to: { name: 'wallet', owner: 'alice' },
+          amount: 10_000_000,
+        },
+      ],
+      bankWalletName: 'goonbank',
+      now,
+    });
+
+    assert.equal(econ.totalSupply, 1_000_000_000);
+    assert.equal(econ.current.gameBanks, 35_000_000);
+    assert.deepEqual(econ.gameBanksBreakdown.map((g) => g.name), ['dungeon', 'casino']);
+    assert.ok(econ.history.length >= 2);
+    assert.ok(econ.current.estLabel.endsWith('EST'));
+    assert.equal(econ.history[0]!.minerBank, 300_000_000);
+    assert.equal(econ.history[0]!.playerWallets, 60_000_000);
   });
 });

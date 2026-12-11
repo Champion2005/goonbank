@@ -6,7 +6,7 @@ import {
   type ClodClientLike,
 } from '../clod.js';
 import type { GoonBankDB, PersistedVaultSnapshot } from '../db.js';
-import { computeMacroSnapshot } from '../macro.js';
+import { computeEconomyTelemetry, computeMacroSnapshot } from '../macro.js';
 import type { AuthCrypto } from '../web/auth.js';
 import type { PollerHandle, WorkerStatus } from './deposits.js';
 
@@ -95,6 +95,18 @@ export async function syncVaultSnapshotOnce(deps: {
       now,
     });
     db.saveMacroSnapshot(macro);
+    const econ = computeEconomyTelemetry({
+      wallets,
+      entries,
+      bankWalletName: config.bankWalletName,
+      now,
+    });
+    db.upsertEconomySnapshots(econ.history, econ.gameBanksBreakdown);
+    const persistedHistory = db.getEconomySnapshotHistory(120);
+    db.saveEconomyTelemetry({
+      ...econ,
+      history: persistedHistory.length > 0 ? persistedHistory : econ.history,
+    });
     const poolMetrics = db.getLoanPoolMetrics(snapshot.vaultBalance, 0.75, now);
     const liab = db.getTotalLiabilities(now);
     const reserveRatio =

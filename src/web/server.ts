@@ -1109,6 +1109,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             myBalance,
             myCrossCollateral,
             myGoonScore,
+            economy: db.getEconomyTelemetry(),
           },
           isHead,
         );

@@ -240,10 +240,15 @@ ${GUIDE_PAGE_HTML}
       });
     };
 
+    const EST_OFFSET_MS = 5 * 60 * 60 * 1000;
+    const toEstIso = (msOrIso) => {
+      const ms = typeof msOrIso === 'number' ? msOrIso : new Date(msOrIso).getTime();
+      return Number.isNaN(ms) ? null : new Date(ms - EST_OFFSET_MS).toISOString();
+    };
     const fmtUtc = (iso) => {
       if (!iso) return '—';
-      const d = new Date(iso);
-      return Number.isNaN(d.getTime()) ? esc(iso) : d.toISOString().replace('T', ' ').slice(0, 16) + 'Z';
+      const estIso = toEstIso(iso);
+      return !estIso ? esc(iso) : estIso.replace('T', ' ').slice(0, 16) + ' EST';
     };
 
     function fmtDuration(ms) {

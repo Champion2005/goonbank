@@ -71,6 +71,21 @@ function round1(value: number): number {
   return rounded === 0 ? 0 : rounded;
 }
 
+const EST_OFFSET_MS = 5 * 60 * 60 * 1000;
+
+function toEstDateKey(ms: number): string {
+  return new Date(ms - EST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+function toEstHourKey(ms: number): string {
+  return new Date(ms - EST_OFFSET_MS).toISOString().slice(0, 13) + ':00';
+}
+
+function toEstLabel(ms: number, includeTime = true): string {
+  const iso = new Date(ms - EST_OFFSET_MS).toISOString();
+  return includeTime ? `${iso.slice(5, 10)} ${iso.slice(11, 16)} EST` : `${iso.slice(5, 10)} EST`;
+}
+
 function parseTimestampMs(input: string | number | Date | null | undefined): number | null {
   if (input === null || input === undefined) return null;
   if (input instanceof Date) {
@@ -161,11 +176,16 @@ export function computeMacroSnapshot(params: ComputeMacroSnapshotParams): MacroT
   const cutoff24hMs = nowMs - DAY_MS;
   const cutoff7dMs = nowMs - 7 * DAY_MS;
 
-  const todayUtcMidnightMs = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const estNowMs = nowMs - EST_OFFSET_MS;
+  const estTodayMidnightUtcMs = Date.UTC(
+    new Date(estNowMs).getUTCFullYear(),
+    new Date(estNowMs).getUTCMonth(),
+    new Date(estNowMs).getUTCDate(),
+  ) + EST_OFFSET_MS;
   const dailyBuckets: MacroDailyFlow[] = [];
   const dailyBucketMap = new Map<string, MacroDailyFlow>();
   for (let offset = 6; offset >= 0; offset -= 1) {
-    const dateKey = toUtcDateKey(todayUtcMidnightMs - offset * DAY_MS);
+    const dateKey = toEstDateKey(estTodayMidnightUtcMs - offset * DAY_MS);
     const bucket: MacroDailyFlow = {
       date: dateKey,
       outflow: 0,
@@ -243,7 +263,7 @@ export function computeMacroSnapshot(params: ComputeMacroSnapshotParams): MacroT
     }
 
     if (isTreasuryOutflow || isTreasuryInflow) {
-      const bucket = dailyBucketMap.get(toUtcDateKey(tsMs));
+      const bucket = dailyBucketMap.get(toEstDateKey(tsMs));
       if (bucket) {
         if (isTreasuryOutflow) {
           bucket.outflow += amount;
@@ -348,5 +368,203 @@ export function computeMacroSnapshot(params: ComputeMacroSnapshotParams): MacroT
     regime,
     gaugePosition,
     dailyFlows,
+  };
+}
+
+export type EconomyComponentKey =
+  | 'treasury'
+  | 'minerBank'
+  | 'goonbank'
+  | 'clodstreet'
+  | 'playerWallets'
+  | 'gameBanks'
+  | 'tax';
+
+export interface EconomySnapshotPoint {
+  bucketKey: string;
+  tsIso: string;
+  estLabel: string;
+  treasury: number;
+  minerBank: number;
+  goonbank: number;
+  clodstreet: number;
+  playerWallets: number;
+  gameBanks: number;
+  tax: number;
+  totalSupply: number;
+}
+
+export interface EconomyTelemetry {
+  syncedAt: string;
+  totalSupply: number;
+  current: EconomySnapshotPoint;
+  gameBanksBreakdown: Array<{ name: string; balance: number }>;
+  history: EconomySnapshotPoint[];
+}
+
+export function classifyEconomyWallet(
+  wallet: { name: string; owner: string; balance?: number },
+  bankWalletName = 'goonbank',
+): EconomyComponentKey | null {
+  const nameLower = (wallet.name ?? '').trim().toLowerCase();
+  if (!nameLower || nameLower.includes('god_wallet')) return null;
+  if (nameLower === 'treasury') return 'treasury';
+  if (nameLower === 'miner' || nameLower.includes('miner')) return 'minerBank';
+  if (nameLower === bankWalletName.toLowerCase() || nameLower === 'goonbank') return 'goonbank';
+  if (nameLower === 'clodstreet') return 'clodstreet';
+  if (nameLower === 'tax') return 'tax';
+  if (nameLower === 'wallet') return 'playerWallets';
+  return 'gameBanks';
+}
+
+function walletKey(owner: string, name: string): string {
+  return `${owner.trim().toLowerCase()}:${name.trim().toLowerCase()}`;
+}
+
+export function computeEconomyTelemetry(params: {
+  wallets: ClodWallet[];
+  entries: ClodEntry[];
+  bankWalletName?: string;
+  now?: Date;
+}): EconomyTelemetry {
+  const now = params.now ?? new Date();
+  const nowMs = now.getTime();
+  const bankWalletName = (params.bankWalletName ?? 'goonbank').trim().toLowerCase();
+
+  const balMap = new Map<string, number>();
+  const metaMap = new Map<string, { name: string; owner: string; cat: EconomyComponentKey }>();
+  const gameBanksMap = new Map<string, number>();
+
+  for (const w of params.wallets) {
+    const cat = classifyEconomyWallet(w, bankWalletName);
+    if (!cat) continue;
+    const bal = Math.max(0, Number.isFinite(w.balance) ? w.balance : 0);
+    const key = walletKey(w.owner, w.name);
+    balMap.set(key, bal);
+    metaMap.set(key, { name: w.name, owner: w.owner, cat });
+    if (cat === 'gameBanks') {
+      const label = w.name.trim().toLowerCase();
+      gameBanksMap.set(label, round2((gameBanksMap.get(label) ?? 0) + bal));
+    }
+  }
+
+  const summarize = (bucketKey: string, tsMs: number, includeTime: boolean): EconomySnapshotPoint => {
+    const totals: Record<EconomyComponentKey, number> = {
+      treasury: 0,
+      minerBank: 0,
+      goonbank: 0,
+      clodstreet: 0,
+      playerWallets: 0,
+      gameBanks: 0,
+      tax: 0,
+    };
+    for (const [key, bal] of balMap.entries()) {
+      const meta = metaMap.get(key);
+      if (!meta) continue;
+      totals[meta.cat] += Math.max(0, bal);
+    }
+    const treasury = round2(totals.treasury);
+    const minerBank = round2(totals.minerBank);
+    const goonbank = round2(totals.goonbank);
+    const clodstreet = round2(totals.clodstreet);
+    const playerWallets = round2(totals.playerWallets);
+    const gameBanks = round2(totals.gameBanks);
+    const tax = round2(totals.tax);
+    return {
+      bucketKey,
+      tsIso: new Date(tsMs).toISOString(),
+      estLabel: toEstLabel(tsMs, includeTime),
+      treasury,
+      minerBank,
+      goonbank,
+      clodstreet,
+      playerWallets,
+      gameBanks,
+      tax,
+      totalSupply: round2(treasury + minerBank + goonbank + clodstreet + playerWallets + gameBanks + tax),
+    };
+  };
+
+  const current = summarize(toEstHourKey(nowMs), nowMs, true);
+  const gameBanksBreakdown = Array.from(gameBanksMap.entries())
+    .map(([name, balance]) => ({ name, balance }))
+    .sort((a, b) => b.balance - a.balance);
+
+  // Parse and sort entries descending by timestamp so we can replay backward cleanly
+  const parsedEntries: Array<{ tsMs: number; fromKey: string; toKey: string; fromName: string; fromOwner: string; toName: string; toOwner: string; amount: number }> = [];
+  for (const e of params.entries) {
+    const tsMs = parseTimestampMs(e.ts);
+    if (tsMs === null || tsMs > nowMs + FUTURE_SKEW_MS) continue;
+    const amount = Number(e.amount);
+    if (!Number.isFinite(amount) || amount <= 0) continue;
+    const from = normalizeWalletRef(e.from);
+    const to = normalizeWalletRef(e.to);
+    if (!from.owner || !from.name || !to.owner || !to.name) continue;
+    parsedEntries.push({
+      tsMs,
+      fromKey: walletKey(from.owner, from.name),
+      toKey: walletKey(to.owner, to.name),
+      fromName: from.name,
+      fromOwner: from.owner,
+      toName: to.name,
+      toOwner: to.owner,
+      amount,
+    });
+  }
+  parsedEntries.sort((a, b) => b.tsMs - a.tsMs);
+
+  const history: EconomySnapshotPoint[] = [current];
+  if (parsedEntries.length > 0) {
+    const oldestMs = parsedEntries[parsedEntries.length - 1]!.tsMs;
+    const spanMs = Math.max(60 * 60 * 1000, nowMs - oldestMs);
+    const bucketMs =
+      spanMs <= 72 * 60 * 60 * 1000
+        ? 60 * 60 * 1000
+        : spanMs <= 12 * DAY_MS
+          ? 4 * 60 * 60 * 1000
+          : DAY_MS;
+    const includeTime = bucketMs < DAY_MS;
+    const maxBuckets = 60;
+    let entryIdx = 0;
+
+    for (let step = 1; step <= maxBuckets; step += 1) {
+      const targetMs = nowMs - step * bucketMs;
+      while (entryIdx < parsedEntries.length && parsedEntries[entryIdx]!.tsMs > targetMs) {
+        const ev = parsedEntries[entryIdx]!;
+        entryIdx += 1;
+        if (!metaMap.has(ev.fromKey)) {
+          const cat = classifyEconomyWallet({ name: ev.fromName, owner: ev.fromOwner }, bankWalletName);
+          if (cat) {
+            metaMap.set(ev.fromKey, { name: ev.fromName, owner: ev.fromOwner, cat });
+            balMap.set(ev.fromKey, 0);
+          }
+        }
+        if (!metaMap.has(ev.toKey)) {
+          const cat = classifyEconomyWallet({ name: ev.toName, owner: ev.toOwner }, bankWalletName);
+          if (cat) {
+            metaMap.set(ev.toKey, { name: ev.toName, owner: ev.toOwner, cat });
+            balMap.set(ev.toKey, 0);
+          }
+        }
+        if (metaMap.has(ev.fromKey)) {
+          balMap.set(ev.fromKey, Math.max(0, (balMap.get(ev.fromKey) ?? 0) + ev.amount));
+        }
+        if (metaMap.has(ev.toKey)) {
+          balMap.set(ev.toKey, Math.max(0, (balMap.get(ev.toKey) ?? 0) - ev.amount));
+        }
+      }
+      const bKey = includeTime ? toEstHourKey(targetMs) : toEstDateKey(targetMs);
+      history.push(summarize(bKey, targetMs, includeTime));
+      if (targetMs <= oldestMs) break;
+    }
+    history.reverse();
+  }
+
+  return {
+    syncedAt: now.toISOString(),
+    totalSupply: current.totalSupply,
+    current,
+    gameBanksBreakdown,
+    history,
   };
 }

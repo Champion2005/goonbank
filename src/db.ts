@@ -732,6 +732,21 @@ export class GoonBankDB {
 
       CREATE INDEX IF NOT EXISTS idx_macro_samples_time
         ON macro_samples (captured_at DESC);
+
+      CREATE TABLE IF NOT EXISTS economy_snapshots (
+        bucket_key TEXT PRIMARY KEY,
+        ts_iso TEXT NOT NULL,
+        est_label TEXT NOT NULL,
+        treasury REAL NOT NULL,
+        miner_bank REAL NOT NULL,
+        goonbank REAL NOT NULL,
+        clodstreet REAL NOT NULL,
+        player_wallets REAL NOT NULL,
+        game_banks REAL NOT NULL,
+        tax REAL NOT NULL,
+        total_supply REAL NOT NULL,
+        game_banks_json TEXT NOT NULL
+      );
     `);
 
     initGoonPayTables(this.sqlite);
@@ -946,6 +961,125 @@ export class GoonBankDB {
 
   public saveMacroSnapshot(snapshot: unknown): void {
     this.setMeta('macro_telemetry_snapshot', JSON.stringify(snapshot));
+  }
+
+  public saveEconomyTelemetry(telemetry: unknown): void {
+    this.setMeta('economy_telemetry_snapshot', JSON.stringify(telemetry));
+  }
+
+  public getEconomyTelemetry(): unknown | null {
+    const raw = this.getMeta('economy_telemetry_snapshot');
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  public upsertEconomySnapshots(
+    points: Array<{
+      bucketKey: string;
+      tsIso: string;
+      estLabel: string;
+      treasury: number;
+      minerBank: number;
+      goonbank: number;
+      clodstreet: number;
+      playerWallets: number;
+      gameBanks: number;
+      tax: number;
+      totalSupply: number;
+    }>,
+    gameBanksBreakdown: Array<{ name: string; balance: number }>,
+  ): void {
+    if (points.length === 0) return;
+    const banksJson = JSON.stringify(gameBanksBreakdown);
+    const stmt = this.sqlite.prepare(
+      `INSERT INTO economy_snapshots (
+         bucket_key, ts_iso, est_label, treasury, miner_bank, goonbank, clodstreet,
+         player_wallets, game_banks, tax, total_supply, game_banks_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(bucket_key) DO UPDATE SET
+         ts_iso = excluded.ts_iso,
+         est_label = excluded.est_label,
+         treasury = excluded.treasury,
+         miner_bank = excluded.miner_bank,
+         goonbank = excluded.goonbank,
+         clodstreet = excluded.clodstreet,
+         player_wallets = excluded.player_wallets,
+         game_banks = excluded.game_banks,
+         tax = excluded.tax,
+         total_supply = excluded.total_supply,
+         game_banks_json = excluded.game_banks_json`,
+    );
+    this.transaction(() => {
+      for (const p of points) {
+        stmt.run(
+          p.bucketKey,
+          p.tsIso,
+          p.estLabel,
+          p.treasury,
+          p.minerBank,
+          p.goonbank,
+          p.clodstreet,
+          p.playerWallets,
+          p.gameBanks,
+          p.tax,
+          p.totalSupply,
+          banksJson,
+        );
+      }
+    });
+  }
+
+  public getEconomySnapshotHistory(limit = 120): Array<{
+    bucketKey: string;
+    tsIso: string;
+    estLabel: string;
+    treasury: number;
+    minerBank: number;
+    goonbank: number;
+    clodstreet: number;
+    playerWallets: number;
+    gameBanks: number;
+    tax: number;
+    totalSupply: number;
+  }> {
+    const rows = this.sqlite
+      .prepare(
+        `SELECT bucket_key, ts_iso, est_label, treasury, miner_bank, goonbank, clodstreet,
+                player_wallets, game_banks, tax, total_supply
+         FROM economy_snapshots
+         ORDER BY ts_iso DESC
+         LIMIT ?`,
+      )
+      .all(limit) as Array<{
+      bucket_key: string;
+      ts_iso: string;
+      est_label: string;
+      treasury: number;
+      miner_bank: number;
+      goonbank: number;
+      clodstreet: number;
+      player_wallets: number;
+      game_banks: number;
+      tax: number;
+      total_supply: number;
+    }>;
+    return rows.reverse().map((r) => ({
+      bucketKey: r.bucket_key,
+      tsIso: r.ts_iso,
+      estLabel: r.est_label,
+      treasury: Number(r.treasury),
+      minerBank: Number(r.miner_bank),
+      goonbank: Number(r.goonbank),
+      clodstreet: Number(r.clodstreet),
+      playerWallets: Number(r.player_wallets),
+      gameBanks: Number(r.game_banks),
+      tax: Number(r.tax),
+      totalSupply: Number(r.total_supply),
+    }));
   }
 
   public recordMacroSample(params: {
