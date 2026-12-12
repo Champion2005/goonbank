@@ -8,7 +8,7 @@ const HOUR_MS = 60 * 60 * 1000;
 export const GOONSCORE_TIMEZONE = 'America/New_York';
 export const GOONSCORE_ON_TIME_BONUS = 50;
 export const GOONSCORE_HOURLY_HOLD_BONUS = 10;
-export const GOONSCORE_INTEREST_PER_POINT = 250;
+export const GOONSCORE_INTEREST_PER_POINT = 10000;
 export const GOONSCORE_MAX_POINTS_PER_LOAN = 125;
 export const GOONSCORE_MAX_POINTS_PER_DAY = 125;
 /** @deprecated Use GOONSCORE_MAX_POINTS_PER_DAY (resets daily at 12:00 AM America/New_York). */
@@ -480,17 +480,20 @@ export function previewLoanRepaymentGoonScore(params: {
     ? 0
     : Math.max(1000, GOONSCORE_MIN_HOLD_MS - holdMs + 1000);
 
+  // MANUAL FIX: the base 50 score for holding a loan >4 hours should be given always, and the 10/hr on top is capped by interest
+  // under the new math, basePoints+Math.min(extraHours * GOONSCORE_HOURLY_HOLD_BONUS, interestCapPoints * extraHours),
+  // this calculates the base 50 points + the max 10 points / hr or interest cap points (1 point for every 10000 in interest charged) / hr, meaning 100k in interest is all it takes to get to 10
   const extraHours = isHoldEligible
     ? Math.max(0, Math.floor((holdMs - GOONSCORE_MIN_HOLD_MS) / HOUR_MS))
     : 0;
-  const timePoints = isHoldEligible
-    ? GOONSCORE_ON_TIME_BONUS + extraHours * GOONSCORE_HOURLY_HOLD_BONUS
+  const basePoints = isHoldEligible
+    ? GOONSCORE_ON_TIME_BONUS
     : 0;
   const interestCapPoints = Math.floor(totalInterestIfPaidNow / GOONSCORE_INTEREST_PER_POINT);
   const rawLoanPoints =
     isDefaulted || !isHoldEligible
       ? 0
-      : Math.min(timePoints, interestCapPoints, GOONSCORE_MAX_POINTS_PER_LOAN);
+      : Math.min(basePoints+Math.min(extraHours * GOONSCORE_HOURLY_HOLD_BONUS, interestCapPoints * extraHours), GOONSCORE_MAX_POINTS_PER_LOAN);
 
   const simulatedLoans = loans.map((l, idx) => {
     if (idx !== openIdx) return l;
@@ -532,7 +535,7 @@ export function previewLoanRepaymentGoonScore(params: {
     scoreDelta,
     tierUpgraded: projectedProfile.tier.id !== currentProfile.tier.id && scoreDelta > 0,
     rawLoanPoints,
-    timePoints,
+    timePoints: basePoints,
     interestCapPoints,
     totalInterestIfPaidNow,
     holdMs,

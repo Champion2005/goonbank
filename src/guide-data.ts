@@ -208,7 +208,7 @@ export function buildGoonBankGuidePayload(params: {
         { label: 'Daily Earning Cap', value: `+${GOONSCORE_MAX_POINTS_PER_DAY} pts / day (resets 12:00 AM ET)` },
         {
           label: 'Loan Repayment Earn',
-          value: `+${GOONSCORE_ON_TIME_BONUS} + ${GOONSCORE_HOURLY_HOLD_BONUS}/hr past 4h (cap: 1 pt / ${GOONSCORE_INTEREST_PER_POINT} interest)`,
+          value: `+${GOONSCORE_ON_TIME_BONUS} + up to ${GOONSCORE_HOURLY_HOLD_BONUS}/hr past 4h: the extra time bonus is capped at 1 pt / ${GOONSCORE_INTEREST_PER_POINT} interest charged on your loan)`,
         },
         {
           label: 'Bond Maturity Earn',
@@ -225,7 +225,7 @@ export function buildGoonBankGuidePayload(params: {
         `Penalties: Loan default (-${GOONSCORE_DEFAULT_PENALTY}), ClodStreet margin liquidation (-${GOONSCORE_LIQUIDATION_PENALTY}), and Cross-Collateral liquidation seizure (-${GOONSCORE_CROSS_COLLATERAL_SEIZURE_PENALTY}).`,
       ],
       edgeCases: [
-        `Loan repayment earn formula: full on-time payoff held >4h earns +${GOONSCORE_ON_TIME_BONUS} + ${GOONSCORE_HOURLY_HOLD_BONUS} per full hour past 4h, capped at 1 pt per ${GOONSCORE_INTEREST_PER_POINT} CC interest paid and ${GOONSCORE_MAX_POINTS_PER_DAY} pts/day. Repaying a defaulted loan earns 0 pts.`,
+        `Loan repayment earn formula: full on-time payoff held >4h earns +${GOONSCORE_ON_TIME_BONUS} + ${GOONSCORE_HOURLY_HOLD_BONUS} per full hour past 4h, with the extra time bonus capped at 1 pt per ${GOONSCORE_INTEREST_PER_POINT} CC interest paid and ${GOONSCORE_MAX_POINTS_PER_DAY} pts/day. Repaying a defaulted loan earns 0 pts.`,
         `Bond maturity earn formula: matured 3d/7d/30d GoonBank Bonds (>=1,000 principal and >=50 yield) earn 1 pt per ${GOONSCORE_INTEREST_PER_POINT} CC yield (min +1), capped at +10 (3d), +20 (7d), and +45 (30d). 1d bonds and early exits earn 0 pts.`,
         `Cross-Collateral clean close earn formula: positions held >4h without liquidation earn 1 pt per ${GOONSCORE_INTEREST_PER_POINT} CC fees+interest paid, capped at +${GOONSCORE_MAX_CLEAN_CC_CLOSE_POINTS} pts.`,
         `Multiple penalties stack in raw score before clamping to [${GOONSCORE_MIN}, ${GOONSCORE_MAX}].`,
