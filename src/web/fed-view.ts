@@ -192,7 +192,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
 
       <!-- Economy Supply Breakdown Over Time -->
       <section class="card">
-        <div class="section-head">
+        <div class="section-head" style="margin-bottom:20px;">
           <div>
             <h2 class="section-title">Economy Supply Breakdown</h2>
             <div class="mono muted" style="font-size:11.5px; margin-top:2px;">Total Supply: 1,000,000,000 ClodCoins · EST (UTC-5)</div>
