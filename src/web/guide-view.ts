@@ -188,7 +188,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
               <div class="doc-rule-list">
                 <div class="doc-rule-item">
                   <span>On-time full loan repayment <strong>&gt;4h</strong></span>
-                  <span class="mono pos">+50 + 10/hr</span>
+                  <span class="mono pos">+50 + up to 10/hr</span>
                 </div>
                 <div class="doc-rule-item">
                   <span>Matured <strong>3d / 7d / 30d Bonds</strong></span>
@@ -221,7 +221,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
           <div class="doc-details hidden">
             <div class="doc-details-head">Full Rules &amp; Edge Cases</div>
             <ul>
-              <li><strong>Loan Earn Cap:</strong> <span class="mono">+50</span> base plus <span class="mono">+10</span> per full hour past 4h, capped at <span class="mono">1 pt / 250</span> interest paid and <span class="mono">125 pts/day</span> (resets 12:00 AM ET). Repaying a defaulted loan earns <strong>0 pts</strong>.</li>
+              <li><strong>Loan Earn Cap:</strong> <span class="mono">+50</span> base (always awarded if held &gt;4h) plus up to <span class="mono">+10</span> per full hour past 4h, where the hourly bonus is capped at <span class="mono">1 pt/hr per 10,000</span> interest paid (<span class="mono">100,000</span> interest reaches the full <span class="mono">+10/hr</span>), up to <span class="mono">125 pts/loan</span> and <span class="mono">125 pts/day</span> (resets 12:00 AM ET). Repaying a defaulted loan earns <strong>0 pts</strong>.</li>
               <li><strong>Bond &amp; XC Earn Caps:</strong> Matured 3d/7d/30d GoonBank Bonds (<span class="mono">≥1,000</span> principal &amp; <span class="mono">≥50</span> yield) earn <span class="mono">1 pt / 250</span> yield (min +1), capped at <span class="mono">+10 / +20 / +45</span>; 1d bonds and early exits earn 0. Clean XC closes (&gt;4h hold) earn <span class="mono">1 pt / 250</span> fees+interest, max <span class="mono">+30</span>.</li>
               <li><strong>Penalty Stacking:</strong> Penalties stack in raw score before clamping to <span class="mono">300–900</span>.</li>
             </ul>

@@ -9,9 +9,11 @@ import {
   GOONSCORE_HOURLY_HOLD_BONUS,
   GOONSCORE_INTEREST_PER_POINT,
   GOONSCORE_LIQUIDATION_PENALTY,
+  GOONSCORE_LOAN_INTEREST_PER_HOURLY_POINT,
   GOONSCORE_MAX,
   GOONSCORE_MAX_CLEAN_CC_CLOSE_POINTS,
   GOONSCORE_MAX_POINTS_PER_DAY,
+  GOONSCORE_MAX_POINTS_PER_LOAN,
   GOONSCORE_MIN,
   GOONSCORE_ON_TIME_BONUS,
   LOAN_UTILIZATION_SURCHARGE_BPS_PER_PCT,
@@ -208,7 +210,7 @@ export function buildGoonBankGuidePayload(params: {
         { label: 'Daily Earning Cap', value: `+${GOONSCORE_MAX_POINTS_PER_DAY} pts / day (resets 12:00 AM ET)` },
         {
           label: 'Loan Repayment Earn',
-          value: `+${GOONSCORE_ON_TIME_BONUS} + up to ${GOONSCORE_HOURLY_HOLD_BONUS}/hr past 4h: the extra time bonus is capped at 1 pt / ${GOONSCORE_INTEREST_PER_POINT} interest charged on your loan)`,
+          value: `+${GOONSCORE_ON_TIME_BONUS} base (>4h) + up to +${GOONSCORE_HOURLY_HOLD_BONUS}/hr past 4h (hourly bonus: 1 pt/hr per ${GOONSCORE_LOAN_INTEREST_PER_HOURLY_POINT.toLocaleString('en-US')} interest paid; max ${GOONSCORE_MAX_POINTS_PER_LOAN}/loan)`,
         },
         {
           label: 'Bond Maturity Earn',
@@ -225,7 +227,7 @@ export function buildGoonBankGuidePayload(params: {
         `Penalties: Loan default (-${GOONSCORE_DEFAULT_PENALTY}), ClodStreet margin liquidation (-${GOONSCORE_LIQUIDATION_PENALTY}), and Cross-Collateral liquidation seizure (-${GOONSCORE_CROSS_COLLATERAL_SEIZURE_PENALTY}).`,
       ],
       edgeCases: [
-        `Loan repayment earn formula: full on-time payoff held >4h earns +${GOONSCORE_ON_TIME_BONUS} + ${GOONSCORE_HOURLY_HOLD_BONUS} per full hour past 4h, with the extra time bonus capped at 1 pt per ${GOONSCORE_INTEREST_PER_POINT} CC interest paid and ${GOONSCORE_MAX_POINTS_PER_DAY} pts/day. Repaying a defaulted loan earns 0 pts.`,
+        `Loan repayment earn formula: full on-time payoff held >4h always earns +${GOONSCORE_ON_TIME_BONUS} base, plus up to +${GOONSCORE_HOURLY_HOLD_BONUS} per full hour past 4h where the hourly rate is capped at 1 pt/hr per ${GOONSCORE_LOAN_INTEREST_PER_HOURLY_POINT.toLocaleString('en-US')} CC interest paid (${(GOONSCORE_HOURLY_HOLD_BONUS * GOONSCORE_LOAN_INTEREST_PER_HOURLY_POINT).toLocaleString('en-US')} CC interest reaches the full +${GOONSCORE_HOURLY_HOLD_BONUS}/hr cap), capped at ${GOONSCORE_MAX_POINTS_PER_LOAN} pts/loan and ${GOONSCORE_MAX_POINTS_PER_DAY} pts/day. Repaying a defaulted loan earns 0 pts.`,
         `Bond maturity earn formula: matured 3d/7d/30d GoonBank Bonds (>=1,000 principal and >=50 yield) earn 1 pt per ${GOONSCORE_INTEREST_PER_POINT} CC yield (min +1), capped at +10 (3d), +20 (7d), and +45 (30d). 1d bonds and early exits earn 0 pts.`,
         `Cross-Collateral clean close earn formula: positions held >4h without liquidation earn 1 pt per ${GOONSCORE_INTEREST_PER_POINT} CC fees+interest paid, capped at +${GOONSCORE_MAX_CLEAN_CC_CLOSE_POINTS} pts.`,
         `Multiple penalties stack in raw score before clamping to [${GOONSCORE_MIN}, ${GOONSCORE_MAX}].`,

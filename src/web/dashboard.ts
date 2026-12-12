@@ -530,9 +530,6 @@ ${GUIDE_PAGE_HTML}
       if (p.reasonCode === 'hold_too_short') {
         return 'Hold >4h required (' + fmtDuration(p.msUntilHoldEligible) + ' remaining until eligible).';
       }
-      if (p.reasonCode === 'interest_too_low') {
-        return 'Requires ≥250 total interest paid (currently ' + fmtNum(p.totalInterestIfPaidNow) + ').';
-      }
       if (p.reasonCode === 'daily_cap_reached') {
         return 'Daily limit reached (' + p.dailyCap.earnedToday + '/' + p.dailyCap.limit + ' pts today · resets 12:00 AM ET).';
       }

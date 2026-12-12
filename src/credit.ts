@@ -8,7 +8,8 @@ const HOUR_MS = 60 * 60 * 1000;
 export const GOONSCORE_TIMEZONE = 'America/New_York';
 export const GOONSCORE_ON_TIME_BONUS = 50;
 export const GOONSCORE_HOURLY_HOLD_BONUS = 10;
-export const GOONSCORE_INTEREST_PER_POINT = 10000;
+export const GOONSCORE_INTEREST_PER_POINT = 250;
+export const GOONSCORE_LOAN_INTEREST_PER_HOURLY_POINT = 10_000;
 export const GOONSCORE_MAX_POINTS_PER_LOAN = 125;
 export const GOONSCORE_MAX_POINTS_PER_DAY = 125;
 /** @deprecated Use GOONSCORE_MAX_POINTS_PER_DAY (resets daily at 12:00 AM America/New_York). */
@@ -268,6 +269,51 @@ export function computeBondMaturityCreditPoints(params: {
   return Math.min(termCap, Math.max(0, yieldCapped));
 }
 
+/**
+ * Computes GoonScore points for an on-time loan repayment.
+ * Holding >4h always awards the +50 base; each full hour past 4h earns up to +10/hr,
+ * with the hourly rate capped at 1 pt/hr per 10,000 interest paid (100k interest = full +10/hr),
+ * capped at 125 pts per loan.
+ */
+export function computeLoanRepaymentPoints(params: {
+  holdMs: number;
+  interestPaid: number;
+}): {
+  extraHours: number;
+  basePoints: number;
+  timePoints: number;
+  interestCapPoints: number;
+  rawLoanPoints: number;
+} {
+  const isHoldEligible = Number.isFinite(params.holdMs) && params.holdMs > GOONSCORE_MIN_HOLD_MS;
+  const interestCapPoints = Math.floor(
+    Math.max(0, params.interestPaid) / GOONSCORE_LOAN_INTEREST_PER_HOURLY_POINT,
+  );
+  if (!isHoldEligible) {
+    return {
+      extraHours: 0,
+      basePoints: 0,
+      timePoints: 0,
+      interestCapPoints,
+      rawLoanPoints: 0,
+    };
+  }
+  const extraHours = Math.max(0, Math.floor((params.holdMs - GOONSCORE_MIN_HOLD_MS) / HOUR_MS));
+  const basePoints = GOONSCORE_ON_TIME_BONUS;
+  const timePoints = basePoints + extraHours * GOONSCORE_HOURLY_HOLD_BONUS;
+  const rawLoanPoints = Math.min(
+    basePoints + Math.min(extraHours * GOONSCORE_HOURLY_HOLD_BONUS, interestCapPoints * extraHours),
+    GOONSCORE_MAX_POINTS_PER_LOAN,
+  );
+  return {
+    extraHours,
+    basePoints,
+    timePoints,
+    interestCapPoints,
+    rawLoanPoints,
+  };
+}
+
 export function computeGoonScore(
   loans: GoonScoreLoanInput[],
   baseLoanConfig: LoanConfig,
@@ -300,10 +346,10 @@ export function computeGoonScore(
       const holdMs = closedMs - disbursedMs;
       if (Number.isFinite(holdMs) && holdMs > GOONSCORE_MIN_HOLD_MS) {
         const interestPaid = Math.max(0, Number(loan.interestPaid ?? 0) || 0);
-        const extraHours = Math.max(0, Math.floor((holdMs - GOONSCORE_MIN_HOLD_MS) / HOUR_MS));
-        const timePoints = GOONSCORE_ON_TIME_BONUS + extraHours * GOONSCORE_HOURLY_HOLD_BONUS;
-        const interestCapPoints = Math.floor(interestPaid / GOONSCORE_INTEREST_PER_POINT);
-        const perLoanPoints = Math.min(timePoints, interestCapPoints, GOONSCORE_MAX_POINTS_PER_LOAN);
+        const { extraHours, rawLoanPoints: perLoanPoints } = computeLoanRepaymentPoints({
+          holdMs,
+          interestPaid,
+        });
         positiveCandidates.push({
           source: 'loan',
           closedMs,
@@ -440,8 +486,8 @@ export function computeGoonScore(
 
 /**
  * Computes the exact GoonScore impact of paying off the user's open loan in full right now,
- * applying every GoonScore rule (default check, >4h hold, 1 pt / 250 interest paid, 125/day midnight-ET cap,
- * and 300–900 bounds).
+ * applying every GoonScore rule (default check, >4h hold -> +50 base + up to +10/hr past 4h
+ * capped at 1 pt/hr per 10,000 interest paid, 125/loan & 125/day midnight-ET cap, and 300–900 bounds).
  */
 export function previewLoanRepaymentGoonScore(params: {
   loans: GoonScoreLoanInput[];
@@ -480,20 +526,13 @@ export function previewLoanRepaymentGoonScore(params: {
     ? 0
     : Math.max(1000, GOONSCORE_MIN_HOLD_MS - holdMs + 1000);
 
-  // MANUAL FIX: the base 50 score for holding a loan >4 hours should be given always, and the 10/hr on top is capped by interest
-  // under the new math, basePoints+Math.min(extraHours * GOONSCORE_HOURLY_HOLD_BONUS, interestCapPoints * extraHours),
-  // this calculates the base 50 points + the max 10 points / hr or interest cap points (1 point for every 10000 in interest charged) / hr, meaning 100k in interest is all it takes to get to 10
-  const extraHours = isHoldEligible
-    ? Math.max(0, Math.floor((holdMs - GOONSCORE_MIN_HOLD_MS) / HOUR_MS))
-    : 0;
-  const basePoints = isHoldEligible
-    ? GOONSCORE_ON_TIME_BONUS
-    : 0;
-  const interestCapPoints = Math.floor(totalInterestIfPaidNow / GOONSCORE_INTEREST_PER_POINT);
-  const rawLoanPoints =
-    isDefaulted || !isHoldEligible
-      ? 0
-      : Math.min(basePoints+Math.min(extraHours * GOONSCORE_HOURLY_HOLD_BONUS, interestCapPoints * extraHours), GOONSCORE_MAX_POINTS_PER_LOAN);
+  // Holding >4h always awards the +50 base; +10/hr past 4h is capped at 1 pt/hr per 10,000 interest paid.
+  const calc = computeLoanRepaymentPoints({
+    holdMs,
+    interestPaid: totalInterestIfPaidNow,
+  });
+  const interestCapPoints = calc.interestCapPoints;
+  const rawLoanPoints = isDefaulted ? 0 : calc.rawLoanPoints;
 
   const simulatedLoans = loans.map((l, idx) => {
     if (idx !== openIdx) return l;
@@ -515,8 +554,6 @@ export function previewLoanRepaymentGoonScore(params: {
     reasonCode = 'defaulted';
   } else if (!isHoldEligible) {
     reasonCode = 'hold_too_short';
-  } else if (interestCapPoints <= 0) {
-    reasonCode = 'interest_too_low';
   } else if (currentProfile.dailyCap.remainingToday <= 0) {
     reasonCode = 'daily_cap_reached';
   } else if (scoreDelta === 0 && currentProfile.score >= GOONSCORE_MAX) {
@@ -535,7 +572,7 @@ export function previewLoanRepaymentGoonScore(params: {
     scoreDelta,
     tierUpgraded: projectedProfile.tier.id !== currentProfile.tier.id && scoreDelta > 0,
     rawLoanPoints,
-    timePoints: basePoints,
+    timePoints: calc.timePoints,
     interestCapPoints,
     totalInterestIfPaidNow,
     holdMs,
