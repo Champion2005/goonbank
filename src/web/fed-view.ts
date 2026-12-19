@@ -195,7 +195,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
         <div class="section-head">
           <div>
             <h2 class="section-title">Economy Supply Breakdown</h2>
-            <div class="mono muted" style="font-size:11.5px; margin-top:2px;">Total Supply: 1,000,000,000 ClodCoins · EST (UTC-5)</div>
+            <div class="mono muted" id="econTotalSupplyLabel" style="font-size:11.5px; margin-top:2px;">Total Supply: — · EST (UTC-5)</div>
           </div>
           <div class="tabs" id="econCompTabs" role="tablist" aria-label="Economy supply component">
             <button type="button" class="tab active" data-comp="all">All</button>
@@ -568,9 +568,22 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       }
 
       if (legendGrid && econ.current) {
-        const total = Math.max(1, Number(econ.totalSupply || econ.current.totalSupply || 1_000_000_000));
-        const gamesSub = Array.isArray(econ.gameBanksBreakdown) && econ.gameBanksBreakdown.length > 0
-          ? econ.gameBanksBreakdown.map((g) => g.name + ': ' + fmtCompactCc(g.balance)).join(' · ')
+        const totalSupplyVal = Number(econ.totalSupply || econ.current.totalSupply || 0);
+        const supplyEl = document.getElementById('econTotalSupplyLabel');
+        if (supplyEl) {
+          supplyEl.textContent = totalSupplyVal > 0
+            ? ('Total Supply: ' + fmtNum(totalSupplyVal) + ' ClodCoins · EST (UTC-5)')
+            : 'Total Supply: — · EST (UTC-5)';
+        }
+        const total = Math.max(1, totalSupplyVal);
+        const visibleGameBanks = Array.isArray(econ.gameBanksBreakdown)
+          ? econ.gameBanksBreakdown.filter((g) => {
+              const lower = String(g?.name || '').trim().toLowerCase();
+              return Boolean(lower && lower !== 'god' && !lower.includes('god_wallet') && lower !== 'godwallet');
+            })
+          : [];
+        const gamesSub = visibleGameBanks.length > 0
+          ? visibleGameBanks.map((g) => g.name + ': ' + fmtCompactCc(g.balance)).join(' · ')
           : 'Dynamic ledger game/service banks';
         legendGrid.innerHTML = seriesDefs.map((s) => {
           const val = Number(econ.current[s.key] ?? 0);

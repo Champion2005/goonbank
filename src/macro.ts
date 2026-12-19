@@ -128,9 +128,12 @@ export function computeMacroSnapshot(params: ComputeMacroSnapshotParams): MacroT
   let rawTreasuryBalance = 0;
   let rawCirculatingSupply = 0;
   let rawBankVaultBalance = 0;
+  let nonGodWalletsCount = 0;
   const nonBankOwnerBalances = new Map<string, number>();
 
   for (const w of wallets) {
+    if (isGodWallet(w.name)) continue;
+    nonGodWalletsCount += 1;
     const bal = typeof w.balance === 'number' && Number.isFinite(w.balance) ? Math.max(0, w.balance) : 0;
     const ownerLower = (w.owner ?? '').trim().toLowerCase();
     const nameLower = (w.name ?? '').trim().toLowerCase();
@@ -346,7 +349,7 @@ export function computeMacroSnapshot(params: ComputeMacroSnapshotParams): MacroT
     totalSupply,
     bankVaultBalance,
     bankShareOfCirculationPct,
-    walletsCount: wallets.length,
+    walletsCount: nonGodWalletsCount,
     activeOwners24h: activeOwnersSet24h.size,
     activeOwners7d: activeOwnersSet7d.size,
     treasuryOutflow24h,
@@ -402,12 +405,17 @@ export interface EconomyTelemetry {
   history: EconomySnapshotPoint[];
 }
 
+export function isGodWallet(name: string | null | undefined): boolean {
+  const lower = (name ?? '').trim().toLowerCase();
+  return lower === 'god' || lower.includes('god_wallet') || lower === 'godwallet';
+}
+
 export function classifyEconomyWallet(
   wallet: { name: string; owner: string; balance?: number },
   bankWalletName = 'goonbank',
 ): EconomyComponentKey | null {
   const nameLower = (wallet.name ?? '').trim().toLowerCase();
-  if (!nameLower || nameLower.includes('god_wallet')) return null;
+  if (!nameLower || isGodWallet(nameLower)) return null;
   if (nameLower === 'treasury') return 'treasury';
   if (nameLower === 'miner' || nameLower.includes('miner')) return 'minerBank';
   if (nameLower === bankWalletName.toLowerCase() || nameLower === 'goonbank') return 'goonbank';

@@ -34,10 +34,16 @@ export interface PollerHandle {
 const SEED_MEMO_REGEX = /^\[?\s*seed\s*\]?(\b|:|-|$)/i;
 const REPAY_MEMO_REGEX = /^\[?\s*(repay|loan[\s_-]*repay|payback)\s*\]?(\b|:|-|$)/i;
 const WEALTH_TAX_MEMO_REGEX = /wealth\s+tax/i;
+const WEALTH_TAX_REFUND_MEMO_REGEX = /wealth\s+tax\s+refund/i;
 
 export function isWealthTaxEntry(memo?: string | null): boolean {
   const trimmed = (memo ?? '').trim();
   return Boolean(trimmed && WEALTH_TAX_MEMO_REGEX.test(trimmed));
+}
+
+export function isWealthTaxRefundEntry(memo?: string | null): boolean {
+  const trimmed = (memo ?? '').trim();
+  return Boolean(trimmed && WEALTH_TAX_REFUND_MEMO_REGEX.test(trimmed));
 }
 
 function parseEntryTsMs(ts: string | number): number {
@@ -143,14 +149,10 @@ export async function pollDepositsOnce(deps: {
       if (!w.owner || typeof w.balance !== 'number' || !Number.isFinite(w.balance) || w.balance <= 0) {
         continue;
       }
-      const wNameLower = w.name.toLowerCase();
+      const wNameLower = w.name.trim().toLowerCase();
       const wOwnerLower = w.owner.toLowerCase();
-      // Exclude service escrow wallets (bank vault & clodstreet broker) from personal holdings
-      if (
-        (wOwnerLower === bankOwnerLower && (wNameLower === bankWalletLower || wNameLower === 'clodstreet')) ||
-        wNameLower === 'tax' ||
-        wNameLower === 'miner'
-      ) {
+      // Count strictly personal `wallet` balances per documented formula (exclude game/service banks)
+      if (wNameLower !== 'wallet') {
         continue;
       }
       map.set(w.owner, (map.get(w.owner) ?? 0) + w.balance);
@@ -196,12 +198,40 @@ export async function pollDepositsOnce(deps: {
           logger.info(
             `[wealth-tax] Processed entry=${entryId} date=${taxRes.runDate} bankTax=${taxRes.bankTaxAmount} passedThrough=${taxRes.passedThroughAmount} reserveAbsorbed=${taxRes.reserveAbsorbedAmount} depositorsTaxed=${taxRes.depositorsTaxed}`,
           );
+        } else if (taxRes.duplicateForDate) {
+          logger.warn(
+            `[wealth-tax] Skipped duplicate same-day pass-through entry=${entryId} date=${taxRes.runDate} bankTax=${taxRes.bankTaxAmount} (already taxed on ${taxRes.runDate})`,
+          );
         }
       }
       continue;
     }
 
     if (!toIsBank) continue;
+
+    if (isWealthTaxRefundEntry(entry.memo)) {
+      const insertedRefundSeed = db.insertTreasurySeedIfNew({
+        clodOwner: from.owner,
+        clodEntryId: entryId,
+        amount: entry.amount,
+        memo: entry.memo,
+        createdAt: entry.ts,
+      });
+      if (insertedRefundSeed) {
+        seeded += 1;
+        seededAmount += entry.amount;
+        logger.info(
+          `[wealth-tax] Recorded Clod wealth tax refund entry=${entryId} from=${from.owner} amount=${entry.amount} memo=${JSON.stringify(entry.memo ?? '')}`,
+        );
+      }
+      const wtReconcile = db.reconcileDuplicateWealthTaxRuns(now);
+      if (wtReconcile.refundedCount > 0) {
+        logger.info(
+          `[wealth-tax] Auto-refunded duplicate wealth tax charges: count=${wtReconcile.refundedCount} total=${wtReconcile.totalRefunded}`,
+        );
+      }
+      continue;
+    }
 
     if (
       isTreasurySeedEntry({

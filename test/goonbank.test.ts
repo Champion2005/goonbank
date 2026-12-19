@@ -3306,4 +3306,202 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.equal(econ.history[0]!.minerBank, 300_000_000);
     assert.equal(econ.history[0]!.playerWallets, 60_000_000);
   });
+
+  it('prevents duplicate same-day wealth tax pass-throughs and reconciles historical duplicates idempotently', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const depTime = new Date('2026-12-10T12:00:00.000Z');
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'd1',
+        amount: 2_000_000,
+        isRepaymentMemo: false,
+        createdAt: depTime,
+      });
+
+      const first = db.applyWealthTaxPassThrough({
+        clodEntryId: '6144',
+        bankTaxAmount: 20_000,
+        personalWalletBalances: new Map([['alice', 0]]),
+        createdAt: '2026-12-13T12:00:00.000Z',
+      });
+      assert.equal(first.applied, true);
+      assert.equal(first.depositorsTaxed, 1);
+      assert.equal(first.passedThroughAmount, 10_000);
+      assert.equal(db.getBalanceBreakdown('alice', new Date('2026-12-13T15:00:00.000Z')).total, 1_990_000);
+
+      // Second charge on same run_date must be skipped & recorded as bank-absorbed duplicate
+      const second = db.applyWealthTaxPassThrough({
+        clodEntryId: '6149',
+        bankTaxAmount: 20_000,
+        personalWalletBalances: new Map([['alice', 0]]),
+        createdAt: '2026-12-13T14:00:00.000Z',
+      });
+      assert.equal(second.applied, false);
+      assert.equal(second.duplicateForDate, true);
+      assert.equal(second.depositorsTaxed, 0);
+      assert.equal(second.passedThroughAmount, 0);
+      assert.equal(db.getBalanceBreakdown('alice', new Date('2026-12-13T15:00:00.000Z')).total, 1_990_000);
+
+      // Simulate a historical duplicate deduction row (as existed before the fix)
+      db.sqlite
+        .prepare(
+          `INSERT INTO wealth_tax_deductions (
+             clod_entry_id, clod_owner, personal_wallet_balance, goonbank_balance,
+             taxable_amount, deducted_amount, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run('6149', 'alice', 0, 199_000_000, 99_000_000, 990_000, '2026-12-13T14:00:00.000Z');
+
+      // Reconcile refunds duplicate once with matured timestamp
+      const rec1 = db.reconcileDuplicateWealthTaxRuns(new Date('2026-12-19T01:00:00.000Z'));
+      assert.equal(rec1.refundedCount, 1);
+      assert.equal(rec1.totalRefunded, 9_900);
+      assert.deepEqual(rec1.refunds[0], {
+        runDate: '2026-12-13',
+        duplicateEntryId: '6149',
+        clodOwner: 'alice',
+        amount: 9_900,
+      });
+
+      const afterBal = db.getBalanceBreakdown('alice', new Date('2026-12-19T01:00:00.000Z'));
+      assert.equal(afterBal.total, 1_999_900);
+      assert.equal(afterBal.eligible, 1_999_900); // Matured lot, not locked for 24h
+
+      const hist = db.getUserHistory('alice', 20);
+      assert.ok(hist.some((h) => h.detail === 'Duplicate wealth tax refund' && h.amount === 9_900));
+
+      const paginated = db.getPaginatedActivity({ filterOwner: 'alice', type: 'all', page: 1, perPage: 25 });
+      assert.ok(paginated.items.some((h) => h.detail === 'Duplicate wealth tax refund' && h.amount === 9_900));
+
+      const recent = db.getRecentActivity(20);
+      assert.ok(recent.some((h) => h.detail === 'Duplicate wealth tax refund' && h.amount === 9_900));
+
+      // Second reconcile is a no-op
+      const rec2 = db.reconcileDuplicateWealthTaxRuns(new Date('2026-12-19T02:00:00.000Z'));
+      assert.equal(rec2.refundedCount, 0);
+      assert.equal(rec2.totalRefunded, 0);
+      assert.equal(db.getWealthTaxRefunds().length, 1);
+
+      // Verify pollDepositsOnce wealth tax ignores non-'wallet' wallets and records wealth tax refunds as seeds
+      const dbPoll = new GoonBankDB(':memory:');
+      try {
+        dbPoll.ingestIncomingTransfer({
+          clodOwner: 'bob',
+          clodEntryId: 'bd1',
+          amount: 500_000,
+          isRepaymentMemo: false,
+          createdAt: '2026-12-10T12:00:00.000Z',
+        });
+
+        const mockClod: ClodClientLike = {
+          getMe: async () => ({ id: 'bank', username: 'Champion' }),
+          getWallets: async (): Promise<ClodWallet[]> => [
+            { name: 'wallet', owner: 'bob', balance: 100_000 },
+            // Game bank wallets owned by bob must NOT inflate bob's personal threshold
+            { name: 'sanctuary', owner: 'bob', balance: 50_000_000 },
+            { name: 'god', owner: 'bob', balance: 999_999_999 },
+          ],
+          getBankWallet: async () => ({ name: 'goonbank', owner: 'bank', balance: 10_000_000 }),
+          getEntries: async (): Promise<ClodEntry[]> => [
+            {
+              id: 7001,
+              ts: '2026-12-14T12:00:00.000Z',
+              from: { name: 'goonbank', owner: 'bank' },
+              to: { name: 'tax', owner: 'clod' },
+              amount: 100_000,
+              memo: 'Daily 1% wealth tax',
+            },
+            {
+              id: 7002,
+              ts: '2026-12-14T13:00:00.000Z',
+              from: { name: 'tax', owner: 'clod' },
+              to: { name: 'goonbank', owner: 'bank' },
+              amount: 50_000,
+              memo: 'wealth tax refund (duplicate charge 2026-12-13)',
+            },
+          ],
+          getRequests: async () => [],
+          payRequest: async () => {
+            throw new Error('unexpected');
+          },
+          cancelRequest: async () => {
+            throw new Error('unexpected');
+          },
+          send: async () => {
+            throw new Error('unexpected');
+          },
+        };
+
+        const res = await pollDepositsOnce({
+          db: dbPoll,
+          clod: mockClod,
+          config: { bankClodOwner: 'bank', bankWalletName: 'goonbank' },
+          now: new Date('2026-12-14T14:00:00.000Z'),
+          logger: { info: () => {}, warn: () => {}, error: () => {} },
+        });
+        assert.equal(res.wealthTaxRuns, 1);
+        assert.equal(res.wealthTaxPassedThrough, 0);
+        // bob combined = 100k wallet + 500k deposit = 600k < 1M -> 0 tax
+        assert.equal(dbPoll.getBalanceBreakdown('bob', new Date('2026-12-14T14:00:00.000Z')).total, 500_000);
+        // refund recorded as treasury seed, not user deposit
+        assert.equal(res.seeded, 1);
+        assert.equal(res.seededAmount, 50_000);
+        assert.equal(res.ingested, 0);
+      } finally {
+        dbPoll.close();
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  it('excludes god wallets from economy breakdown/macro snapshot and uses dynamic total supply + wealth_tax filters in UI', () => {
+    assert.equal(classifyEconomyWallet({ name: 'god', owner: 'clod' }), null);
+    assert.equal(classifyEconomyWallet({ name: 'GOD', owner: 'clod' }), null);
+    assert.equal(classifyEconomyWallet({ name: 'god_wallet', owner: 'clod' }), null);
+    assert.equal(classifyEconomyWallet({ name: 'god_wallet_do_not_use', owner: 'clod' }), null);
+
+    const wallets: ClodWallet[] = [
+      { name: 'god', owner: 'clod', balance: 500_000_000 },
+      { name: 'god_wallet_do_not_use', owner: 'clod', balance: 123_456 },
+      { name: 'treasury', owner: 'clod', balance: 7_800_000_000 },
+      { name: 'miner', owner: 'clod', balance: 35_000_000 },
+      { name: 'goonbank', owner: 'Champion', balance: 1_165_000_000 },
+      { name: 'clodstreet', owner: 'Champion', balance: 40_000_000 },
+      { name: 'wallet', owner: 'alice', balance: 1_200_000_000 },
+      { name: 'sanctuary', owner: 'clod', balance: 480_000_000 },
+      { name: 'tax', owner: 'clod', balance: 79_999_999 },
+    ];
+    const now = new Date('2026-12-19T01:00:00.000Z');
+    const econ = computeEconomyTelemetry({
+      wallets,
+      entries: [],
+      bankWalletName: 'goonbank',
+      now,
+    });
+    assert.equal(econ.totalSupply, 10_799_999_999);
+    assert.deepEqual(econ.gameBanksBreakdown.map((g) => g.name), ['sanctuary']);
+
+    const macro = computeMacroSnapshot({
+      wallets,
+      entries: [],
+      treasuryOwners: ['clod'],
+      bankClodOwner: 'Champion',
+      bankWalletName: 'goonbank',
+      now,
+    });
+    assert.equal(macro.walletsCount, 7);
+    assert.equal(macro.totalSupply, 10_799_999_999);
+
+    const html = renderDashboardHtml();
+    assert.ok(html.includes('id="activityTypeFilter"'));
+    assert.ok(html.includes('id="adminActivityTypeFilter"'));
+    const activitySelectMatch = html.match(/id="activityTypeFilter"[\s\S]*?<\/select>/);
+    const adminSelectMatch = html.match(/id="adminActivityTypeFilter"[\s\S]*?<\/select>/);
+    assert.ok(activitySelectMatch && activitySelectMatch[0].includes('value="wealth_tax"'));
+    assert.ok(adminSelectMatch && adminSelectMatch[0].includes('value="wealth_tax"'));
+    assert.ok(html.includes('id="econTotalSupplyLabel"'));
+    assert.ok(!html.includes('Total Supply: 1,000,000,000'));
+  });
 });

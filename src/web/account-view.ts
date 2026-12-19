@@ -256,6 +256,7 @@ ${ACTIVITY_SUBPAGE_HTML}
                   <option value="bond_mature">GoonBank Bond: Matured</option>
                   <option value="bond_redeem">GoonBank Bond: Early Sell</option>
                   <option value="cross_collateral_seizure">Cross-Collateral Seizure</option>
+                  <option value="wealth_tax">Wealth Tax</option>
                   <option value="interest">Interest</option>
                   <option value="seed">Seeds</option>
                 </select>

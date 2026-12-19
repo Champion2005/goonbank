@@ -121,6 +121,16 @@ export interface WealthTaxDeductionRow {
   created_at: string;
 }
 
+export interface WealthTaxRefundRow {
+  id: number;
+  refund_key: string;
+  duplicate_clod_entry_id: string;
+  run_date: string;
+  clod_owner: string;
+  amount: number;
+  created_at: string;
+}
+
 export interface CrossCollateralState {
   clodOwner: string;
   enabled: boolean;
@@ -679,6 +689,19 @@ export class GoonBankDB {
 
       CREATE INDEX IF NOT EXISTS idx_wealth_tax_deductions_owner_created
         ON wealth_tax_deductions (clod_owner, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS wealth_tax_refunds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        refund_key TEXT UNIQUE NOT NULL,
+        duplicate_clod_entry_id TEXT NOT NULL,
+        run_date TEXT NOT NULL,
+        clod_owner TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_wealth_tax_refunds_owner_created
+        ON wealth_tax_refunds (clod_owner, created_at DESC);
 
       CREATE TABLE IF NOT EXISTS cross_collateral_pledges (
         clod_owner TEXT PRIMARY KEY,
@@ -3517,6 +3540,7 @@ export class GoonBankDB {
     threshold?: number;
   }): {
     applied: boolean;
+    duplicateForDate?: boolean;
     clodEntryId: string;
     runDate: string;
     bankTaxAmount: number;
@@ -3563,6 +3587,31 @@ export class GoonBankDB {
           bankTaxAmount: fromUnits(bankTaxUnits),
           passedThroughAmount: 0,
           reserveAbsorbedAmount: 0,
+          depositorsTaxed: 0,
+          deductions: [],
+        };
+      }
+
+      const existingForDate = this.sqlite
+        .prepare('SELECT clod_entry_id FROM wealth_tax_runs WHERE run_date = ? LIMIT 1')
+        .get(runDate) as { clod_entry_id: string } | undefined;
+      if (existingForDate) {
+        this.sqlite
+          .prepare(
+            `INSERT INTO wealth_tax_runs (
+               clod_entry_id, run_date, bank_tax_amount, passed_through_amount,
+               reserve_absorbed_amount, depositors_taxed, created_at
+             ) VALUES (?, ?, ?, 0, ?, 0, ?)`,
+          )
+          .run(params.clodEntryId, runDate, bankTaxUnits, bankTaxUnits, createdAtIso);
+        return {
+          applied: false,
+          duplicateForDate: true,
+          clodEntryId: params.clodEntryId,
+          runDate,
+          bankTaxAmount: fromUnits(bankTaxUnits),
+          passedThroughAmount: 0,
+          reserveAbsorbedAmount: fromUnits(bankTaxUnits),
           depositorsTaxed: 0,
           deductions: [],
         };
@@ -3753,6 +3802,128 @@ export class GoonBankDB {
       goonbank_balance: fromUnits(Number(r.goonbank_balance)),
       taxable_amount: fromUnits(Number(r.taxable_amount)),
       deducted_amount: fromUnits(Number(r.deducted_amount)),
+    }));
+  }
+
+  public reconcileDuplicateWealthTaxRuns(now: Date = new Date()): {
+    refundedCount: number;
+    totalRefunded: number;
+    refunds: Array<{
+      runDate: string;
+      duplicateEntryId: string;
+      clodOwner: string;
+      amount: number;
+    }>;
+  } {
+    const nowIso = now.toISOString();
+    return this.transaction(() => {
+      const dupDates = this.sqlite
+        .prepare(
+          `SELECT run_date
+           FROM wealth_tax_runs
+           GROUP BY run_date
+           HAVING COUNT(*) > 1
+           ORDER BY run_date ASC`,
+        )
+        .all() as Array<{ run_date: string }>;
+
+      const runsForDateStmt = this.sqlite.prepare(
+        `SELECT clod_entry_id, run_date, created_at
+         FROM wealth_tax_runs
+         WHERE run_date = ?
+         ORDER BY created_at ASC, CAST(clod_entry_id AS INTEGER) ASC, clod_entry_id ASC`,
+      );
+      const deductionsForRunStmt = this.sqlite.prepare(
+        `SELECT clod_owner, deducted_amount, created_at
+         FROM wealth_tax_deductions
+         WHERE clod_entry_id = ? AND deducted_amount > 0
+         ORDER BY clod_owner ASC`,
+      );
+      const insertRefundStmt = this.sqlite.prepare(
+        `INSERT OR IGNORE INTO wealth_tax_refunds (
+           refund_key, duplicate_clod_entry_id, run_date, clod_owner, amount, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?)`,
+      );
+      const insertDepositStmt = this.sqlite.prepare(
+        `INSERT OR IGNORE INTO deposits (
+           clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at
+         ) VALUES (?, ?, ?, ?, 'deposit', ?)`,
+      );
+
+      let totalUnits = 0;
+      const refunds: Array<{
+        runDate: string;
+        duplicateEntryId: string;
+        clodOwner: string;
+        amount: number;
+      }> = [];
+
+      for (const { run_date: runDate } of dupDates) {
+        const runs = runsForDateStmt.all(runDate) as Array<{
+          clod_entry_id: string;
+          run_date: string;
+          created_at: string;
+        }>;
+        for (let i = 1; i < runs.length; i += 1) {
+          const dupRun = runs[i]!;
+          const deductions = deductionsForRunStmt.all(dupRun.clod_entry_id) as Array<{
+            clod_owner: string;
+            deducted_amount: number;
+            created_at: string;
+          }>;
+          for (const ded of deductions) {
+            const amountUnits = Number(ded.deducted_amount);
+            if (amountUnits <= 0) continue;
+            const refundKey = `wt-dup-refund:${dupRun.clod_entry_id}:${ded.clod_owner}`;
+            const res = insertRefundStmt.run(
+              refundKey,
+              dupRun.clod_entry_id,
+              runDate,
+              ded.clod_owner,
+              amountUnits,
+              nowIso,
+            );
+            if (Number(res.changes) > 0) {
+              insertDepositStmt.run(
+                ded.clod_owner,
+                `wt-refund-${dupRun.clod_entry_id}-${ded.clod_owner}`,
+                amountUnits,
+                amountUnits,
+                ded.created_at,
+              );
+              totalUnits += amountUnits;
+              refunds.push({
+                runDate,
+                duplicateEntryId: dupRun.clod_entry_id,
+                clodOwner: ded.clod_owner,
+                amount: fromUnits(amountUnits),
+              });
+            }
+          }
+        }
+      }
+
+      return {
+        refundedCount: refunds.length,
+        totalRefunded: fromUnits(totalUnits),
+        refunds,
+      };
+    });
+  }
+
+  public getWealthTaxRefunds(limit = 100): WealthTaxRefundRow[] {
+    const rows = this.sqlite
+      .prepare(
+        `SELECT id, refund_key, duplicate_clod_entry_id, run_date, clod_owner, amount, created_at
+         FROM wealth_tax_refunds
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`,
+      )
+      .all(limit) as unknown as WealthTaxRefundRow[];
+    return rows.map((r) => ({
+      ...r,
+      id: Number(r.id),
+      amount: fromUnits(Number(r.amount)),
     }));
   }
 
@@ -4101,7 +4272,7 @@ export class GoonBankDB {
              original_amount AS amount,
              'credited' AS status,
              created_at,
-             NULL AS detail
+             CASE WHEN clod_entry_id LIKE 'wt-refund-%' THEN 'Duplicate wealth tax refund' ELSE NULL END AS detail
            FROM deposits
            WHERE clod_owner = ?
            UNION ALL
@@ -4239,7 +4410,7 @@ export class GoonBankDB {
              original_amount AS amount,
              'credited' AS status,
              created_at,
-             NULL AS detail
+             CASE WHEN clod_entry_id LIKE 'wt-refund-%' THEN 'Duplicate wealth tax refund' ELSE NULL END AS detail
            FROM deposits
            UNION ALL
            SELECT
@@ -4386,7 +4557,7 @@ export class GoonBankDB {
           original_amount AS amount,
           'credited' AS status,
           created_at,
-          NULL AS detail
+          CASE WHEN clod_entry_id LIKE 'wt-refund-%' THEN 'Duplicate wealth tax refund' ELSE NULL END AS detail
         FROM deposits
         UNION ALL
         SELECT

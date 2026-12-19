@@ -15,6 +15,17 @@ async function main(): Promise<void> {
   );
 
   const db = new GoonBankDB(config.dbPath);
+  const wtReconcile = db.reconcileDuplicateWealthTaxRuns();
+  if (wtReconcile.refundedCount > 0) {
+    console.info(
+      `[wealth-tax] Auto-refunded duplicate wealth tax charges: count=${wtReconcile.refundedCount} total=${wtReconcile.totalRefunded}`,
+    );
+    for (const r of wtReconcile.refunds) {
+      console.info(
+        `[wealth-tax] Auto-refunded duplicate date=${r.runDate} entry=${r.duplicateEntryId} owner=${r.clodOwner} amount=${r.amount}`,
+      );
+    }
+  }
   const authCrypto = createAuthCrypto(db, config.discord.sessionSecret);
   const clod = config.clodApiToken
     ? new ClodClient({

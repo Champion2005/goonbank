@@ -15,6 +15,7 @@ export const ACTIVITY_SUBPAGE_HTML = `      <!-- SUBPAGE: PERSONAL ACTIVITY (/ac
                 <option value="bond_mature">GoonBank Bond: Matured</option>
                 <option value="bond_redeem">GoonBank Bond: Early Sell</option>
                 <option value="cross_collateral_seizure">Cross-Collateral Seizure</option>
+                <option value="wealth_tax">Wealth Tax</option>
                 <option value="interest">Interest</option>
                 <option value="seed">Seeds</option>
               </select>
@@ -86,11 +87,12 @@ export const ACTIVITY_CLIENT_SCRIPT = `    if (!state.activity) {
       if (type === 'bond_mature') return 'bond mature';
       if (type === 'bond_redeem') return 'bond sell';
       if (type === 'cross_collateral_seizure') return 'xc seizure';
+      if (type === 'wealth_tax') return 'wealth tax';
       return String(type || '').replace(/_/g, ' ');
     }
 
     function activityToneClass(type) {
-      if (type === 'withdrawal' || type === 'collateral_seizure' || type === 'cross_collateral_seizure' || type === 'defaulted' || type === 'rejected') return 'neg';
+      if (type === 'withdrawal' || type === 'collateral_seizure' || type === 'cross_collateral_seizure' || type === 'wealth_tax' || type === 'defaulted' || type === 'rejected') return 'neg';
       if (type === 'interest' || type === 'borrow' || type === 'bond_buy' || type === 'bond_mature' || type === 'bond_redeem' || type === 'active' || type === 'pending') return 'gold';
       if (type === 'deposit' || type === 'repayment' || type === 'repaid' || type === 'completed' || type === 'credited') return 'pos';
       return 'muted';
@@ -102,7 +104,7 @@ export const ACTIVITY_CLIENT_SCRIPT = `    if (!state.activity) {
       }
       return items.map((item) => {
         const label = activityTypeLabel(item.type);
-        const sign = item.type === 'withdrawal' || item.type === 'borrow' || item.type === 'bond_buy' || item.type === 'cross_collateral_seizure' ? '−' : '+';
+        const sign = item.type === 'withdrawal' || item.type === 'borrow' || item.type === 'bond_buy' || item.type === 'cross_collateral_seizure' || item.type === 'wealth_tax' ? '−' : '+';
         const amtCls = activityToneClass(item.type);
         const statusCls = activityToneClass(item.status);
         return (
