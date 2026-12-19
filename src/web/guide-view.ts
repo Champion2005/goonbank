@@ -98,7 +98,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
               <li><strong>Direct Wallet Payouts &amp; Pro-Rata Scaling:</strong> Nightly interest transfers directly to <span class="mono">wallet@&lt;user&gt;</span> (floored to whole cents; never internal compounding IOUs). If free vault surplus is ever tighter than scheduled interest, payouts scale proportionally and equally across all savers. The 24h lockup applies only to interest eligibility, never to withdrawals.</li>
               <li><strong>LIFO Order &amp; Locks:</strong> Withdrawals deduct newest lots first (<span class="mono">LIFO</span>) so older 24h+ lots keep earning. Funds locked as loan collateral, active bonds, ClodStreet cross-collateral, or frozen by a defaulted loan cannot be withdrawn.</li>
               <li><strong>Wealth Tax Formula:</strong> When Clod collects its daily 1% wealth tax (&gt;¢1M wallet threshold) from the vault, GoonBank computes <span class="mono">combined = wallet@user + GoonBank deposits + active bonds</span> and deducts <span class="mono">floor(max(0, min(deposits, combined − 1,000,000)) × 1%)</span> in LIFO order — zero shelter for whales.</li>
-              <li><strong>Outage Queue &amp; Seeds:</strong> Auto-queuing applies strictly to transient Clod API network outages. Sending via <strong>Seed</strong> (or memo starting with <span class="mono">SEED</span>) adds non-withdrawable vault liquidity — never start regular deposit memos with <span class="mono">SEED</span>.</li>
+              <li><strong>Outage Queue &amp; Reserve Pool:</strong> Auto-queuing applies strictly to transient Clod API network outages. Sending with memo <span class="mono">RESERVE_STAKE</span> (or legacy <span class="mono">SEED</span>) stakes into the redeemable <strong>Reserve Pool</strong> and mints shares instead of a savings deposit — never start regular deposit memos with <span class="mono">RESERVE_STAKE</span> or <span class="mono">SEED</span>.</li>
             </ul>
           </div>
         </section>
@@ -242,7 +242,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <div class="doc-pane">
               <h4>GoonBank Federal Reserve</h4>
               <ul>
-                <li>Sets the daily base rate (<span class="mono">0.25%–2.00%/day</span>) and bond curve every night at <strong>12:00 AM ET</strong> from live Clod macro telemetry.</li>
+                <li>Splits daily rates into a <strong>Policy Rate</strong> (0.25%–2.25%/d for margin &amp; loans) and a reserve-scaled <strong>Savings Rate</strong> (0.20%–2.00%/d, updating at <strong>12:00 AM ET</strong>).</li>
                 <li>Benchmarks savings interest, new GoonBank loans (locked), and ClodStreet margin (floating daily).</li>
               </ul>
             </div>
@@ -257,8 +257,8 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
           <div class="doc-details hidden">
             <div class="doc-details-head">Full Rules &amp; Edge Cases</div>
             <ul>
-              <li><strong>Issuance, Backing &amp; Fed Stability:</strong> Min principal <span class="mono">10 CC</span>; fixed curve capped at <span class="mono">2.50%/day</span>. Fed policy uses a 24h TWAP (filtering wash volume &amp; <span class="mono">SEED</span> injections) with a <strong>±0.15%/day</strong> max daily step. New bond buys require free vault liquidity to cover <span class="mono">Face − Principal</span>.</li>
-              <li><strong>Early Exit (MTM) &amp; Spreads:</strong> <span class="mono">PV = Face ÷ (1 + r_mkt)^daysLeft</span> minus term spread (<strong>0.50%</strong> 1d/3d · <strong>1.00%</strong> 7d · <strong>2.00%</strong> 30d). Early exits within the first 24h cap MTM upside at principal. Falling Fed rates create gains after 24h; rising rates can return less than principal.</li>
+              <li><strong>Issuance, Buy Spreads &amp; Daily Quotas:</strong> Min <span class="mono">10 CC</span>; curve capped at <span class="mono">2.50%/day</span>. Buy spreads (<strong>0.25%</strong> 1d · <strong>0.35%</strong> 3d · <strong>0.50%</strong> 7d · <strong>1.00%</strong> 30d) flow into Reserve Pool equity. Daily new committed yield is capped at <strong>15%</strong> of liquid free reserves (paused below 115% reserve ratio). Fed policy uses 3–5d smoothed flows, borrowing/margin heat, and activity momentum with a <strong>±0.25%/day</strong> max step.</li>
+              <li><strong>Early Exit (MTM) &amp; Sell Spreads:</strong> <span class="mono">PV = Face ÷ (1 + r_mkt)^daysLeft</span> minus term spread (<strong>0.50%</strong> 1d/3d · <strong>1.00%</strong> 7d · <strong>1.50%</strong> 30d). Early exits within the first 24h cap MTM upside at principal. Falling Fed rates create gains after 24h; rising rates can return less than principal.</li>
               <li><strong>Default Garnishment &amp; Wealth Tax:</strong> Defaulted loans are garnished first before sending remaining bond proceeds to <span class="mono">wallet@&lt;user&gt;</span>. Active bond principal counts toward the ¢1M wealth tax combined threshold.</li>
             </ul>
           </div>
@@ -274,7 +274,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <div class="doc-pane">
               <h4>ClodStreet Margin &amp; Cross-Collateral</h4>
               <ul>
-                <li><strong>Opt-In Cross-Collateral (80% LTV):</strong> Off by default. Pledged deposits keep earning nightly interest to <span class="mono">wallet@&lt;user&gt;</span> and settle ClodStreet losses/seizures up to your pledged amount.</li>
+                <li><strong>Opt-In Cross-Collateral (60%–85% regime LTV):</strong> Off by default. LTV adjusts for new opens (85% Dovish / 80% Neutral / 65% Hawkish / 60% Crunch). Pledged deposits earn <strong>0% savings yield</strong> while locked, and <strong>50%</strong> of XC-backed ClodStreet fees &amp; margin interest flow into GoonBank&rsquo;s Reserve Pool.</li>
                 <li><strong>Margin &amp; Fees:</strong> Floating daily (<span class="mono">Fed + 1.00% / 0.60% / 0.25%</span> for Standard 2× / Prime 3× / Apex 5×), <span class="mono">0.50%</span> commission per side, 0% trade tax.</li>
               </ul>
             </div>

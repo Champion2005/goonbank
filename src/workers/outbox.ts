@@ -30,6 +30,7 @@ export async function syncVaultSnapshotOnce(deps: {
   clod: ClodClientLike;
   config: Pick<AppConfig, 'bankClodOwner' | 'bankWalletName'> & {
     treasuryOwners?: string[];
+    bridgeSecret?: string | null;
   };
   accountUsername?: string | null;
   now?: Date;
@@ -107,15 +108,69 @@ export async function syncVaultSnapshotOnce(deps: {
       ...econ,
       history: persistedHistory.length > 0 ? persistedHistory : econ.history,
     });
+    // Ensure Reserve Shares are bootstrapped (grandfathering historical treasury_seeds once)
+    db.ensureReserveSharesBootstrapped(snapshot.vaultBalance, now);
+
+    // Non-fatal poll of ClodStreet live market telemetry for smoothed Fed credit/activity drivers
+    let csTel: {
+      totalBorrowedNotional: number;
+      volume24h: number;
+      brokerVaultBalance: number | null;
+    } | null = null;
+    const bridgeSecret = (config.bridgeSecret ?? process.env.GOONBANK_BRIDGE_SECRET ?? '').trim();
+    if (bridgeSecret) {
+      const csBaseUrl = (process.env.CLODSTREET_BASE_URL ?? 'https://clodstreet.apatel.xyz')
+        .trim()
+        .replace(/\/+$/, '');
+      try {
+        const res = await fetch(`${csBaseUrl}/api/internal/market-telemetry`, {
+          headers: { 'X-Bridge-Secret': bridgeSecret, Accept: 'application/json' },
+          signal: AbortSignal.timeout(4_000),
+        });
+        if (res.ok) {
+          const raw = (await res.json()) as Record<string, unknown>;
+          if (raw && raw.ok === true) {
+            csTel = {
+              totalBorrowedNotional: Number(raw.totalBorrowedNotional) || 0,
+              volume24h: Number(raw.volume24h) || 0,
+              brokerVaultBalance:
+                typeof raw.brokerVaultBalance === 'number' && Number.isFinite(raw.brokerVaultBalance)
+                  ? raw.brokerVaultBalance
+                  : null,
+            };
+          }
+        }
+      } catch {
+        // Non-fatal: fall back cleanly to GoonBank-only metrics when ClodStreet is offline.
+      }
+    }
+
     const poolMetrics = db.getLoanPoolMetrics(snapshot.vaultBalance, 0.75, now);
     const liab = db.getTotalLiabilities(now);
     const reserveRatio =
       snapshot.vaultBalance !== null && liab.total > 0 ? snapshot.vaultBalance / liab.total : null;
+    const idleBankSharePct = db.getIdleBankSharePct(macro.circulatingSupply);
+    const vaultNetFlow5dPct = db.getVaultNetFlow5dPct(liab.depositsTotal, now);
+    const totalBorrowedCombined =
+      poolMetrics.outstandingPrincipal + (csTel?.totalBorrowedNotional ?? 0);
+    const totalVaultsCombined =
+      Math.max(0, snapshot.vaultBalance ?? 0) + Math.max(0, csTel?.brokerVaultBalance ?? 0);
+    const combinedCreditHeatPct =
+      totalVaultsCombined > 0 ? (totalBorrowedCombined / totalVaultsCombined) * 100 : poolMetrics.utilizationPct;
+    const realActivity24h = macro.ledgerVolume24h + (csTel?.volume24h ?? 0);
+
     db.recordMacroSample({
       bankSharePct: macro.bankShareOfCirculationPct,
       velocity24hPct: macro.velocity24hPct,
       loanUtilPct: poolMetrics.utilizationPct,
       reserveRatio,
+      idleBankSharePct,
+      vaultNetFlow5dPct,
+      combinedCreditHeatPct,
+      clodstreetBorrowedNotional: csTel?.totalBorrowedNotional ?? null,
+      clodstreetVolume24h: csTel?.volume24h ?? null,
+      realActivity24h,
+      clodstreetVaultBalance: csTel?.brokerVaultBalance ?? null,
       now,
     });
     db.ensureFedDecisionForDate({ now, liveVaultBalance: snapshot.vaultBalance });

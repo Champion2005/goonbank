@@ -22,23 +22,42 @@ import {
   FED_NEUTRAL_BASE_RATE_BPS,
   getCurveRateForTerm,
   getStanceForRate,
+  getXcLtvPctForStance,
   type BondTermDays,
   type FedPolicyDrivers,
   type FedRateDecision,
+  type FedStance,
 } from './fed.js';
 import { initGoonPayTables } from './goonpay.js';
 import { initGoonWorthTables } from './goonworth.js';
 import {
   BOND_EARLY_EXIT_SPREAD_BPS,
   BOND_MIN_PRINCIPAL,
-  computeBondFaceValueUnits,
+  BOND_POST_BUY_MIN_RESERVE_RATIO,
+  computeBondBookValueUnits,
+  computeBondPurchaseQuote,
+  computeDailyBondQuotas,
   evaluateBondMarkToMarket,
+  getBondEarlyExitSpreadBps,
   isValidBondTermDays,
   type BondRecord,
   type BondStatus,
   type BondValuation,
+  type DailyBondQuotaSnapshot,
   type EnrichedBondRecord,
 } from './bonds.js';
+import {
+  computeRedemptionQuote,
+  computeReservePoolSnapshot,
+  computeStakeMintSharesUnits,
+  RESERVE_LOCKUP_MS,
+  RESERVE_MIN_STAKE,
+  RESERVE_REDEMPTION_FEE_BPS,
+  sharesUnitsForTargetNetPayout,
+  type BankRevenueSource,
+  type ReservePoolSnapshot,
+  type ReserveShareSource,
+} from './reserve.js';
 import { fromUnits, MONEY_SCALE, toUnits } from './money.js';
 
 export const LOCKUP_MS = 24 * 60 * 60 * 1000;
@@ -770,7 +789,86 @@ export class GoonBankDB {
         total_supply REAL NOT NULL,
         game_banks_json TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS reserve_share_lots (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        clod_owner TEXT NOT NULL,
+        shares_units INTEGER NOT NULL,
+        cost_basis_units INTEGER NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('grandfathered', 'wallet', 'deposit')),
+        clod_entry_id TEXT UNIQUE,
+        locked_until TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_reserve_lots_owner
+        ON reserve_share_lots (clod_owner, created_at ASC);
+
+      CREATE TABLE IF NOT EXISTS reserve_share_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        clod_owner TEXT NOT NULL,
+        event_type TEXT NOT NULL CHECK (event_type IN ('grandfather', 'stake', 'redeem')),
+        shares_delta INTEGER NOT NULL,
+        amount_units INTEGER NOT NULL,
+        fee_units INTEGER NOT NULL DEFAULT 0,
+        share_price_e4 INTEGER NOT NULL,
+        clod_entry_id TEXT,
+        detail TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_reserve_events_owner
+        ON reserve_share_events (clod_owner, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS bank_revenue_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source TEXT NOT NULL CHECK (
+          source IN ('bond_buy_spread', 'bond_sell_spread', 'xc_fee_share', 'loan_interest', 'goonpay_fee')
+        ),
+        amount_units INTEGER NOT NULL,
+        clod_entry_id TEXT UNIQUE,
+        detail TEXT,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_bank_rev_created
+        ON bank_revenue_events (created_at DESC);
     `);
+
+    // Additive non-destructive column migrations for two-rate Fed & expanded macro samples
+    const fedCols = new Set(
+      (this.sqlite.prepare('PRAGMA table_info(fed_rate_decisions)').all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      ),
+    );
+    if (!fedCols.has('policy_daily_rate_bps')) {
+      this.sqlite.exec('ALTER TABLE fed_rate_decisions ADD COLUMN policy_daily_rate_bps INTEGER');
+      this.sqlite.exec('UPDATE fed_rate_decisions SET policy_daily_rate_bps = base_daily_rate_bps WHERE policy_daily_rate_bps IS NULL');
+    }
+    if (!fedCols.has('savings_daily_rate_bps')) {
+      this.sqlite.exec('ALTER TABLE fed_rate_decisions ADD COLUMN savings_daily_rate_bps INTEGER');
+      this.sqlite.exec('UPDATE fed_rate_decisions SET savings_daily_rate_bps = base_daily_rate_bps WHERE savings_daily_rate_bps IS NULL');
+    }
+
+    const msCols = new Set(
+      (this.sqlite.prepare('PRAGMA table_info(macro_samples)').all() as Array<{ name: string }>).map(
+        (c) => c.name,
+      ),
+    );
+    const msAdd: Array<[string, string]> = [
+      ['idle_bank_share_pct', 'REAL'],
+      ['vault_net_flow_5d_pct', 'REAL'],
+      ['combined_credit_heat_pct', 'REAL'],
+      ['clodstreet_borrowed_notional', 'REAL'],
+      ['clodstreet_volume_24h', 'REAL'],
+      ['real_activity_24h', 'REAL'],
+      ['clodstreet_vault_balance', 'REAL'],
+    ];
+    for (const [col, type] of msAdd) {
+      if (!msCols.has(col)) {
+        this.sqlite.exec(`ALTER TABLE macro_samples ADD COLUMN ${col} ${type}`);
+      }
+    }
 
     initGoonPayTables(this.sqlite);
     initGoonWorthTables(this.sqlite);
@@ -1110,6 +1208,13 @@ export class GoonBankDB {
     velocity24hPct: number;
     loanUtilPct: number;
     reserveRatio: number | null;
+    idleBankSharePct?: number | null;
+    vaultNetFlow5dPct?: number | null;
+    combinedCreditHeatPct?: number | null;
+    clodstreetBorrowedNotional?: number | null;
+    clodstreetVolume24h?: number | null;
+    realActivity24h?: number | null;
+    clodstreetVaultBalance?: number | null;
     now?: Date;
   }): void {
     const now = params.now ?? new Date();
@@ -1122,8 +1227,11 @@ export class GoonBankDB {
     }
     this.sqlite
       .prepare(
-        `INSERT INTO macro_samples (captured_at, bank_share_pct, velocity_24h_pct, loan_util_pct, reserve_ratio)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO macro_samples (
+           captured_at, bank_share_pct, velocity_24h_pct, loan_util_pct, reserve_ratio,
+           idle_bank_share_pct, vault_net_flow_5d_pct, combined_credit_heat_pct,
+           clodstreet_borrowed_notional, clodstreet_volume_24h, real_activity_24h, clodstreet_vault_balance
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         nowIso,
@@ -1131,9 +1239,106 @@ export class GoonBankDB {
         params.velocity24hPct,
         params.loanUtilPct,
         params.reserveRatio,
+        params.idleBankSharePct ?? null,
+        params.vaultNetFlow5dPct ?? null,
+        params.combinedCreditHeatPct ?? null,
+        params.clodstreetBorrowedNotional ?? null,
+        params.clodstreetVolume24h ?? null,
+        params.realActivity24h ?? null,
+        params.clodstreetVaultBalance ?? null,
       );
-    const pruneCutoff = new Date(now.getTime() - 48 * 3600_000).toISOString();
+    const pruneCutoff = new Date(now.getTime() - 21 * DAY_MS).toISOString();
     this.sqlite.prepare(`DELETE FROM macro_samples WHERE captured_at < ?`).run(pruneCutoff);
+  }
+
+  public getMacroSmoothedWindow(now: Date = new Date()): {
+    bankSharePct: number;
+    idleBankSharePct: number | null;
+    velocity24hPct: number;
+    loanUtilPct: number;
+    reserveRatio: number | null;
+    combinedCreditHeatPct: number | null;
+    activityMomentumRatio: number | null;
+    samplesCount: number;
+  } | null {
+    const cutoff5d = new Date(now.getTime() - 5 * DAY_MS).toISOString();
+    const cutoff3d = new Date(now.getTime() - 3 * DAY_MS).toISOString();
+    const cutoff14d = new Date(now.getTime() - 14 * DAY_MS).toISOString();
+    const row5d = this.sqlite
+      .prepare(
+        `SELECT
+           COUNT(*) AS cnt,
+           AVG(bank_share_pct) AS avg_bank_share,
+           AVG(idle_bank_share_pct) AS avg_idle_share,
+           AVG(velocity_24h_pct) AS avg_velocity,
+           AVG(loan_util_pct) AS avg_util,
+           AVG(reserve_ratio) AS avg_reserve,
+           AVG(combined_credit_heat_pct) AS avg_heat
+         FROM macro_samples
+         WHERE captured_at >= ?`,
+      )
+      .get(cutoff5d) as {
+      cnt: number;
+      avg_bank_share: number | null;
+      avg_idle_share: number | null;
+      avg_velocity: number | null;
+      avg_util: number | null;
+      avg_reserve: number | null;
+      avg_heat: number | null;
+    };
+    const cnt = Number(row5d.cnt ?? 0);
+    if (cnt <= 0) return null;
+
+    const act3 = this.sqlite
+      .prepare(
+        `SELECT AVG(real_activity_24h) AS avg_act FROM macro_samples
+         WHERE captured_at >= ? AND real_activity_24h IS NOT NULL`,
+      )
+      .get(cutoff3d) as { avg_act: number | null };
+    const act14 = this.sqlite
+      .prepare(
+        `SELECT AVG(real_activity_24h) AS avg_act FROM macro_samples
+         WHERE captured_at >= ? AND real_activity_24h IS NOT NULL`,
+      )
+      .get(cutoff14d) as { avg_act: number | null };
+    const activityMomentumRatio =
+      act3.avg_act !== null && act14.avg_act !== null && Number(act14.avg_act) > 0
+        ? Number(act3.avg_act) / Number(act14.avg_act)
+        : null;
+
+    return {
+      bankSharePct: Number(row5d.avg_bank_share ?? 0),
+      idleBankSharePct: row5d.avg_idle_share !== null ? Number(row5d.avg_idle_share) : null,
+      velocity24hPct: Number(row5d.avg_velocity ?? 0),
+      loanUtilPct: Number(row5d.avg_util ?? 0),
+      reserveRatio: row5d.avg_reserve !== null ? Number(row5d.avg_reserve) : null,
+      combinedCreditHeatPct: row5d.avg_heat !== null ? Number(row5d.avg_heat) : null,
+      activityMomentumRatio,
+      samplesCount: cnt,
+    };
+  }
+
+  public getVaultNetFlow5dPct(currentTotalDeposits: number, now: Date = new Date()): number {
+    if (!Number.isFinite(currentTotalDeposits) || currentTotalDeposits <= 0) return 0;
+    const cutoff5d = new Date(now.getTime() - 5 * DAY_MS).toISOString();
+    const depRow = this.sqlite
+      .prepare(
+        `SELECT COALESCE(SUM(original_amount), 0) AS total
+         FROM deposits
+         WHERE source IN ('clod', 'manual') AND created_at >= ?`,
+      )
+      .get(cutoff5d) as { total: number };
+    const wdRow = this.sqlite
+      .prepare(
+        `SELECT COALESCE(SUM(amount), 0) AS total
+         FROM withdrawals
+         WHERE status IN ('sent', 'completed') AND created_at >= ?`,
+      )
+      .get(cutoff5d) as { total: number };
+    const dep5d = fromUnits(Number(depRow.total));
+    const wd5d = fromUnits(Number(wdRow.total));
+    // Positive = net outflow (leaving GoonBank -> hawkish); Negative = net inflow (hoarding -> dovish)
+    return ((wd5d - dep5d) / currentTotalDeposits) * 100;
   }
 
   public getMacro24hTwap(now: Date = new Date()): {
@@ -2879,7 +3084,7 @@ export class GoonBankDB {
       const midUtilPct = (prePool.utilizationPct + postUtilPct) / 2;
 
       const credit = this.getGoonScore(params.clodOwner, params.loanConfig, now, {
-        fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+        fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
         utilizationPct: midUtilPct,
       });
       const tier = credit.tier;
@@ -3370,7 +3575,7 @@ export class GoonBankDB {
     const effectiveRateBps =
       typeof overrideRateBps === 'number' && Number.isFinite(overrideRateBps) && overrideRateBps > 0
         ? Math.round(overrideRateBps)
-        : decisionForDate?.baseDailyRateBps ?? FED_NEUTRAL_BASE_RATE_BPS;
+        : decisionForDate?.savingsDailyRateBps ?? FED_NEUTRAL_BASE_RATE_BPS;
     const rateFraction = effectiveRateBps / 10_000;
 
     const existing = this.sqlite
@@ -3386,12 +3591,15 @@ export class GoonBankDB {
       };
     }
 
+    // 0% savings yield on deposits pledged as ClodStreet Cross-Collateral.
     const eligibleRows = this.sqlite
       .prepare(
-        `SELECT d.clod_owner, SUM(d.remaining_amount) AS eligible_balance
+        `SELECT
+           d.clod_owner,
+           SUM(CASE WHEN d.created_at <= ? THEN d.remaining_amount ELSE 0 END) AS eligible_24h,
+           SUM(d.remaining_amount) AS total_bal
          FROM deposits d
          WHERE d.remaining_amount > 0
-           AND d.created_at <= ?
            AND NOT EXISTS (
              SELECT 1 FROM loans l
              WHERE l.clod_owner = d.clod_owner AND l.status = 'defaulted'
@@ -3399,7 +3607,7 @@ export class GoonBankDB {
          GROUP BY d.clod_owner
          ORDER BY d.clod_owner ASC`,
       )
-      .all(cutoffIso) as Array<{ clod_owner: string; eligible_balance: number }>;
+      .all(cutoffIso) as Array<{ clod_owner: string; eligible_24h: number; total_bal: number }>;
 
     const alreadySentRows = this.sqlite
       .prepare(
@@ -3412,7 +3620,9 @@ export class GoonBankDB {
     const payouts: Array<{ clodOwner: string; eligibleBalance: number; payout: number }> = [];
     for (const row of eligibleRows) {
       if (alreadySentOwners.has(row.clod_owner)) continue;
-      const eligibleUnits = Number(row.eligible_balance);
+      const ccLockedUnits = this.getCrossCollateralPledgedUnits(row.clod_owner);
+      const nonXcUnits = Math.max(0, Number(row.total_bal) - ccLockedUnits);
+      const eligibleUnits = Math.min(Number(row.eligible_24h), nonXcUnits);
       const payoutUnits = Math.floor(eligibleUnits * rateFraction);
       if (payoutUnits <= 0) continue;
       payouts.push({
@@ -3656,6 +3866,14 @@ export class GoonBankDB {
         deductedUnits: number;
       }> = [];
 
+      const lpSnapshot = this.getReservePoolSnapshotOnly(this.getVaultSnapshot().vaultBalance, new Date(createdAtIso));
+      const lpSharePrice = lpSnapshot.sharePrice;
+      const lpSharesStmt = this.sqlite.prepare(
+        `SELECT COALESCE(SUM(shares_units), 0) AS total
+         FROM reserve_share_lots
+         WHERE clod_owner = ? AND shares_units > 0`,
+      );
+
       for (const row of depositorRows) {
         const gbUnits = Number(row.gb_bal);
         if (gbUnits <= 0) continue;
@@ -3663,8 +3881,11 @@ export class GoonBankDB {
         const personalUnits = toUnits(lookupPersonalBalance(row.clod_owner));
         const bondRow = bondPrincipalStmt.get(row.clod_owner) as { total: number };
         const activeBondPrincipalUnits = Number(bondRow.total);
+        const lpRow = lpSharesStmt.get(row.clod_owner) as { total: number };
+        // Include Reserve Share NAV in the combined >1M threshold check without taxing shares twice.
+        const lpNavUnits = Math.round(Number(lpRow.total) * lpSharePrice);
 
-        const combinedUnits = personalUnits + gbUnits + activeBondPrincipalUnits;
+        const combinedUnits = personalUnits + gbUnits + activeBondPrincipalUnits + lpNavUnits;
         const taxableGbUnits = Math.max(0, Math.min(gbUnits, combinedUnits - thresholdUnits));
         // Exact 1% floored to cent: floor(taxableGb * 0.01 * 100) / 100 === floor(taxableGbUnits / 100) cents
         const deductedUnits = Math.floor(taxableGbUnits / 100);
@@ -4029,7 +4250,7 @@ export class GoonBankDB {
     const effectiveRateBps =
       typeof overrideRateBps === 'number' && Number.isFinite(overrideRateBps) && overrideRateBps > 0
         ? Math.round(overrideRateBps)
-        : decisionForDate?.baseDailyRateBps ?? FED_NEUTRAL_BASE_RATE_BPS;
+        : decisionForDate?.savingsDailyRateBps ?? FED_NEUTRAL_BASE_RATE_BPS;
     const rateFraction = effectiveRateBps / 10_000;
 
     return this.transaction(() => {
@@ -4048,19 +4269,22 @@ export class GoonBankDB {
         };
       }
 
+      // 0% savings yield on deposits pledged as ClodStreet Cross-Collateral.
       const eligibleRows = this.sqlite
         .prepare(
-          `SELECT d.clod_owner, SUM(d.remaining_amount) AS eligible_balance
+          `SELECT
+             d.clod_owner,
+             SUM(CASE WHEN d.created_at <= ? THEN d.remaining_amount ELSE 0 END) AS eligible_24h,
+             SUM(d.remaining_amount) AS total_bal
            FROM deposits d
            WHERE d.remaining_amount > 0
-             AND d.created_at <= ?
              AND NOT EXISTS (
                SELECT 1 FROM loans l
                WHERE l.clod_owner = d.clod_owner AND l.status = 'defaulted'
              )
            GROUP BY d.clod_owner`,
         )
-        .all(cutoffIso) as Array<{ clod_owner: string; eligible_balance: number }>;
+        .all(cutoffIso) as Array<{ clod_owner: string; eligible_24h: number; total_bal: number }>;
 
       const insertInterestStmt = this.sqlite.prepare(
         `INSERT INTO deposits (
@@ -4072,7 +4296,9 @@ export class GoonBankDB {
       const payouts: Array<{ clodOwner: string; eligibleBalance: number; payout: number }> = [];
 
       for (const row of eligibleRows) {
-        const eligibleUnits = Number(row.eligible_balance);
+        const ccLockedUnits = this.getCrossCollateralPledgedUnits(row.clod_owner);
+        const nonXcUnits = Math.max(0, Number(row.total_bal) - ccLockedUnits);
+        const eligibleUnits = Math.min(Number(row.eligible_24h), nonXcUnits);
         const payoutUnits = Math.floor(eligibleUnits * rateFraction);
         if (payoutUnits <= 0) continue;
 
@@ -4264,6 +4490,25 @@ export class GoonBankDB {
       )
       .get() as { active_principal: number; active_face: number };
 
+    // Exclude XC-pledged deposits from nightly savings eligibility (0% yield while pledged).
+    const perOwnerRows = this.sqlite
+      .prepare(
+        `SELECT
+           clod_owner,
+           SUM(CASE WHEN created_at <= ? THEN remaining_amount ELSE 0 END) AS elig_24h,
+           SUM(remaining_amount) AS total_bal
+         FROM deposits
+         WHERE remaining_amount > 0
+         GROUP BY clod_owner`,
+      )
+      .all(cutoffIso) as Array<{ clod_owner: string; elig_24h: number; total_bal: number }>;
+    let eligibleNonXcUnits = 0;
+    for (const r of perOwnerRows) {
+      const ccLocked = this.getCrossCollateralPledgedUnits(r.clod_owner);
+      const nonXc = Math.max(0, Number(r.total_bal) - ccLocked);
+      eligibleNonXcUnits += Math.min(Number(r.elig_24h), nonXc);
+    }
+
     const depositsUnits = Number(row.total);
     const activeBondsPrincipalUnits = Number(bondRow.active_principal);
     const activeBondsFaceUnits = Number(bondRow.active_face);
@@ -4273,8 +4518,8 @@ export class GoonBankDB {
       depositsTotal: fromUnits(depositsUnits),
       activeBondsPrincipal: fromUnits(activeBondsPrincipalUnits),
       activeBondsFaceValue: fromUnits(activeBondsFaceUnits),
-      eligible: fromUnits(Number(row.eligible)),
-      locked: fromUnits(Number(row.locked)),
+      eligible: fromUnits(eligibleNonXcUnits),
+      locked: fromUnits(Math.max(0, depositsUnits - eligibleNonXcUnits)),
       activeAccounts: Number(row.active_accounts),
     };
   }
@@ -4873,6 +5118,8 @@ export class GoonBankDB {
   private mapFedDecisionRow(row: {
     run_date: string;
     base_daily_rate_bps: number;
+    policy_daily_rate_bps?: number | null;
+    savings_daily_rate_bps?: number | null;
     bond_1d_rate_bps: number;
     bond_3d_rate_bps: number;
     bond_7d_rate_bps: number;
@@ -4882,18 +5129,52 @@ export class GoonBankDB {
     drivers_json: string;
     decided_at: string;
   }): FedRateDecision {
-    const base = Number(row.base_daily_rate_bps);
+    const savings = Number(row.savings_daily_rate_bps ?? row.base_daily_rate_bps);
+    const policy = Number(row.policy_daily_rate_bps ?? row.base_daily_rate_bps);
     const d1 = Number(row.bond_1d_rate_bps);
     const d3 = Number(row.bond_3d_rate_bps);
     const d7 = Number(row.bond_7d_rate_bps);
     const d30 = Number(row.bond_30d_rate_bps);
-    const { curve, curveShape } = buildYieldCurveFromRates(base, { d1, d3, d7, d30 });
+    const { curve, curveShape } = buildYieldCurveFromRates(savings, { d1, d3, d7, d30 });
     let drivers: FedPolicyDrivers;
     try {
-      drivers = JSON.parse(row.drivers_json) as FedPolicyDrivers;
+      const parsed = JSON.parse(row.drivers_json) as Partial<FedPolicyDrivers>;
+      drivers = {
+        neutralBps: parsed.neutralBps ?? FED_NEUTRAL_BASE_RATE_BPS,
+        vaultFlowHoardingAdjBps: parsed.vaultFlowHoardingAdjBps ?? parsed.hoardingAdjBps ?? 0,
+        creditMarginHeatAdjBps: parsed.creditMarginHeatAdjBps ?? parsed.inflationAdjBps ?? 0,
+        activityMomentumAdjBps: parsed.activityMomentumAdjBps ?? parsed.velocityAdjBps ?? 0,
+        reserveScarcityAdjBps: parsed.reserveScarcityAdjBps ?? parsed.creditReserveAdjBps ?? 0,
+        savingsReserveMultiplier: parsed.savingsReserveMultiplier ?? 1,
+        vaultNetFlow5dPct: parsed.vaultNetFlow5dPct ?? 0,
+        idleBankSharePct: parsed.idleBankSharePct ?? parsed.bankShareOfCirculationPct ?? 0,
+        combinedCreditHeatPct: parsed.combinedCreditHeatPct ?? parsed.loanUtilizationPct ?? 0,
+        activityMomentumRatio: parsed.activityMomentumRatio ?? 1,
+        inflationAdjBps: parsed.inflationAdjBps ?? 0,
+        hoardingAdjBps: parsed.hoardingAdjBps ?? 0,
+        velocityAdjBps: parsed.velocityAdjBps ?? 0,
+        creditReserveAdjBps: parsed.creditReserveAdjBps ?? 0,
+        regime: parsed.regime ?? 'baseline',
+        gaugePosition: parsed.gaugePosition ?? 0,
+        inflation24hPct: parsed.inflation24hPct ?? 0,
+        bankShareOfCirculationPct: parsed.bankShareOfCirculationPct ?? 0,
+        velocity24hPct: parsed.velocity24hPct ?? 0,
+        loanUtilizationPct: parsed.loanUtilizationPct ?? 0,
+        reserveRatio: parsed.reserveRatio ?? null,
+        rationale: parsed.rationale ?? 'Daily GoonBank Federal Reserve policy decision.',
+      };
     } catch {
       drivers = {
         neutralBps: FED_NEUTRAL_BASE_RATE_BPS,
+        vaultFlowHoardingAdjBps: 0,
+        creditMarginHeatAdjBps: 0,
+        activityMomentumAdjBps: 0,
+        reserveScarcityAdjBps: 0,
+        savingsReserveMultiplier: 1,
+        vaultNetFlow5dPct: 0,
+        idleBankSharePct: 0,
+        combinedCreditHeatPct: 0,
+        activityMomentumRatio: 1,
         inflationAdjBps: 0,
         hoardingAdjBps: 0,
         velocityAdjBps: 0,
@@ -4908,11 +5189,21 @@ export class GoonBankDB {
         rationale: 'Daily GoonBank Federal Reserve policy decision.',
       };
     }
+    const stance: FedStance =
+      row.stance === 'crunch' || row.stance === 'dovish' || row.stance === 'neutral' || row.stance === 'hawkish'
+        ? row.stance
+        : getStanceForRate(policy, drivers.reserveRatio);
     return {
       runDate: row.run_date,
-      baseDailyRateBps: base,
-      baseDailyRatePct: Math.round(base) / 100,
-      stance: getStanceForRate(base),
+      policyDailyRateBps: policy,
+      policyDailyRatePct: Math.round(policy) / 100,
+      savingsDailyRateBps: savings,
+      savingsDailyRatePct: Math.round(savings) / 100,
+      realSavingsDailyRatePct: Math.round(savings - 100) / 100,
+      baseDailyRateBps: savings,
+      baseDailyRatePct: Math.round(savings) / 100,
+      stance,
+      xcLtvPct: getXcLtvPctForStance(stance),
       curveShape,
       bond1dRateBps: d1,
       bond3dRateBps: d3,
@@ -4948,10 +5239,35 @@ export class GoonBankDB {
   public getActiveSavingsRateBps(now: Date = new Date()): number {
     const today = getNewYorkDateString(now);
     const todayDecision = this.getFedDecisionForDate(today);
-    if (todayDecision) return todayDecision.baseDailyRateBps;
+    if (todayDecision) return todayDecision.savingsDailyRateBps;
     const latest = this.getLatestFedDecision();
-    if (latest) return latest.baseDailyRateBps;
+    if (latest) return latest.savingsDailyRateBps;
     return FED_NEUTRAL_BASE_RATE_BPS;
+  }
+
+  public getActivePolicyRateBps(now: Date = new Date()): number {
+    const today = getNewYorkDateString(now);
+    const todayDecision = this.getFedDecisionForDate(today);
+    if (todayDecision) return todayDecision.policyDailyRateBps;
+    const latest = this.getLatestFedDecision();
+    if (latest) return latest.policyDailyRateBps;
+    return FED_NEUTRAL_BASE_RATE_BPS;
+  }
+
+  public getIdleBankSharePct(circulatingSupply: number): number | null {
+    if (!Number.isFinite(circulatingSupply) || circulatingSupply <= 0) return null;
+    const rows = this.sqlite
+      .prepare(
+        `SELECT clod_owner, SUM(remaining_amount) AS bal
+         FROM deposits WHERE remaining_amount > 0 GROUP BY clod_owner`,
+      )
+      .all() as Array<{ clod_owner: string; bal: number }>;
+    let idleUnits = 0;
+    for (const r of rows) {
+      const ccLocked = this.getCrossCollateralPledgedUnits(r.clod_owner);
+      idleUnits += Math.max(0, Number(r.bal) - ccLocked);
+    }
+    return Math.min(100, (fromUnits(idleUnits) / circulatingSupply) * 100);
   }
 
   public computeProjectedFedDecision(params?: {
@@ -4963,15 +5279,7 @@ export class GoonBankDB {
     const now = params?.now ?? new Date();
     const runDate = params?.runDate ?? getNewYorkDateString(now);
     const rawMacro = this.getMacroSnapshot<import('./macro.js').MacroTelemetrySnapshot>();
-    const twap = this.getMacro24hTwap(now);
-    const macro =
-      rawMacro && twap
-        ? {
-            ...rawMacro,
-            bankShareOfCirculationPct: Number(twap.bankSharePct.toFixed(2)),
-            velocity24hPct: Number(twap.velocity24hPct.toFixed(2)),
-          }
-        : rawMacro;
+    const smoothed = this.getMacroSmoothedWindow(now);
     const vaultSnap = this.getVaultSnapshot();
     const liveVaultBalance =
       params?.liveVaultBalance !== undefined ? params.liveVaultBalance : vaultSnap.vaultBalance;
@@ -4984,32 +5292,38 @@ export class GoonBankDB {
     const totalObligations = liab.total;
     const liveReserveRatio =
       liveVaultBalance !== null && totalObligations > 0 ? liveVaultBalance / totalObligations : null;
+    const vaultNetFlow5dPct = this.getVaultNetFlow5dPct(liab.depositsTotal, now);
+    const liveIdleShare = rawMacro ? this.getIdleBankSharePct(rawMacro.circulatingSupply) : null;
 
     const prevRow = this.sqlite
       .prepare(
-        `SELECT base_daily_rate_bps
+        `SELECT base_daily_rate_bps, policy_daily_rate_bps
          FROM fed_rate_decisions
          WHERE run_date < ?
          ORDER BY run_date DESC
          LIMIT 1`,
       )
-      .get(runDate) as { base_daily_rate_bps: number } | undefined;
+      .get(runDate) as { base_daily_rate_bps: number; policy_daily_rate_bps?: number | null } | undefined;
 
     return computeFedDecision({
       runDate,
-      macro,
-      loanUtilizationPct: twap ? twap.loanUtilPct : poolMetrics.utilizationPct,
-      reserveRatio: twap?.reserveRatio ?? liveReserveRatio,
-      prevBaseDailyRateBps: prevRow ? Number(prevRow.base_daily_rate_bps) : null,
+      macro: rawMacro,
+      vaultNetFlow5dPct,
+      idleBankSharePct: smoothed?.idleBankSharePct ?? liveIdleShare,
+      combinedCreditHeatPct: smoothed?.combinedCreditHeatPct ?? (rawMacro ? poolMetrics.utilizationPct : null),
+      activityMomentumRatio: smoothed?.activityMomentumRatio ?? 1,
+      loanUtilizationPct: smoothed ? smoothed.loanUtilPct : poolMetrics.utilizationPct,
+      reserveRatio: liveReserveRatio ?? smoothed?.reserveRatio ?? null,
+      prevPolicyDailyRateBps: prevRow
+        ? Number(prevRow.policy_daily_rate_bps ?? prevRow.base_daily_rate_bps)
+        : null,
       now,
     });
   }
 
   /**
-   * Idempotently locks in today's official GoonFed daily policy rate & yield curve
-   * for the given America/New_York date. Once published for a date, it stays fixed
-   * for the full day (giving bond traders a clear daily rate regime while the live
-   * projection previews tomorrow's move).
+   * Idempotently locks in today's official GoonFed daily policy & savings rates + yield curve
+   * for the given America/New_York date.
    */
   public ensureFedDecisionForDate(params?: {
     runDate?: string;
@@ -5023,8 +5337,6 @@ export class GoonBankDB {
     if (!params?.forceRecompute) {
       const existing = this.getFedDecisionForDate(runDate);
       if (existing) {
-        // If today's row was only a cold-start baseline and live Research telemetry has since arrived,
-        // upgrade today's decision once so users immediately see real Research-driven rates.
         const hasMacro = this.getMacroSnapshot() !== null;
         if (existing.drivers.regime !== 'baseline' || !hasMacro) {
           return existing;
@@ -5042,11 +5354,14 @@ export class GoonBankDB {
     this.sqlite
       .prepare(
         `INSERT INTO fed_rate_decisions (
-           run_date, base_daily_rate_bps, bond_1d_rate_bps, bond_3d_rate_bps,
-           bond_7d_rate_bps, bond_30d_rate_bps, stance, curve_shape, drivers_json, decided_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           run_date, base_daily_rate_bps, policy_daily_rate_bps, savings_daily_rate_bps,
+           bond_1d_rate_bps, bond_3d_rate_bps, bond_7d_rate_bps, bond_30d_rate_bps,
+           stance, curve_shape, drivers_json, decided_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(run_date) DO UPDATE SET
            base_daily_rate_bps = excluded.base_daily_rate_bps,
+           policy_daily_rate_bps = excluded.policy_daily_rate_bps,
+           savings_daily_rate_bps = excluded.savings_daily_rate_bps,
            bond_1d_rate_bps = excluded.bond_1d_rate_bps,
            bond_3d_rate_bps = excluded.bond_3d_rate_bps,
            bond_7d_rate_bps = excluded.bond_7d_rate_bps,
@@ -5058,7 +5373,9 @@ export class GoonBankDB {
       )
       .run(
         decision.runDate,
-        decision.baseDailyRateBps,
+        decision.savingsDailyRateBps,
+        decision.policyDailyRateBps,
+        decision.savingsDailyRateBps,
         decision.bond1dRateBps,
         decision.bond3dRateBps,
         decision.bond7dRateBps,
@@ -5073,14 +5390,19 @@ export class GoonBankDB {
   }
 
   public saveFedDecisionForTest(decision: FedRateDecision): void {
+    const policy = decision.policyDailyRateBps ?? decision.baseDailyRateBps;
+    const savings = decision.savingsDailyRateBps ?? decision.baseDailyRateBps;
     this.sqlite
       .prepare(
         `INSERT INTO fed_rate_decisions (
-           run_date, base_daily_rate_bps, bond_1d_rate_bps, bond_3d_rate_bps,
-           bond_7d_rate_bps, bond_30d_rate_bps, stance, curve_shape, drivers_json, decided_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           run_date, base_daily_rate_bps, policy_daily_rate_bps, savings_daily_rate_bps,
+           bond_1d_rate_bps, bond_3d_rate_bps, bond_7d_rate_bps, bond_30d_rate_bps,
+           stance, curve_shape, drivers_json, decided_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(run_date) DO UPDATE SET
            base_daily_rate_bps = excluded.base_daily_rate_bps,
+           policy_daily_rate_bps = excluded.policy_daily_rate_bps,
+           savings_daily_rate_bps = excluded.savings_daily_rate_bps,
            bond_1d_rate_bps = excluded.bond_1d_rate_bps,
            bond_3d_rate_bps = excluded.bond_3d_rate_bps,
            bond_7d_rate_bps = excluded.bond_7d_rate_bps,
@@ -5092,7 +5414,9 @@ export class GoonBankDB {
       )
       .run(
         decision.runDate,
-        decision.baseDailyRateBps,
+        savings,
+        policy,
+        savings,
         decision.bond1dRateBps,
         decision.bond3dRateBps,
         decision.bond7dRateBps,
@@ -5218,6 +5542,61 @@ export class GoonBankDB {
     });
   }
 
+  public getDailyBondQuotaStatus(
+    liveVaultBalance: number | null | undefined,
+    now: Date = new Date(),
+  ): DailyBondQuotaSnapshot {
+    const curve = this.ensureFedDecisionForDate({ now });
+    const runDate = getNewYorkDateString(now);
+    const effectiveVault =
+      liveVaultBalance !== undefined ? liveVaultBalance : this.getVaultSnapshot().vaultBalance;
+    const liab = this.getTotalLiabilities(now);
+    const totalCommitted = liab.depositsTotal + liab.activeBondsFaceValue;
+    const liquidFreeReserve =
+      effectiveVault !== null && Number.isFinite(effectiveVault)
+        ? Math.max(0, effectiveVault - totalCommitted)
+        : null;
+    const reserveRatio =
+      effectiveVault !== null && Number.isFinite(effectiveVault) && totalCommitted > 0
+        ? effectiveVault / totalCommitted
+        : null;
+
+    const todayBonds = this.sqlite
+      .prepare(
+        `SELECT term_days, principal, face_value, purchased_at
+         FROM bonds
+         WHERE status IN ('active', 'matured', 'redeemed_early')
+           AND purchased_at >= ?`,
+      )
+      .all(new Date(now.getTime() - 36 * 60 * 60 * 1000).toISOString()) as Array<{
+      term_days: number;
+      principal: number;
+      face_value: number;
+      purchased_at: string;
+    }>;
+
+    let usedYieldTodayTotal = 0;
+    const usedYieldTodayByTerm: Partial<Record<BondTermDays, number>> = {};
+    for (const b of todayBonds) {
+      if (getNewYorkDateString(new Date(b.purchased_at)) !== runDate) continue;
+      const y = fromUnits(Math.max(0, Number(b.face_value) - Number(b.principal)));
+      usedYieldTodayTotal += y;
+      if (isValidBondTermDays(Number(b.term_days))) {
+        const td = Number(b.term_days) as BondTermDays;
+        usedYieldTodayByTerm[td] = (usedYieldTodayByTerm[td] ?? 0) + y;
+      }
+    }
+
+    return computeDailyBondQuotas({
+      runDate,
+      liquidFreeReserve,
+      reserveRatio,
+      usedYieldTodayTotal,
+      usedYieldTodayByTerm,
+      curve,
+    });
+  }
+
   public purchaseBond(params: {
     clodOwner: string;
     termDays: number;
@@ -5225,20 +5604,24 @@ export class GoonBankDB {
     order?: WithdrawalOrder;
     liveVaultBalance?: number | null;
     now?: Date;
-  }): { ok: true; bond: EnrichedBondRecord; curve: FedRateDecision } | { ok: false; error: string } {
+  }): { ok: true; bond: EnrichedBondRecord; curve: FedRateDecision; buyFee: number } | { ok: false; error: string } {
     const now = params.now ?? new Date();
     const order = params.order ?? 'LIFO';
     if (!isValidBondTermDays(params.termDays)) {
       return { ok: false, error: 'Unsupported GoonBank Bond term. Choose 1, 3, 7, or 30 days.' };
     }
-    const principalUnits = toUnits(params.amount);
-    if (principalUnits < toUnits(BOND_MIN_PRINCIPAL)) {
+    const grossAmountUnits = toUnits(params.amount);
+    if (grossAmountUnits < toUnits(BOND_MIN_PRINCIPAL)) {
       return { ok: false, error: `Minimum GoonBank Bond purchase is ${BOND_MIN_PRINCIPAL} ClodCoins.` };
     }
 
     const curve = this.ensureFedDecisionForDate({ now });
     const lockedDailyRateBps = getCurveRateForTerm(curve, params.termDays);
-    const faceValueUnits = computeBondFaceValueUnits(principalUnits, lockedDailyRateBps, params.termDays);
+    const quote = computeBondPurchaseQuote({
+      grossAmountUnits,
+      termDays: params.termDays,
+      lockedDailyRateBps,
+    });
     const purchasedAtIso = now.toISOString();
     const maturityAtIso = new Date(now.getTime() + params.termDays * DAY_MS).toISOString();
 
@@ -5269,7 +5652,7 @@ export class GoonBankDB {
       const ccLockUnits = this.getCrossCollateralPledgedUnits(params.clodOwner);
       const unlockedUnits = Math.max(0, totalUnits - loanLockUnits - ccLockUnits);
 
-      if (unlockedUnits < principalUnits) {
+      if (unlockedUnits < grossAmountUnits) {
         return {
           ok: false,
           error: `Insufficient unlocked GoonBank balance (${fromUnits(unlockedUnits).toLocaleString('en-US')} available after collateral locks).`,
@@ -5283,19 +5666,42 @@ export class GoonBankDB {
             error: 'Live vault balance unavailable; GoonBank Bond purchases are paused to protect reserve backing.',
           };
         }
+        const quotas = this.getDailyBondQuotaStatus(params.liveVaultBalance, now);
+        if (quotas.paused) {
+          return {
+            ok: false,
+            error: quotas.pauseReason ?? 'New bond purchases are currently paused to protect reserves.',
+          };
+        }
+        const termQuota = quotas.terms.find((t) => t.termDays === params.termDays)!;
+        if (quote.committedYield > termQuota.yieldRemaining + 0.01) {
+          return {
+            ok: false,
+            error: `Exceeds today's remaining ${params.termDays}-day bond quota (${termQuota.principalRemaining.toLocaleString('en-US')} CC remaining today).`,
+          };
+        }
         const totalDepRow = this.sqlite
           .prepare('SELECT COALESCE(SUM(remaining_amount), 0) AS total FROM deposits WHERE remaining_amount > 0')
           .get() as { total: number };
         const activeBondRow = this.sqlite
           .prepare(`SELECT COALESCE(SUM(face_value), 0) AS total FROM bonds WHERE status = 'active'`)
           .get() as { total: number };
-        const freeSurplusUnits =
-          toUnits(params.liveVaultBalance) - Number(totalDepRow.total) - Number(activeBondRow.total);
-        const incrementalInterestUnits = Math.max(0, faceValueUnits - principalUnits);
-        if (freeSurplusUnits < incrementalInterestUnits) {
+        const postDepositsUnits = Number(totalDepRow.total) - grossAmountUnits;
+        const postBondsFaceUnits = Number(activeBondRow.total) + quote.faceValueUnits;
+        const postLiabUnits = postDepositsUnits + postBondsFaceUnits;
+        const vaultUnits = toUnits(params.liveVaultBalance);
+        if (postLiabUnits > 0 && vaultUnits / postLiabUnits < BOND_POST_BUY_MIN_RESERVE_RATIO) {
           return {
             ok: false,
-            error: `Insufficient GoonBank vault reserve surplus to guarantee this bond's yield (${fromUnits(incrementalInterestUnits).toLocaleString('en-US')} yield needed, ${fromUnits(Math.max(0, freeSurplusUnits)).toLocaleString('en-US')} surplus available).`,
+            error: `Purchase would push GoonBank's reserve ratio below ${Math.round(BOND_POST_BUY_MIN_RESERVE_RATIO * 100)}%.`,
+          };
+        }
+        const freeSurplusUnits = vaultUnits - Number(totalDepRow.total) - Number(activeBondRow.total);
+        const netNewLiabUnits = Math.max(0, quote.faceValueUnits - grossAmountUnits);
+        if (freeSurplusUnits < netNewLiabUnits) {
+          return {
+            ok: false,
+            error: `Insufficient GoonBank vault reserve surplus to guarantee this bond's yield (${fromUnits(netNewLiabUnits).toLocaleString('en-US')} yield needed, ${fromUnits(Math.max(0, freeSurplusUnits)).toLocaleString('en-US')} surplus available).`,
           };
         }
       }
@@ -5310,7 +5716,7 @@ export class GoonBankDB {
         )
         .all(params.clodOwner) as Array<{ id: number; remaining_amount: number }>;
 
-      let remaining = principalUnits;
+      let remaining = grossAmountUnits;
       const updStmt = this.sqlite.prepare('UPDATE deposits SET remaining_amount = remaining_amount - ? WHERE id = ?');
       for (const lot of lots) {
         if (remaining <= 0) break;
@@ -5331,14 +5737,24 @@ export class GoonBankDB {
         .run(
           params.clodOwner,
           params.termDays,
-          principalUnits,
+          quote.netPrincipalUnits,
           lockedDailyRateBps,
-          faceValueUnits,
+          quote.faceValueUnits,
           purchasedAtIso,
           maturityAtIso,
         );
 
-      const bond = this.getBondById(Number(res.lastInsertRowid))!;
+      const bondId = Number(res.lastInsertRowid);
+      if (quote.buyFeeUnits > 0) {
+        this.recordBankRevenueEvent({
+          source: 'bond_buy_spread',
+          amountUnits: quote.buyFeeUnits,
+          detail: `${params.termDays}d bond #${bondId} buy spread (${(quote.buySpreadBps / 100).toFixed(2)}%)`,
+          now,
+        });
+      }
+
+      const bond = this.getBondById(bondId)!;
       return {
         ok: true,
         bond: {
@@ -5346,6 +5762,7 @@ export class GoonBankDB {
           valuation: evaluateBondMarkToMarket(bond, curve, now),
         },
         curve,
+        buyFee: quote.buyFee,
       };
     });
   }
@@ -5515,7 +5932,7 @@ export class GoonBankDB {
       bond,
       curve,
       now,
-      params.spreadBps ?? BOND_EARLY_EXIT_SPREAD_BPS,
+      params.spreadBps ?? getBondEarlyExitSpreadBps(bond.termDays),
     );
     const targetStatus: 'matured' | 'redeemed_early' = valuation.isMatured ? 'matured' : 'redeemed_early';
     const payoutUnits = valuation.isMatured ? toUnits(bond.faceValue) : toUnits(valuation.netBuybackPayout);
@@ -5550,6 +5967,7 @@ export class GoonBankDB {
     settlementMarketRateBps: number;
     settlementEntryId: string | null;
     garnishUnits?: number;
+    earlyExitSpreadFeeUnits?: number;
     awardCreditPoints?: boolean;
     now?: Date;
   }):
@@ -5619,6 +6037,15 @@ export class GoonBankDB {
             createdAt: nowIso,
           });
         }
+      }
+
+      if (params.status === 'redeemed_early' && (params.earlyExitSpreadFeeUnits ?? 0) > 0) {
+        this.recordBankRevenueEvent({
+          source: 'bond_sell_spread',
+          amountUnits: params.earlyExitSpreadFeeUnits!,
+          detail: `${bond.termDays}d bond #${bond.id} early-exit spread`,
+          now,
+        });
       }
 
       return {
@@ -6176,5 +6603,702 @@ export class GoonBankDB {
       detail: r.detail,
       createdAt: r.created_at,
     }));
+  }
+
+  // ---- Bank Revenue Ledger & Reserve Pool Shares (Replaces Manual Seeding) ----
+
+  public recordBankRevenueEvent(params: {
+    source: BankRevenueSource;
+    amountUnits: number;
+    clodEntryId?: string | null;
+    detail?: string | null;
+    now?: Date;
+  }): boolean {
+    const amountUnits = Math.max(0, Math.round(params.amountUnits));
+    if (amountUnits <= 0) return false;
+    const nowIso = (params.now ?? new Date()).toISOString();
+    const res = this.sqlite
+      .prepare(
+        `INSERT OR IGNORE INTO bank_revenue_events (source, amount_units, clod_entry_id, detail, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(params.source, amountUnits, params.clodEntryId ?? null, params.detail ?? null, nowIso);
+    return Number(res.changes) > 0;
+  }
+
+  public hasRevenueEntry(clodEntryId: string): boolean {
+    const row = this.sqlite
+      .prepare('SELECT 1 AS found FROM bank_revenue_events WHERE clod_entry_id = ?')
+      .get(clodEntryId);
+    return Boolean(row);
+  }
+
+  public hasReserveStakeEntry(clodEntryId: string): boolean {
+    const row = this.sqlite
+      .prepare('SELECT 1 AS found FROM reserve_share_lots WHERE clod_entry_id = ?')
+      .get(clodEntryId);
+    return Boolean(row);
+  }
+
+  public getBankRevenueSummary(now: Date = new Date()): {
+    total7d: number;
+    avgDaily7d: number;
+    bySource7d: Record<BankRevenueSource, number>;
+    lifetimeTotal: number;
+    bySourceLifetime: Record<BankRevenueSource, number>;
+  } {
+    const cutoff7d = new Date(now.getTime() - 7 * DAY_MS).toISOString();
+    const empty = (): Record<BankRevenueSource, number> => ({
+      bond_buy_spread: 0,
+      bond_sell_spread: 0,
+      xc_fee_share: 0,
+      loan_interest: 0,
+      goonpay_fee: 0,
+    });
+    const bySource7d = empty();
+    const bySourceLifetime = empty();
+
+    const rowsLife = this.sqlite
+      .prepare(`SELECT source, COALESCE(SUM(amount_units), 0) AS total FROM bank_revenue_events GROUP BY source`)
+      .all() as Array<{ source: BankRevenueSource; total: number }>;
+    for (const r of rowsLife) {
+      if (r.source in bySourceLifetime) {
+        bySourceLifetime[r.source] = fromUnits(Number(r.total));
+      }
+    }
+
+    const rows7d = this.sqlite
+      .prepare(
+        `SELECT source, COALESCE(SUM(amount_units), 0) AS total
+         FROM bank_revenue_events WHERE created_at >= ? GROUP BY source`,
+      )
+      .all(cutoff7d) as Array<{ source: BankRevenueSource; total: number }>;
+    for (const r of rows7d) {
+      if (r.source in bySource7d) {
+        bySource7d[r.source] = fromUnits(Number(r.total));
+      }
+    }
+
+    // Loan interest is read directly from loan_repayments to avoid double counting.
+    const loanLife = this.sqlite
+      .prepare(`SELECT COALESCE(SUM(applied_interest), 0) AS total FROM loan_repayments`)
+      .get() as { total: number };
+    const loan7d = this.sqlite
+      .prepare(`SELECT COALESCE(SUM(applied_interest), 0) AS total FROM loan_repayments WHERE created_at >= ?`)
+      .get(cutoff7d) as { total: number };
+    bySourceLifetime.loan_interest = fromUnits(Number(loanLife.total));
+    bySource7d.loan_interest = fromUnits(Number(loan7d.total));
+
+    const sumMap = (m: Record<BankRevenueSource, number>) =>
+      Math.round((Object.values(m).reduce((a, b) => a + b, 0)) * 100) / 100;
+    const total7d = sumMap(bySource7d);
+    const lifetimeTotal = sumMap(bySourceLifetime);
+    return {
+      total7d,
+      avgDaily7d: Math.round((total7d / 7) * 100) / 100,
+      bySource7d,
+      lifetimeTotal,
+      bySourceLifetime,
+    };
+  }
+
+  public getReservePoolSnapshotOnly(
+    liveVaultBalance: number | null | undefined,
+    now: Date = new Date(),
+  ): ReservePoolSnapshot {
+    const effectiveVault =
+      liveVaultBalance !== undefined ? liveVaultBalance : this.getVaultSnapshot().vaultBalance;
+    const depRow = this.sqlite
+      .prepare(`SELECT COALESCE(SUM(remaining_amount), 0) AS total FROM deposits WHERE remaining_amount > 0`)
+      .get() as { total: number };
+    const loanRow = this.sqlite
+      .prepare(
+        `SELECT COALESCE(SUM(remaining_principal), 0) AS total
+         FROM loans WHERE status IN ('pending', 'active')`,
+      )
+      .get() as { total: number };
+    const activeBonds = this.sqlite
+      .prepare(
+        `SELECT principal, face_value, locked_daily_rate_bps, purchased_at, maturity_at
+         FROM bonds WHERE status = 'active'`,
+      )
+      .all() as Array<{
+      principal: number;
+      face_value: number;
+      locked_daily_rate_bps: number;
+      purchased_at: string;
+      maturity_at: string;
+    }>;
+    let bondsBookUnits = 0;
+    let bondsFaceUnits = 0;
+    for (const b of activeBonds) {
+      bondsFaceUnits += Number(b.face_value);
+      bondsBookUnits += computeBondBookValueUnits(
+        {
+          principal: fromUnits(Number(b.principal)),
+          faceValue: fromUnits(Number(b.face_value)),
+          lockedDailyRateBps: Number(b.locked_daily_rate_bps),
+          purchasedAt: b.purchased_at,
+          maturityAt: b.maturity_at,
+        },
+        now,
+      );
+    }
+    const shareRow = this.sqlite
+      .prepare(`SELECT COALESCE(SUM(shares_units), 0) AS total FROM reserve_share_lots WHERE shares_units > 0`)
+      .get() as { total: number };
+
+    return computeReservePoolSnapshot({
+      vaultBalance: effectiveVault,
+      performingLoansPrincipal: fromUnits(Number(loanRow.total)),
+      totalDeposits: fromUnits(Number(depRow.total)),
+      activeBondsBookValue: fromUnits(bondsBookUnits),
+      activeBondsFaceValue: fromUnits(bondsFaceUnits),
+      totalSharesUnits: Number(shareRow.total),
+    });
+  }
+
+  /**
+   * One-time idempotent migration that grandfathers 100% of historical lifetime seeds
+   * from `treasury_seeds` into initial Reserve Shares at 1.0000 CC/share.
+   */
+  public ensureReserveSharesBootstrapped(
+    liveVaultBalance: number | null | undefined,
+    now: Date = new Date(),
+  ): { bootstrapped: boolean; sharesMinted: number; ownersCount: number } {
+    const existing = this.sqlite
+      .prepare(`SELECT COUNT(*) AS cnt FROM reserve_share_lots`)
+      .get() as { cnt: number };
+    if (Number(existing.cnt) > 0) {
+      return { bootstrapped: false, sharesMinted: 0, ownersCount: 0 };
+    }
+
+    const seedRows = this.sqlite
+      .prepare(
+        `SELECT clod_owner, SUM(amount) AS total_seed
+         FROM treasury_seeds
+         GROUP BY clod_owner
+         HAVING SUM(amount) > 0
+         ORDER BY SUM(amount) DESC`,
+      )
+      .all() as Array<{ clod_owner: string; total_seed: number }>;
+
+    if (seedRows.length === 0) {
+      return { bootstrapped: false, sharesMinted: 0, ownersCount: 0 };
+    }
+
+    const snap = this.getReservePoolSnapshotOnly(liveVaultBalance, now);
+    if (snap.reserveEquity === null) {
+      return { bootstrapped: false, sharesMinted: 0, ownersCount: 0 };
+    }
+
+    const totalSeedUnits = seedRows.reduce((s, r) => s + Number(r.total_seed), 0);
+    const initialEquityUnits = Math.max(0, toUnits(snap.reserveEquity));
+    if (totalSeedUnits <= 0 || initialEquityUnits <= 0) {
+      return { bootstrapped: false, sharesMinted: 0, ownersCount: 0 };
+    }
+
+    const nowIso = now.toISOString();
+    return this.transaction(() => {
+      const checkAgain = this.sqlite
+        .prepare(`SELECT COUNT(*) AS cnt FROM reserve_share_lots`)
+        .get() as { cnt: number };
+      if (Number(checkAgain.cnt) > 0) {
+        return { bootstrapped: false, sharesMinted: 0, ownersCount: 0 };
+      }
+
+      const insLot = this.sqlite.prepare(
+        `INSERT INTO reserve_share_lots (
+           clod_owner, shares_units, cost_basis_units, source, clod_entry_id, locked_until, created_at
+         ) VALUES (?, ?, ?, 'grandfathered', NULL, ?, ?)`,
+      );
+      const insEvt = this.sqlite.prepare(
+        `INSERT INTO reserve_share_events (
+           clod_owner, event_type, shares_delta, amount_units, fee_units, share_price_e4, clod_entry_id, detail, created_at
+         ) VALUES (?, 'grandfather', ?, ?, 0, 10000, NULL, ?, ?)`,
+      );
+
+      let remainingShares = initialEquityUnits;
+      let totalMinted = 0;
+      for (let i = 0; i < seedRows.length; i++) {
+        const r = seedRows[i]!;
+        const seedUnits = Number(r.total_seed);
+        const sharesUnits =
+          i === seedRows.length - 1
+            ? Math.max(0, remainingShares)
+            : Math.min(remainingShares, Math.round((initialEquityUnits * seedUnits) / totalSeedUnits));
+        remainingShares -= sharesUnits;
+        if (sharesUnits <= 0) continue;
+
+        insLot.run(r.clod_owner, sharesUnits, seedUnits, nowIso, nowIso);
+        insEvt.run(
+          r.clod_owner,
+          sharesUnits,
+          seedUnits,
+          `Grandfathered lifetime seeds (${fromUnits(seedUnits).toLocaleString('en-US')} CC cost basis)`,
+          nowIso,
+        );
+        totalMinted += sharesUnits;
+      }
+
+      return {
+        bootstrapped: totalMinted > 0,
+        sharesMinted: fromUnits(totalMinted),
+        ownersCount: seedRows.length,
+      };
+    });
+  }
+
+  public getOwnerReserveShareNav(
+    clodOwner: string,
+    liveVaultBalance?: number | null,
+    now: Date = new Date(),
+  ): number {
+    const row = this.sqlite
+      .prepare(`SELECT COALESCE(SUM(shares_units), 0) AS total FROM reserve_share_lots WHERE clod_owner = ? AND shares_units > 0`)
+      .get(clodOwner) as { total: number };
+    const sharesUnits = Number(row.total);
+    if (sharesUnits <= 0) return 0;
+    const snap = this.getReservePoolSnapshotOnly(liveVaultBalance, now);
+    return fromUnits(Math.round(sharesUnits * snap.sharePrice));
+  }
+
+  public getReservePoolState(
+    liveVaultBalance: number | null | undefined,
+    now: Date = new Date(),
+    clodOwner?: string | null,
+  ) {
+    this.ensureReserveSharesBootstrapped(liveVaultBalance, now);
+    const pool = this.getReservePoolSnapshotOnly(liveVaultBalance, now);
+    const revenue = this.getBankRevenueSummary(now);
+    const avgDailyRev = revenue.avgDaily7d;
+    const estDailyYieldPct =
+      pool.reserveEquity && pool.reserveEquity > 0 ? (avgDailyRev / pool.reserveEquity) * 100 : 0;
+    const realDailyYieldPct = estDailyYieldPct - 1.0;
+
+    let user: {
+      totalShares: number;
+      unlockedShares: number;
+      lockedShares: number;
+      currentValue: number;
+      costBasis: number;
+      unrealizedPnl: number;
+      ownershipPct: number;
+      lots: Array<{
+        id: number;
+        shares: number;
+        currentValue: number;
+        costBasis: number;
+        source: ReserveShareSource;
+        lockedUntil: string;
+        isUnlocked: boolean;
+        createdAt: string;
+      }>;
+      recentEvents: Array<{
+        id: number;
+        eventType: string;
+        sharesDelta: number;
+        amount: number;
+        fee: number;
+        sharePrice: number;
+        detail: string | null;
+        createdAt: string;
+      }>;
+    } | null = null;
+
+    if (clodOwner) {
+      const nowIso = now.toISOString();
+      const lotsRaw = this.sqlite
+        .prepare(
+          `SELECT id, shares_units, cost_basis_units, source, locked_until, created_at
+           FROM reserve_share_lots
+           WHERE clod_owner = ? AND shares_units > 0
+           ORDER BY created_at DESC, id DESC`,
+        )
+        .all(clodOwner) as Array<{
+        id: number;
+        shares_units: number;
+        cost_basis_units: number;
+        source: ReserveShareSource;
+        locked_until: string;
+        created_at: string;
+      }>;
+      let totalSharesUnits = 0;
+      let unlockedSharesUnits = 0;
+      let costBasisUnits = 0;
+      const lots = lotsRaw.map((l) => {
+        const sh = Number(l.shares_units);
+        const cb = Number(l.cost_basis_units);
+        const isUnlocked = l.locked_until <= nowIso;
+        totalSharesUnits += sh;
+        if (isUnlocked) unlockedSharesUnits += sh;
+        costBasisUnits += cb;
+        return {
+          id: Number(l.id),
+          shares: fromUnits(sh),
+          currentValue: fromUnits(Math.round(sh * pool.sharePrice)),
+          costBasis: fromUnits(cb),
+          source: l.source,
+          lockedUntil: l.locked_until,
+          isUnlocked,
+          createdAt: l.created_at,
+        };
+      });
+      const currentValue = fromUnits(Math.round(totalSharesUnits * pool.sharePrice));
+      const costBasis = fromUnits(costBasisUnits);
+      const totalShares = fromUnits(totalSharesUnits);
+      const evtsRaw = this.sqlite
+        .prepare(
+          `SELECT id, event_type, shares_delta, amount_units, fee_units, share_price_e4, detail, created_at
+           FROM reserve_share_events
+           WHERE clod_owner = ?
+           ORDER BY created_at DESC, id DESC
+           LIMIT 25`,
+        )
+        .all(clodOwner) as Array<{
+        id: number;
+        event_type: string;
+        shares_delta: number;
+        amount_units: number;
+        fee_units: number;
+        share_price_e4: number;
+        detail: string | null;
+        created_at: string;
+      }>;
+
+      user = {
+        totalShares,
+        unlockedShares: fromUnits(unlockedSharesUnits),
+        lockedShares: fromUnits(Math.max(0, totalSharesUnits - unlockedSharesUnits)),
+        currentValue,
+        costBasis,
+        unrealizedPnl: Math.round((currentValue - costBasis) * 100) / 100,
+        ownershipPct: pool.totalShares > 0 ? Math.round((totalShares / pool.totalShares) * 10_000) / 100 : 0,
+        lots,
+        recentEvents: evtsRaw.map((e) => ({
+          id: Number(e.id),
+          eventType: e.event_type,
+          sharesDelta: fromUnits(Number(e.shares_delta)),
+          amount: fromUnits(Number(e.amount_units)),
+          fee: fromUnits(Number(e.fee_units)),
+          sharePrice: Number(e.share_price_e4) / 10_000,
+          detail: e.detail,
+          createdAt: e.created_at,
+        })),
+      };
+    }
+
+    return {
+      pool: {
+        ...pool,
+        estDailyRevenueYieldPct: Math.round(estDailyYieldPct * 100) / 100,
+        estRealDailyRevenueYieldPct: Math.round(realDailyYieldPct * 100) / 100,
+      },
+      revenue,
+      user,
+    };
+  }
+
+  public stakeReserveSharesFromWalletEntry(params: {
+    clodOwner: string;
+    amount: number;
+    clodEntryId: string;
+    liveVaultBalance?: number | null;
+    memo?: string | null;
+    now?: Date;
+  }): { ok: boolean; duplicate?: boolean; sharesMinted: number; sharePrice: number } {
+    const now = params.now ?? new Date();
+    const amountUnits = toUnits(params.amount);
+    if (amountUnits <= 0) return { ok: false, sharesMinted: 0, sharePrice: 1 };
+
+    this.ensureReserveSharesBootstrapped(params.liveVaultBalance, now);
+
+    return this.transaction(() => {
+      const exists = this.sqlite
+        .prepare(`SELECT 1 AS found FROM reserve_share_lots WHERE clod_entry_id = ?`)
+        .get(params.clodEntryId);
+      if (exists) {
+        return { ok: true, duplicate: true, sharesMinted: 0, sharePrice: 1 };
+      }
+
+      // Compute pre-transfer share price (subtract incoming amount if vault snapshot already includes it).
+      const rawSnap = this.getReservePoolSnapshotOnly(params.liveVaultBalance, now);
+      const sharePrice = rawSnap.sharePrice;
+      const mintedUnits = computeStakeMintSharesUnits(amountUnits, sharePrice);
+      if (mintedUnits <= 0) return { ok: false, sharesMinted: 0, sharePrice };
+
+      const nowIso = now.toISOString();
+      const lockedUntilIso = new Date(now.getTime() + RESERVE_LOCKUP_MS).toISOString();
+      this.sqlite
+        .prepare(
+          `INSERT INTO reserve_share_lots (
+             clod_owner, shares_units, cost_basis_units, source, clod_entry_id, locked_until, created_at
+           ) VALUES (?, ?, ?, 'wallet', ?, ?, ?)`,
+        )
+        .run(params.clodOwner, mintedUnits, amountUnits, params.clodEntryId, lockedUntilIso, nowIso);
+      this.sqlite
+        .prepare(
+          `INSERT INTO reserve_share_events (
+             clod_owner, event_type, shares_delta, amount_units, fee_units, share_price_e4, clod_entry_id, detail, created_at
+           ) VALUES (?, 'stake', ?, ?, 0, ?, ?, ?, ?)`,
+        )
+        .run(
+          params.clodOwner,
+          mintedUnits,
+          amountUnits,
+          Math.round(sharePrice * 10_000),
+          params.clodEntryId,
+          params.memo ? `Wallet stake (${params.memo})` : 'Wallet stake',
+          nowIso,
+        );
+
+      return { ok: true, sharesMinted: fromUnits(mintedUnits), sharePrice };
+    });
+  }
+
+  public stakeReserveSharesFromDeposit(params: {
+    clodOwner: string;
+    amount: number;
+    order?: WithdrawalOrder;
+    liveVaultBalance?: number | null;
+    now?: Date;
+  }):
+    | { ok: true; sharesMinted: number; sharePrice: number; amount: number; lotId: number }
+    | { ok: false; error: string } {
+    const now = params.now ?? new Date();
+    const order = params.order ?? 'LIFO';
+    const amountUnits = toUnits(params.amount);
+    if (amountUnits < toUnits(RESERVE_MIN_STAKE)) {
+      return { ok: false, error: `Minimum Reserve Pool stake is ${RESERVE_MIN_STAKE} CC.` };
+    }
+
+    this.ensureReserveSharesBootstrapped(params.liveVaultBalance, now);
+
+    return this.transaction(() => {
+      const openLoan = this.sqlite
+        .prepare(
+          `SELECT status, collateral_required FROM loans
+           WHERE clod_owner = ? AND status IN ('defaulted', 'active', 'pending')
+           ORDER BY CASE status WHEN 'defaulted' THEN 0 ELSE 1 END LIMIT 1`,
+        )
+        .get(params.clodOwner) as { status: LoanStatus; collateral_required: number } | undefined;
+      if (openLoan?.status === 'defaulted') {
+        return { ok: false, error: 'Cannot stake Reserve Shares while you have an unpaid defaulted loan.' };
+      }
+
+      const sumRow = this.sqlite
+        .prepare(`SELECT COALESCE(SUM(remaining_amount), 0) AS total FROM deposits WHERE clod_owner = ? AND remaining_amount > 0`)
+        .get(params.clodOwner) as { total: number };
+      const totalUnits = Number(sumRow.total);
+      const loanLockUnits = openLoan ? Number(openLoan.collateral_required) : 0;
+      const ccLockUnits = this.getCrossCollateralPledgedUnits(params.clodOwner);
+      const unlockedUnits = Math.max(0, totalUnits - loanLockUnits - ccLockUnits);
+      if (unlockedUnits < amountUnits) {
+        return {
+          ok: false,
+          error: `Insufficient unlocked GoonBank balance (${fromUnits(unlockedUnits).toLocaleString('en-US')} available after collateral locks).`,
+        };
+      }
+
+      const snap = this.getReservePoolSnapshotOnly(params.liveVaultBalance, now);
+      const sharePrice = snap.sharePrice;
+      const mintedUnits = computeStakeMintSharesUnits(amountUnits, sharePrice);
+      if (mintedUnits <= 0) {
+        return { ok: false, error: 'Stake amount is too small to mint shares.' };
+      }
+
+      const orderClause = order === 'LIFO' ? 'created_at DESC, id DESC' : 'created_at ASC, id ASC';
+      const lots = this.sqlite
+        .prepare(
+          `SELECT id, remaining_amount FROM deposits
+           WHERE clod_owner = ? AND remaining_amount > 0
+           ORDER BY ${orderClause}`,
+        )
+        .all(params.clodOwner) as Array<{ id: number; remaining_amount: number }>;
+
+      let rem = amountUnits;
+      const updStmt = this.sqlite.prepare('UPDATE deposits SET remaining_amount = remaining_amount - ? WHERE id = ?');
+      for (const lot of lots) {
+        if (rem <= 0) break;
+        const take = Math.min(Number(lot.remaining_amount), rem);
+        if (take > 0) {
+          updStmt.run(take, lot.id);
+          rem -= take;
+        }
+      }
+
+      const nowIso = now.toISOString();
+      const lockedUntilIso = new Date(now.getTime() + RESERVE_LOCKUP_MS).toISOString();
+      const ins = this.sqlite
+        .prepare(
+          `INSERT INTO reserve_share_lots (
+             clod_owner, shares_units, cost_basis_units, source, clod_entry_id, locked_until, created_at
+           ) VALUES (?, ?, ?, 'deposit', NULL, ?, ?)`,
+        )
+        .run(params.clodOwner, mintedUnits, amountUnits, lockedUntilIso, nowIso);
+
+      this.sqlite
+        .prepare(
+          `INSERT INTO reserve_share_events (
+             clod_owner, event_type, shares_delta, amount_units, fee_units, share_price_e4, clod_entry_id, detail, created_at
+           ) VALUES (?, 'stake', ?, ?, 0, ?, NULL, 'Staked from GoonBank deposits', ?)`,
+        )
+        .run(params.clodOwner, mintedUnits, amountUnits, Math.round(sharePrice * 10_000), nowIso);
+
+      return {
+        ok: true,
+        sharesMinted: fromUnits(mintedUnits),
+        sharePrice,
+        amount: fromUnits(amountUnits),
+        lotId: Number(ins.lastInsertRowid),
+      };
+    });
+  }
+
+  public previewReserveRedemption(params: {
+    clodOwner: string;
+    shares?: number;
+    amount?: number;
+    liveVaultBalance: number | null;
+    now?: Date;
+  }):
+    | {
+        ok: true;
+        sharesToBurnUnits: number;
+        sharesToBurn: number;
+        grossAmount: number;
+        feeUnits: number;
+        fee: number;
+        netPayoutUnits: number;
+        netPayout: number;
+        sharePrice: number;
+      }
+    | { ok: false; error: string } {
+    const now = params.now ?? new Date();
+    const nowIso = now.toISOString();
+    this.ensureReserveSharesBootstrapped(params.liveVaultBalance, now);
+    const snap = this.getReservePoolSnapshotOnly(params.liveVaultBalance, now);
+
+    if (!snap.redemptionsOpen) {
+      return { ok: false, error: snap.redemptionGateReason ?? 'Reserve redemptions are currently paused.' };
+    }
+
+    const unlockedRow = this.sqlite
+      .prepare(
+        `SELECT COALESCE(SUM(shares_units), 0) AS total
+         FROM reserve_share_lots
+         WHERE clod_owner = ? AND shares_units > 0 AND locked_until <= ?`,
+      )
+      .get(params.clodOwner, nowIso) as { total: number };
+    const unlockedUnits = Number(unlockedRow.total);
+
+    const requestedUnits =
+      typeof params.shares === 'number' && Number.isFinite(params.shares) && params.shares > 0
+        ? toUnits(params.shares)
+        : typeof params.amount === 'number' && Number.isFinite(params.amount) && params.amount > 0
+          ? sharesUnitsForTargetNetPayout(params.amount, snap.sharePrice, RESERVE_REDEMPTION_FEE_BPS)
+          : 0;
+
+    if (requestedUnits <= 0) {
+      return { ok: false, error: 'Enter a valid number of shares or CC amount to redeem.' };
+    }
+    if (requestedUnits > unlockedUnits) {
+      return {
+        ok: false,
+        error: `Insufficient unlocked shares (${fromUnits(unlockedUnits).toLocaleString('en-US')} unlocked; stake lots unlock 72h after staking).`,
+      };
+    }
+
+    const quote = computeRedemptionQuote(requestedUnits, snap.sharePrice, RESERVE_REDEMPTION_FEE_BPS);
+    if (quote.netPayoutUnits <= 0) {
+      return { ok: false, error: 'Redemption payout is too small.' };
+    }
+    if (quote.netPayout > snap.maxRedeemablePayout + 0.01) {
+      return {
+        ok: false,
+        error: `Redemption exceeds current solvency cap (${snap.maxRedeemablePayout.toLocaleString('en-US')} CC max while keeping reserves at or above 120%).`,
+      };
+    }
+
+    return {
+      ok: true,
+      sharesToBurnUnits: quote.sharesToBurnUnits,
+      sharesToBurn: quote.sharesToBurn,
+      grossAmount: quote.grossAmount,
+      feeUnits: quote.feeUnits,
+      fee: quote.fee,
+      netPayoutUnits: quote.netPayoutUnits,
+      netPayout: quote.netPayout,
+      sharePrice: quote.sharePrice,
+    };
+  }
+
+  public finalizeReserveRedemption(params: {
+    clodOwner: string;
+    sharesToBurnUnits: number;
+    netPayoutUnits: number;
+    feeUnits: number;
+    sharePrice: number;
+    clodEntryId: string | null;
+    now?: Date;
+  }): { ok: true; sharesBurned: number; netPayout: number } | { ok: false; error: string } {
+    const now = params.now ?? new Date();
+    const nowIso = now.toISOString();
+
+    return this.transaction(() => {
+      const lots = this.sqlite
+        .prepare(
+          `SELECT id, shares_units, cost_basis_units
+           FROM reserve_share_lots
+           WHERE clod_owner = ? AND shares_units > 0 AND locked_until <= ?
+           ORDER BY created_at ASC, id ASC`,
+        )
+        .all(params.clodOwner, nowIso) as Array<{
+        id: number;
+        shares_units: number;
+        cost_basis_units: number;
+      }>;
+
+      let remaining = params.sharesToBurnUnits;
+      const updStmt = this.sqlite.prepare(
+        `UPDATE reserve_share_lots SET shares_units = ?, cost_basis_units = ? WHERE id = ?`,
+      );
+      for (const lot of lots) {
+        if (remaining <= 0) break;
+        const sh = Number(lot.shares_units);
+        const cb = Number(lot.cost_basis_units);
+        const take = Math.min(sh, remaining);
+        const nextSh = sh - take;
+        const nextCb = nextSh <= 0 ? 0 : Math.round((cb * nextSh) / sh);
+        updStmt.run(nextSh, nextCb, lot.id);
+        remaining -= take;
+      }
+
+      if (remaining > 0) {
+        return { ok: false, error: 'Unlocked share balance changed during redemption.' };
+      }
+
+      this.sqlite
+        .prepare(
+          `INSERT INTO reserve_share_events (
+             clod_owner, event_type, shares_delta, amount_units, fee_units, share_price_e4, clod_entry_id, detail, created_at
+           ) VALUES (?, 'redeem', ?, ?, ?, ?, ?, 'Redeemed to Clod wallet (0.50% fee retained)', ?)`,
+        )
+        .run(
+          params.clodOwner,
+          -params.sharesToBurnUnits,
+          params.netPayoutUnits,
+          params.feeUnits,
+          Math.round(params.sharePrice * 10_000),
+          params.clodEntryId,
+          nowIso,
+        );
+
+      return {
+        ok: true,
+        sharesBurned: fromUnits(params.sharesToBurnUnits),
+        netPayout: fromUnits(params.netPayoutUnits),
+      };
+    });
   }
 }

@@ -1,15 +1,21 @@
 import type { MacroRegime, MacroTelemetrySnapshot } from './macro.js';
 
-export type FedStance = 'dovish' | 'neutral' | 'hawkish';
+export type FedStance = 'crunch' | 'dovish' | 'neutral' | 'hawkish';
 export type CurveShape = 'normal' | 'flat' | 'inverted';
 export type BondTermDays = 1 | 3 | 7 | 30;
 
 export const BOND_TERMS: readonly BondTermDays[] = [1, 3, 7, 30] as const;
 
-export const FED_NEUTRAL_BASE_RATE_BPS = 100; // 1.00% / day neutral baseline
-export const FED_MIN_BASE_RATE_BPS = 25; // 0.25% / day floor
-export const FED_MAX_BASE_RATE_BPS = 200; // 2.00% / day ceiling
-export const FED_MAX_DAILY_STEP_BPS = 50; // ±0.50% / day max base rate move vs prior day
+export const FED_NEUTRAL_POLICY_RATE_BPS = 100; // 1.00% / day neutral benchmark
+export const FED_NEUTRAL_BASE_RATE_BPS = FED_NEUTRAL_POLICY_RATE_BPS;
+export const FED_MIN_POLICY_RATE_BPS = 25; // 0.25% / day floor
+export const FED_MAX_POLICY_RATE_BPS = 225; // 2.25% / day ceiling
+export const FED_MIN_SAVINGS_RATE_BPS = 20; // 0.20% / day floor (negative real yield vs 1% tax)
+export const FED_MAX_SAVINGS_RATE_BPS = 200; // 2.00% / day ceiling
+export const FED_MIN_BASE_RATE_BPS = FED_MIN_SAVINGS_RATE_BPS;
+export const FED_MAX_BASE_RATE_BPS = FED_MAX_SAVINGS_RATE_BPS;
+export const FED_MAX_DAILY_STEP_BPS = 25; // ±0.25% / day max policy rate move vs prior day
+export const CLOD_WEALTH_TAX_DAILY_BPS = 100; // Clod's 1.00%/day wealth tax (>1M) hurdle rate
 export const BOND_MIN_DAILY_RATE_BPS = 25; // 0.25% / day floor
 export const BOND_MAX_DAILY_RATE_BPS = 250; // 2.50% / day ceiling
 
@@ -23,6 +29,17 @@ export interface FedCurvePoint {
 
 export interface FedPolicyDrivers {
   neutralBps: number;
+  // New smoothed Clod drivers
+  vaultFlowHoardingAdjBps: number;
+  creditMarginHeatAdjBps: number;
+  activityMomentumAdjBps: number;
+  reserveScarcityAdjBps: number;
+  savingsReserveMultiplier: number;
+  vaultNetFlow5dPct: number;
+  idleBankSharePct: number;
+  combinedCreditHeatPct: number;
+  activityMomentumRatio: number;
+  // Back-compat aliases for UI/API consumers
   inflationAdjBps: number;
   hoardingAdjBps: number;
   velocityAdjBps: number;
@@ -39,9 +56,16 @@ export interface FedPolicyDrivers {
 
 export interface FedRateDecision {
   runDate: string; // America/New_York YYYY-MM-DD
+  policyDailyRateBps: number;
+  policyDailyRatePct: number;
+  savingsDailyRateBps: number;
+  savingsDailyRatePct: number;
+  realSavingsDailyRatePct: number; // savingsDailyRatePct - 1.00% wealth tax
+  // baseDailyRateBps mirrors savingsDailyRateBps for backward compatibility
   baseDailyRateBps: number;
   baseDailyRatePct: number;
   stance: FedStance;
+  xcLtvPct: number; // Cross-collateral max LTV for new opens under this stance
   curveShape: CurveShape;
   bond1dRateBps: number;
   bond3dRateBps: number;
@@ -55,8 +79,13 @@ export interface FedRateDecision {
 export interface ComputeFedDecisionParams {
   runDate: string;
   macro: MacroTelemetrySnapshot | null;
+  vaultNetFlow5dPct?: number;
+  idleBankSharePct?: number | null;
+  combinedCreditHeatPct?: number | null;
+  activityMomentumRatio?: number | null;
   loanUtilizationPct?: number;
   reserveRatio?: number | null;
+  prevPolicyDailyRateBps?: number | null;
   prevBaseDailyRateBps?: number | null;
   now?: Date;
 }
@@ -69,6 +98,44 @@ function round2(val: number): number {
   if (!Number.isFinite(val)) return 0;
   const r = Math.round(val * 100) / 100;
   return r === 0 ? 0 : r;
+}
+
+export function getXcLtvPctForStance(stance: FedStance): number {
+  switch (stance) {
+    case 'dovish':
+      return 85;
+    case 'hawkish':
+      return 65;
+    case 'crunch':
+      return 60;
+    case 'neutral':
+    default:
+      return 80;
+  }
+}
+
+export function getStanceLabel(stance: FedStance): string {
+  switch (stance) {
+    case 'crunch':
+      return 'Liquidity Crunch';
+    case 'dovish':
+      return 'Cheap Money';
+    case 'hawkish':
+      return 'Tightening';
+    case 'neutral':
+    default:
+      return 'Balanced';
+  }
+}
+
+export function computeSavingsReserveMultiplier(reserveRatio: number | null | undefined): number {
+  if (reserveRatio === null || reserveRatio === undefined || !Number.isFinite(reserveRatio)) {
+    return 1;
+  }
+  if (reserveRatio >= 1.5) return 1;
+  if (reserveRatio <= 1.1) return 0.2;
+  // Smooth linear ramp from 0.25 at 1.10x up to 1.00 at 1.50x
+  return round2(0.25 + ((reserveRatio - 1.1) / 0.4) * 0.75);
 }
 
 export function computeBondTotalReturnPct(dailyRateBps: number, termDays: number): number {
@@ -108,43 +175,112 @@ export function buildYieldCurveFromRates(
   return { curve, curveShape };
 }
 
-export function getStanceForRate(baseDailyRateBps: number): FedStance {
-  if (baseDailyRateBps <= 75) return 'dovish';
-  if (baseDailyRateBps >= 126) return 'hawkish';
+export function getStanceForRate(policyDailyRateBps: number, reserveRatio?: number | null): FedStance {
+  if (reserveRatio !== null && reserveRatio !== undefined && Number.isFinite(reserveRatio) && reserveRatio < 1.15) {
+    return 'crunch';
+  }
+  if (policyDailyRateBps <= 80) return 'dovish';
+  if (policyDailyRateBps >= 130) return 'hawkish';
   return 'neutral';
 }
 
+export function computeBondCurveRates(
+  policyDailyRateBps: number,
+  savingsDailyRateBps: number,
+): { d1: number; d3: number; d7: number; d30: number } {
+  if (policyDailyRateBps >= 130) {
+    // Hawkish tightening genuinely flattens and inverts the yield curve.
+    const excess = policyDailyRateBps - 130;
+    const d1 = clamp(
+      savingsDailyRateBps + 5 + Math.round(Math.min(10, excess * 0.25)),
+      BOND_MIN_DAILY_RATE_BPS,
+      BOND_MAX_DAILY_RATE_BPS,
+    );
+    const d3 = clamp(
+      Math.round(savingsDailyRateBps * 0.7 + policyDailyRateBps * 0.3) + 10 - Math.round(excess * 0.25),
+      BOND_MIN_DAILY_RATE_BPS,
+      BOND_MAX_DAILY_RATE_BPS,
+    );
+    const d7 = clamp(
+      Math.round(savingsDailyRateBps * 0.4 + policyDailyRateBps * 0.6) + 15 - Math.round(excess * 0.65),
+      BOND_MIN_DAILY_RATE_BPS,
+      BOND_MAX_DAILY_RATE_BPS,
+    );
+    const d30 = clamp(
+      policyDailyRateBps + 25 - Math.round(excess * 1.35),
+      BOND_MIN_DAILY_RATE_BPS,
+      BOND_MAX_DAILY_RATE_BPS,
+    );
+    return { d1, d3, d7, d30 };
+  }
+
+  // Dovish / Balanced curve: 1d anchored to savings rate so reserve throttling cannot be bypassed.
+  const d1 = clamp(savingsDailyRateBps + 5, BOND_MIN_DAILY_RATE_BPS, BOND_MAX_DAILY_RATE_BPS);
+  const d3 = clamp(
+    Math.round(savingsDailyRateBps * 0.75 + policyDailyRateBps * 0.25) + 15,
+    BOND_MIN_DAILY_RATE_BPS,
+    BOND_MAX_DAILY_RATE_BPS,
+  );
+  const d7 = clamp(
+    Math.round(savingsDailyRateBps * 0.45 + policyDailyRateBps * 0.55) + 25,
+    BOND_MIN_DAILY_RATE_BPS,
+    BOND_MAX_DAILY_RATE_BPS,
+  );
+  const d30 = clamp(
+    Math.round(savingsDailyRateBps * 0.15 + policyDailyRateBps * 0.85) + 40,
+    BOND_MIN_DAILY_RATE_BPS,
+    BOND_MAX_DAILY_RATE_BPS,
+  );
+  return { d1, d3, d7, d30 };
+}
+
 /**
- * Deterministic, transparent GoonFed policy rule driven by GoonBank Research
- * telemetry (macro.ts) + bank credit/reserve health.
- *
- * When no macro snapshot is available yet, returns the exact 100 bps (1.00%/day)
- * neutral baseline so cold-starts and legacy flows stay predictable.
+ * Deterministic GoonFed two-rate policy rule driven by smoothed real Clod flows:
+ * 1. Vault net deposit flow & idle hoarding (primary oscillating force)
+ * 2. Combined GoonBank loan + ClodStreet leveraged/short borrow heat
+ * 3. Self-normalizing activity momentum (3d avg vs 14d baseline)
+ * 4. Smooth reserve-ratio corridor protecting bank solvency
  */
 export function computeFedDecision(params: ComputeFedDecisionParams): FedRateDecision {
   const {
     runDate,
     macro,
+    vaultNetFlow5dPct = 0,
+    idleBankSharePct = null,
+    combinedCreditHeatPct = null,
+    activityMomentumRatio = null,
     loanUtilizationPct = 0,
     reserveRatio = null,
+    prevPolicyDailyRateBps = null,
     prevBaseDailyRateBps = null,
     now = new Date(),
   } = params;
 
   const decidedAt = now.toISOString();
+  const safeReserve = reserveRatio !== null && Number.isFinite(reserveRatio) ? reserveRatio : null;
 
-  if (!macro) {
-    const base = FED_NEUTRAL_BASE_RATE_BPS;
-    const d1 = base + 5;
-    const d3 = base + 15;
-    const d7 = base + 30;
-    const d30 = base + 55;
-    const { curve, curveShape } = buildYieldCurveFromRates(base, { d1, d3, d7, d30 });
+  if (!macro && idleBankSharePct === null && combinedCreditHeatPct === null) {
+    const policy = FED_NEUTRAL_POLICY_RATE_BPS;
+    const savingsMultiplier = computeSavingsReserveMultiplier(safeReserve);
+    const savings = clamp(
+      Math.round(policy * savingsMultiplier),
+      FED_MIN_SAVINGS_RATE_BPS,
+      FED_MAX_SAVINGS_RATE_BPS,
+    );
+    const stance = getStanceForRate(policy, safeReserve);
+    const { d1, d3, d7, d30 } = computeBondCurveRates(policy, savings);
+    const { curve, curveShape } = buildYieldCurveFromRates(savings, { d1, d3, d7, d30 });
     return {
       runDate,
-      baseDailyRateBps: base,
-      baseDailyRatePct: round2(base / 100),
-      stance: getStanceForRate(base),
+      policyDailyRateBps: policy,
+      policyDailyRatePct: round2(policy / 100),
+      savingsDailyRateBps: savings,
+      savingsDailyRatePct: round2(savings / 100),
+      realSavingsDailyRatePct: round2((savings - CLOD_WEALTH_TAX_DAILY_BPS) / 100),
+      baseDailyRateBps: savings,
+      baseDailyRatePct: round2(savings / 100),
+      stance,
+      xcLtvPct: getXcLtvPctForStance(stance),
       curveShape,
       bond1dRateBps: d1,
       bond3dRateBps: d3,
@@ -152,7 +288,16 @@ export function computeFedDecision(params: ComputeFedDecisionParams): FedRateDec
       bond30dRateBps: d30,
       curve,
       drivers: {
-        neutralBps: FED_NEUTRAL_BASE_RATE_BPS,
+        neutralBps: FED_NEUTRAL_POLICY_RATE_BPS,
+        vaultFlowHoardingAdjBps: 0,
+        creditMarginHeatAdjBps: 0,
+        activityMomentumAdjBps: 0,
+        reserveScarcityAdjBps: 0,
+        savingsReserveMultiplier: savingsMultiplier,
+        vaultNetFlow5dPct: 0,
+        idleBankSharePct: 0,
+        combinedCreditHeatPct: 0,
+        activityMomentumRatio: 1,
         inflationAdjBps: 0,
         hoardingAdjBps: 0,
         velocityAdjBps: 0,
@@ -163,123 +308,138 @@ export function computeFedDecision(params: ComputeFedDecisionParams): FedRateDec
         bankShareOfCirculationPct: 0,
         velocity24hPct: 0,
         loanUtilizationPct: round2(loanUtilizationPct),
-        reserveRatio: reserveRatio !== null && Number.isFinite(reserveRatio) ? round2(reserveRatio) : null,
-        rationale: 'Neutral 1.00%/day baseline awaiting live GoonBank Research macro telemetry.',
+        reserveRatio: safeReserve !== null ? round2(safeReserve) : null,
+        rationale: 'Balanced 1.00%/day baseline awaiting smoothed Clod telemetry.',
       },
       decidedAt,
     };
   }
 
-  // 1. Inflation / Treasury Issuance Pressure (-35 to +55 bps)
-  let inflationAdjBps = 0;
-  const gauge = clamp(macro.gaugePosition, -100, 100);
-  if (macro.regime === 'high_issuance') {
-    inflationAdjBps = Math.round(clamp(30 + macro.inflation24hPct * 2.5, 25, 55));
-  } else if (macro.regime === 'expansionary') {
-    inflationAdjBps = Math.round(clamp((gauge / 100) * 35 + Math.max(0, macro.inflation24hPct) * 1.5, 5, 40));
-  } else if (macro.regime === 'contractionary') {
-    inflationAdjBps = Math.round(clamp((gauge / 100) * 35, -35, -5));
-  } else if (macro.regime === 'dormant') {
-    inflationAdjBps = -10;
-  } else {
-    // balanced: gentle nudge from 7d inflation drift
-    inflationAdjBps = Math.round(clamp(macro.inflation7dPct * 1.2, -10, 15));
+  // 1. Vault Net Deposit Flow & Idle Hoarding (-60 to +60 bps)
+  // Positive vaultNetFlow5dPct means net withdrawals (money leaving GoonBank -> hike).
+  // Negative means net inflows (hoarding into GoonBank -> cut).
+  const flowPct = Number.isFinite(vaultNetFlow5dPct) ? vaultNetFlow5dPct : 0;
+  const flowAdj = clamp(flowPct * 1.2, -35, 35);
+  const idleShare = clamp(
+    idleBankSharePct !== null && Number.isFinite(idleBankSharePct)
+      ? idleBankSharePct
+      : macro?.bankShareOfCirculationPct ?? 25,
+    0,
+    100,
+  );
+  let idleAdj = 0;
+  if (idleShare > 35) {
+    idleAdj = -clamp((idleShare - 35) * 0.9, 0, 30);
+  } else if (idleShare < 15 && ((macro?.circulatingSupply ?? 0) > 0 || idleBankSharePct !== null)) {
+    idleAdj = clamp((15 - idleShare) * 1.8, 0, 25);
+  }
+  const vaultFlowHoardingAdjBps = clamp(Math.round(flowAdj + idleAdj), -60, 60);
+
+  // 2. Combined Credit & Margin Heat (-20 to +65 bps)
+  const effectiveHeat = clamp(
+    combinedCreditHeatPct !== null && Number.isFinite(combinedCreditHeatPct)
+      ? combinedCreditHeatPct
+      : loanUtilizationPct,
+    0,
+    200,
+  );
+  let creditMarginHeatAdjBps = 0;
+  if (effectiveHeat < 10) {
+    creditMarginHeatAdjBps = -Math.round(clamp((10 - effectiveHeat) * 2, 0, 20));
+  } else if (effectiveHeat > 20) {
+    creditMarginHeatAdjBps = Math.round(clamp((effectiveHeat - 20) * 1.3, 0, 65));
   }
 
-  // 2. Bank Share / Passive Hoarding Pressure (-40 to +20 bps)
-  // If too much circulating supply sits idle in GoonBank, cut rates to encourage deployment.
-  let hoardingAdjBps = 0;
-  const bankShare = clamp(macro.bankShareOfCirculationPct, 0, 100);
-  if (bankShare > 40) {
-    hoardingAdjBps = -Math.round(clamp((bankShare - 40) * 0.9, 0, 40));
-  } else if (bankShare < 20 && macro.circulatingSupply > 0) {
-    hoardingAdjBps = Math.round(clamp((20 - bankShare) * 1.0, 0, 20));
+  // 3. Self-Normalizing Activity Momentum (-20 to +25 bps)
+  const momentumRatio =
+    activityMomentumRatio !== null && Number.isFinite(activityMomentumRatio) && activityMomentumRatio >= 0
+      ? activityMomentumRatio
+      : 1;
+  let activityMomentumAdjBps = 0;
+  if (momentumRatio < 0.7) {
+    activityMomentumAdjBps = -Math.round(clamp((0.7 - momentumRatio) * 40, 0, 20));
+  } else if (momentumRatio > 1.5) {
+    activityMomentumAdjBps = Math.round(clamp((momentumRatio - 1.5) * 35, 0, 25));
   }
 
-  // 3. Economy Velocity (-25 to +15 bps)
-  let velocityAdjBps = 0;
-  const vel = Math.max(0, macro.velocity24hPct);
-  if (vel < 5) {
-    velocityAdjBps = -Math.round(clamp((5 - vel) * 4, 0, 25));
-  } else if (vel > 35) {
-    velocityAdjBps = Math.round(clamp((vel - 35) * 0.4, 0, 15));
+  // 4. Reserve Scarcity Corridor: policy rate stays elevated when reserves tighten (0 to +30 bps),
+  // while savings rate smoothly scales down to protect solvency.
+  let reserveScarcityAdjBps = 0;
+  if (safeReserve !== null && safeReserve < 1.3) {
+    reserveScarcityAdjBps = Math.round(clamp(((1.3 - safeReserve) / 0.25) * 30, 0, 30));
   }
+  const savingsReserveMultiplier = computeSavingsReserveMultiplier(safeReserve);
 
-  // 4. Loan Pool Utilization & Vault Reserve Guard (-30 to +25 bps)
-  let creditReserveAdjBps = 0;
-  const util = clamp(loanUtilizationPct, 0, 100);
-  if (util >= 40) {
-    creditReserveAdjBps += Math.round(clamp((util - 40) * 0.6, 0, 25));
-  }
-  if (reserveRatio !== null && Number.isFinite(reserveRatio)) {
-    if (reserveRatio < 1.0) {
-      creditReserveAdjBps -= 30;
-    } else if (reserveRatio < 1.1) {
-      creditReserveAdjBps -= 15;
-    }
-  }
-  creditReserveAdjBps = clamp(creditReserveAdjBps, -30, 25);
+  const rawPolicy =
+    FED_NEUTRAL_POLICY_RATE_BPS +
+    vaultFlowHoardingAdjBps +
+    creditMarginHeatAdjBps +
+    activityMomentumAdjBps +
+    reserveScarcityAdjBps;
 
-  const rawBase =
-    FED_NEUTRAL_BASE_RATE_BPS +
-    inflationAdjBps +
-    hoardingAdjBps +
-    velocityAdjBps +
-    creditReserveAdjBps;
-  let baseDailyRateBps = clamp(Math.round(rawBase), FED_MIN_BASE_RATE_BPS, FED_MAX_BASE_RATE_BPS);
-  if (typeof prevBaseDailyRateBps === 'number' && Number.isFinite(prevBaseDailyRateBps)) {
-    baseDailyRateBps = clamp(
-      baseDailyRateBps,
-      Math.round(prevBaseDailyRateBps) - FED_MAX_DAILY_STEP_BPS,
-      Math.round(prevBaseDailyRateBps) + FED_MAX_DAILY_STEP_BPS,
+  let policyDailyRateBps = clamp(Math.round(rawPolicy), FED_MIN_POLICY_RATE_BPS, FED_MAX_POLICY_RATE_BPS);
+  const prevPolicy =
+    typeof prevPolicyDailyRateBps === 'number' && Number.isFinite(prevPolicyDailyRateBps)
+      ? prevPolicyDailyRateBps
+      : typeof prevBaseDailyRateBps === 'number' && Number.isFinite(prevBaseDailyRateBps)
+        ? prevBaseDailyRateBps
+        : null;
+  if (prevPolicy !== null) {
+    policyDailyRateBps = clamp(
+      policyDailyRateBps,
+      Math.round(prevPolicy) - FED_MAX_DAILY_STEP_BPS,
+      Math.round(prevPolicy) + FED_MAX_DAILY_STEP_BPS,
     );
-    baseDailyRateBps = clamp(baseDailyRateBps, FED_MIN_BASE_RATE_BPS, FED_MAX_BASE_RATE_BPS);
-  }
-  const stance = getStanceForRate(baseDailyRateBps);
-
-  // Yield Curve Term Structure:
-  // Baseline normal upward slope: 1d (+5), 3d (+15), 7d (+30), 30d (+55).
-  // Hawkish short-rate spikes flatten/invert the long end (expecting future cuts);
-  // Dovish troughs steepen the long end (rewarding duration lockup).
-  let tilt7d = 0;
-  let tilt30d = 0;
-  if (baseDailyRateBps > 120) {
-    const excess = baseDailyRateBps - 120;
-    tilt7d = -Math.round(excess * 0.35);
-    tilt30d = -Math.round(excess * 0.95);
-  } else if (baseDailyRateBps < 80) {
-    const deficit = 80 - baseDailyRateBps;
-    tilt7d = Math.round(deficit * 0.25);
-    tilt30d = Math.round(deficit * 0.55);
+    policyDailyRateBps = clamp(policyDailyRateBps, FED_MIN_POLICY_RATE_BPS, FED_MAX_POLICY_RATE_BPS);
   }
 
-  const d1 = clamp(baseDailyRateBps + 5, BOND_MIN_DAILY_RATE_BPS, BOND_MAX_DAILY_RATE_BPS);
-  const d3 = clamp(baseDailyRateBps + 15 + Math.round(tilt7d * 0.35), BOND_MIN_DAILY_RATE_BPS, BOND_MAX_DAILY_RATE_BPS);
-  const d7 = clamp(baseDailyRateBps + 30 + tilt7d, BOND_MIN_DAILY_RATE_BPS, BOND_MAX_DAILY_RATE_BPS);
-  const d30 = clamp(baseDailyRateBps + 55 + tilt30d, BOND_MIN_DAILY_RATE_BPS, BOND_MAX_DAILY_RATE_BPS);
-
-  const { curve, curveShape } = buildYieldCurveFromRates(baseDailyRateBps, { d1, d3, d7, d30 });
+  const savingsDailyRateBps = clamp(
+    Math.round(policyDailyRateBps * savingsReserveMultiplier),
+    FED_MIN_SAVINGS_RATE_BPS,
+    FED_MAX_SAVINGS_RATE_BPS,
+  );
+  const stance = getStanceForRate(policyDailyRateBps, safeReserve);
+  const xcLtvPct = getXcLtvPctForStance(stance);
+  const { d1, d3, d7, d30 } = computeBondCurveRates(policyDailyRateBps, savingsDailyRateBps);
+  const { curve, curveShape } = buildYieldCurveFromRates(savingsDailyRateBps, { d1, d3, d7, d30 });
 
   const reasons: string[] = [];
-  if (inflationAdjBps >= 15) reasons.push(`elevated issuance (+${inflationAdjBps} bps)`);
-  else if (inflationAdjBps <= -10) reasons.push(`net contraction (${inflationAdjBps} bps)`);
-  if (hoardingAdjBps <= -10) reasons.push(`high bank deposit share ${round2(bankShare)}% (${hoardingAdjBps} bps)`);
-  else if (hoardingAdjBps >= 10) reasons.push(`low bank share ${round2(bankShare)}% (+${hoardingAdjBps} bps)`);
-  if (velocityAdjBps <= -10) reasons.push(`low ledger velocity ${round2(vel)}% (${velocityAdjBps} bps)`);
-  else if (velocityAdjBps >= 8) reasons.push(`high velocity ${round2(vel)}% (+${velocityAdjBps} bps)`);
-  if (creditReserveAdjBps >= 10) reasons.push(`loan pool demand ${round2(util)}% (+${creditReserveAdjBps} bps)`);
-  else if (creditReserveAdjBps <= -15) reasons.push(`tight reserve guard (${creditReserveAdjBps} bps)`);
+  if (vaultFlowHoardingAdjBps <= -10) {
+    reasons.push(`deposit inflows and ${round2(idleShare)}% idle share (${vaultFlowHoardingAdjBps} bps)`);
+  } else if (vaultFlowHoardingAdjBps >= 10) {
+    reasons.push(`deposit outflows (+${vaultFlowHoardingAdjBps} bps)`);
+  }
+  if (creditMarginHeatAdjBps >= 10) {
+    reasons.push(`borrowing and margin heat ${round2(effectiveHeat)}% (+${creditMarginHeatAdjBps} bps)`);
+  } else if (creditMarginHeatAdjBps <= -10) {
+    reasons.push(`quiet borrowing ${round2(effectiveHeat)}% (${creditMarginHeatAdjBps} bps)`);
+  }
+  if (activityMomentumAdjBps >= 8) {
+    reasons.push(`activity at ${round2(momentumRatio)}x baseline (+${activityMomentumAdjBps} bps)`);
+  } else if (activityMomentumAdjBps <= -8) {
+    reasons.push(`activity at ${round2(momentumRatio)}x baseline (${activityMomentumAdjBps} bps)`);
+  }
+  if (reserveScarcityAdjBps >= 5 && safeReserve !== null) {
+    reasons.push(`reserve ratio ${round2(safeReserve * 100)}% (+${reserveScarcityAdjBps} bps policy, savings scaled to ${Math.round(savingsReserveMultiplier * 100)}%)`);
+  }
 
+  const label = getStanceLabel(stance);
   const rationale =
     reasons.length > 0
-      ? `${stance[0]!.toUpperCase()}${stance.slice(1)} stance (${curveShape} curve): driven by ${reasons.join(', ')}.`
-      : `Balanced ${stance} stance (${curveShape} curve) aligned with steady GoonBank Research flows.`;
+      ? `${label}: ${reasons.join(', ')}.`
+      : `${label}: steady deposit flows, borrowing demand, and healthy vault reserves.`;
 
   return {
     runDate,
-    baseDailyRateBps,
-    baseDailyRatePct: round2(baseDailyRateBps / 100),
+    policyDailyRateBps,
+    policyDailyRatePct: round2(policyDailyRateBps / 100),
+    savingsDailyRateBps,
+    savingsDailyRatePct: round2(savingsDailyRateBps / 100),
+    realSavingsDailyRatePct: round2((savingsDailyRateBps - CLOD_WEALTH_TAX_DAILY_BPS) / 100),
+    baseDailyRateBps: savingsDailyRateBps,
+    baseDailyRatePct: round2(savingsDailyRateBps / 100),
     stance,
+    xcLtvPct,
     curveShape,
     bond1dRateBps: d1,
     bond3dRateBps: d3,
@@ -287,18 +447,28 @@ export function computeFedDecision(params: ComputeFedDecisionParams): FedRateDec
     bond30dRateBps: d30,
     curve,
     drivers: {
-      neutralBps: FED_NEUTRAL_BASE_RATE_BPS,
-      inflationAdjBps,
-      hoardingAdjBps,
-      velocityAdjBps,
-      creditReserveAdjBps,
-      regime: macro.regime,
-      gaugePosition: macro.gaugePosition,
-      inflation24hPct: macro.inflation24hPct,
-      bankShareOfCirculationPct: macro.bankShareOfCirculationPct,
-      velocity24hPct: macro.velocity24hPct,
-      loanUtilizationPct: round2(util),
-      reserveRatio: reserveRatio !== null && Number.isFinite(reserveRatio) ? round2(reserveRatio) : null,
+      neutralBps: FED_NEUTRAL_POLICY_RATE_BPS,
+      vaultFlowHoardingAdjBps,
+      creditMarginHeatAdjBps,
+      activityMomentumAdjBps,
+      reserveScarcityAdjBps,
+      savingsReserveMultiplier,
+      vaultNetFlow5dPct: round2(flowPct),
+      idleBankSharePct: round2(idleShare),
+      combinedCreditHeatPct: round2(effectiveHeat),
+      activityMomentumRatio: round2(momentumRatio),
+      // Back-compat fields mapped to the active drivers
+      inflationAdjBps: creditMarginHeatAdjBps,
+      hoardingAdjBps: vaultFlowHoardingAdjBps,
+      velocityAdjBps: activityMomentumAdjBps,
+      creditReserveAdjBps: reserveScarcityAdjBps,
+      regime: macro?.regime ?? 'balanced',
+      gaugePosition: macro?.gaugePosition ?? 0,
+      inflation24hPct: macro?.inflation24hPct ?? 0,
+      bankShareOfCirculationPct: round2(idleShare),
+      velocity24hPct: macro?.velocity24hPct ?? 0,
+      loanUtilizationPct: round2(loanUtilizationPct),
+      reserveRatio: safeReserve !== null ? round2(safeReserve) : null,
       rationale,
     },
     decidedAt,

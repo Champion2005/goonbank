@@ -18,6 +18,7 @@ export interface BankHealthSnapshot {
   wealthTaxBurnSource: 'observed_3d_avg' | 'estimated_1pct_reserve';
   grossDailyOutflow: number;
   avgDailyLoanRevenue7d: number;
+  avgDailyBankRevenue7d: number;
   netDailyBurn: number;
   seedLeadDays: number;
   runwayDaysToZero: number | null;
@@ -54,6 +55,11 @@ export interface ComputeBankHealthParams {
     totalInterestEarned: number;
     interestEarned7d: number;
     totalRepaid: number;
+  };
+  bankRevenue?: {
+    avgDaily7d: number;
+    total7d: number;
+    lifetimeTotal: number;
   };
   wealthTaxStats: {
     totalBankTax: number;
@@ -98,6 +104,7 @@ export function computeBankHealth(params: ComputeBankHealthParams): BankHealthSn
     fedBaseDailyRateBps,
     activeBondsDailyAccrual,
     loanRevenue,
+    bankRevenue,
     wealthTaxStats,
     counters,
     bondYieldPaidTotal,
@@ -143,7 +150,10 @@ export function computeBankHealth(params: ComputeBankHealthParams): BankHealthSn
     dailySavingsInterestBurn + dailyBondYieldAccrual + estDailyWealthTaxBurn,
   );
   const avgDailyLoanRevenue7d = round2(Math.max(0, loanRevenue.interestEarned7d) / 7);
-  const netDailyBurn = round2(grossDailyOutflow - avgDailyLoanRevenue7d);
+  const avgDailyBankRevenue7d = round2(
+    Math.max(0, bankRevenue ? bankRevenue.avgDaily7d : avgDailyLoanRevenue7d),
+  );
+  const netDailyBurn = round2(grossDailyOutflow - avgDailyBankRevenue7d);
 
   let runwayDaysToZero: number | null = null;
   let estimatedDepletionDateIso: string | null = null;
@@ -196,6 +206,7 @@ export function computeBankHealth(params: ComputeBankHealthParams): BankHealthSn
     wealthTaxBurnSource,
     grossDailyOutflow,
     avgDailyLoanRevenue7d,
+    avgDailyBankRevenue7d,
     netDailyBurn,
     seedLeadDays: SEED_LEAD_DAYS,
     runwayDaysToZero,

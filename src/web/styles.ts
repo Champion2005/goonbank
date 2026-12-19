@@ -309,13 +309,6 @@ export const DASHBOARD_STYLES = `
       min-width: 0;
       flex: 1 1 320px;
     }
-    .cs-promo-eyebrow {
-      font-family: var(--font-mono);
-      font-size: 10.5px;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: var(--gold);
-    }
     .cs-promo-title {
       font-family: var(--font-serif);
       font-size: clamp(1.65rem, 2.7vw, 2.15rem);
@@ -1719,15 +1712,6 @@ export const DASHBOARD_STYLES = `
       background: linear-gradient(90deg, transparent, var(--gold), rgba(243, 239, 230, 0.75), var(--gold), transparent);
       opacity: 0.8;
     }
-    .landing-eyebrow {
-      display: inline-block;
-      font-family: var(--font-mono);
-      font-size: 11px;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: var(--gold);
-      margin-bottom: 10px;
-    }
     .landing-title {
       font-family: var(--font-serif);
       font-size: clamp(2.15rem, 4.4vw, 3.25rem);
@@ -1791,13 +1775,6 @@ export const DASHBOARD_STYLES = `
     }
     .feature-card-link:hover {
       text-decoration: underline;
-    }
-    .health-status-text {
-      font-family: var(--font-mono);
-      font-size: 11.5px;
-      font-weight: 600;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
     }
     .admin-workers-foot {
       margin-top: 14px;

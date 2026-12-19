@@ -33,6 +33,8 @@ export interface PollerHandle {
 
 const SEED_MEMO_REGEX = /^\[?\s*seed\s*\]?(\b|:|-|$)/i;
 const REPAY_MEMO_REGEX = /^\[?\s*(repay|loan[\s_-]*repay|payback)\s*\]?(\b|:|-|$)/i;
+const XC_FEE_SHARE_MEMO_REGEX = /^XC_FEE_SHARE\b/i;
+const RESERVE_STAKE_MEMO_REGEX = /^RESERVE_STAKE\b/i;
 const WEALTH_TAX_MEMO_REGEX = /wealth\s+tax/i;
 const WEALTH_TAX_REFUND_MEMO_REGEX = /wealth\s+tax\s+refund/i;
 
@@ -209,6 +211,42 @@ export async function pollDepositsOnce(deps: {
 
     if (!toIsBank) continue;
 
+    // ClodStreet 50% XC fee share remittance -> record directly in bank revenue ledger (never a deposit!).
+    if (typeof entry.memo === 'string' && XC_FEE_SHARE_MEMO_REGEX.test(entry.memo.trim())) {
+      const insertedRev = db.recordBankRevenueEvent({
+        source: 'xc_fee_share',
+        amountUnits: Math.round(entry.amount * 100),
+        clodEntryId: entryId,
+        detail: entry.memo.trim(),
+        now: new Date(parseEntryTsMs(entry.ts) || now.getTime()),
+      });
+      if (insertedRev) {
+        logger.info(
+          `[deposits] Recorded ClodStreet XC fee share entry=${entryId} from=${from.owner} amount=${entry.amount} memo=${JSON.stringify(entry.memo ?? '')}`,
+        );
+      }
+      continue;
+    }
+
+    // Reserve Pool stake transfer (memo starts with RESERVE_STAKE) -> mint Reserve Shares directly.
+    if (typeof entry.memo === 'string' && RESERVE_STAKE_MEMO_REGEX.test(entry.memo.trim())) {
+      const stakeRes = db.stakeReserveSharesFromWalletEntry({
+        clodOwner: from.owner,
+        amount: entry.amount,
+        clodEntryId: entryId,
+        memo: entry.memo.trim(),
+        now: new Date(parseEntryTsMs(entry.ts) || now.getTime()),
+      });
+      if (stakeRes.ok && !stakeRes.duplicate) {
+        seeded += 1;
+        seededAmount += entry.amount;
+        logger.info(
+          `[reserve] Minted ${stakeRes.sharesMinted} Reserve Shares for ${from.owner} from entry=${entryId} amount=${entry.amount}`,
+        );
+      }
+      continue;
+    }
+
     if (isWealthTaxRefundEntry(entry.memo)) {
       const insertedRefundSeed = db.insertTreasurySeedIfNew({
         clodOwner: from.owner,
@@ -250,8 +288,16 @@ export async function pollDepositsOnce(deps: {
       if (insertedSeed) {
         seeded += 1;
         seededAmount += entry.amount;
+        // Also mint Reserve Shares so SEED transfers automatically join the Reserve Pool.
+        db.stakeReserveSharesFromWalletEntry({
+          clodOwner: from.owner,
+          amount: entry.amount,
+          clodEntryId: entryId,
+          memo: entry.memo ?? 'SEED',
+          now: new Date(parseEntryTsMs(entry.ts) || now.getTime()),
+        });
         logger.info(
-          `[deposits] Recorded treasury seed entry=${entryId} from=${from.owner} amount=${entry.amount} memo=${JSON.stringify(entry.memo ?? '')}`,
+          `[deposits] Recorded reserve seed entry=${entryId} from=${from.owner} amount=${entry.amount} memo=${JSON.stringify(entry.memo ?? '')}`,
         );
       }
       continue;

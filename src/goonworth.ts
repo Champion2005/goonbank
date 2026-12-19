@@ -57,6 +57,14 @@ export function initGoonWorthTables(sqlite: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_net_worth_snapshots_owner_captured
       ON net_worth_snapshots (clod_owner, captured_at);
   `);
+  const cols = new Set(
+    (sqlite.prepare('PRAGMA table_info(net_worth_snapshots)').all() as Array<{ name: string }>).map(
+      (c) => c.name,
+    ),
+  );
+  if (!cols.has('reserve_shares')) {
+    sqlite.exec('ALTER TABLE net_worth_snapshots ADD COLUMN reserve_shares INTEGER NOT NULL DEFAULT 0');
+  }
   initializedDbs.add(sqlite);
 }
 
@@ -143,6 +151,7 @@ export interface NetWorthSnapshotInput {
   bonds: number;
   clodStreet: number;
   loans: number;
+  reserveShares?: number;
 }
 
 export interface NetWorthHistoryPoint {
@@ -154,6 +163,7 @@ export interface NetWorthHistoryPoint {
   bonds: number;
   clodStreet: number;
   loans: number;
+  reserveShares: number;
 }
 
 interface RawSnapshotRow {
@@ -165,6 +175,7 @@ interface RawSnapshotRow {
   bonds: number;
   clodstreet: number;
   loans: number;
+  reserve_shares?: number;
   captured_at: string;
 }
 
@@ -183,6 +194,7 @@ export function recordNetWorthSnapshot(
   const bondsUnits = toSignedUnits(snapshot.bonds);
   const clodStreetUnits = toSignedUnits(snapshot.clodStreet);
   const loansUnits = toSignedUnits(snapshot.loans);
+  const reserveSharesUnits = toSignedUnits(snapshot.reserveShares ?? 0);
 
   const last = sqlite
     .prepare(
@@ -218,8 +230,8 @@ export function recordNetWorthSnapshot(
   const info = sqlite
     .prepare(
       `INSERT INTO net_worth_snapshots (
-        clod_owner, net_worth, wallet, deposits, bonds, clodstreet, loans, captured_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        clod_owner, net_worth, wallet, deposits, bonds, clodstreet, loans, reserve_shares, captured_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       snapshot.clodOwner,
@@ -229,6 +241,7 @@ export function recordNetWorthSnapshot(
       bondsUnits,
       clodStreetUnits,
       loansUnits,
+      reserveSharesUnits,
       now.toISOString(),
     );
 
@@ -249,6 +262,7 @@ function mapSnapshotRow(row: RawSnapshotRow): NetWorthHistoryPoint {
     bonds: fromUnits(Number(row.bonds)),
     clodStreet: fromUnits(Number(row.clodstreet)),
     loans: fromUnits(Number(row.loans)),
+    reserveShares: fromUnits(Number(row.reserve_shares ?? 0)),
   };
 }
 
@@ -264,7 +278,7 @@ export function getNetWorthHistory(
   if (spanMs === null) {
     const rows = sqlite
       .prepare(
-        `SELECT id, clod_owner, net_worth, wallet, deposits, bonds, clodstreet, loans, captured_at
+        `SELECT id, clod_owner, net_worth, wallet, deposits, bonds, clodstreet, loans, reserve_shares, captured_at
          FROM net_worth_snapshots
          WHERE clod_owner = ?
          ORDER BY captured_at ASC, id ASC`,
@@ -276,7 +290,7 @@ export function getNetWorthHistory(
   const sinceIso = new Date(now.getTime() - spanMs).toISOString();
   const rows = sqlite
     .prepare(
-      `SELECT id, clod_owner, net_worth, wallet, deposits, bonds, clodstreet, loans, captured_at
+      `SELECT id, clod_owner, net_worth, wallet, deposits, bonds, clodstreet, loans, reserve_shares, captured_at
        FROM net_worth_snapshots
        WHERE clod_owner = ? AND captured_at >= ?
        ORDER BY captured_at ASC, id ASC`,
@@ -371,6 +385,7 @@ export interface GoonWorthPayload {
   bondsRateGainPnl: number;
   clodStreet: number;
   clodStreetConnected: boolean;
+  reserveShares: number;
   loans: number;
   loansPrincipal: number;
   loansAccruedInterest: number;
@@ -470,11 +485,13 @@ export async function computeGoonWorth(params: ComputeGoonWorthParams): Promise<
   const walletUnits = toSignedUnits(walletRes.balance);
   const depositsUnits = toSignedUnits(balanceBreakdown.total);
   const clodStreetUnits = toSignedUnits(csRes.netClodStreetEquity);
+  const reserveShares = db.getOwnerReserveShareNav(clodOwner, db.getVaultSnapshot().vaultBalance, now);
+  const reserveSharesUnits = toSignedUnits(reserveShares);
   const loansUnits = loansPrincipalUnits + loansInterestUnits;
 
   // Exact Net Worth Formula (NO DOUBLE COUNTING):
   // XC-pledged deposits live inside `deposits`, while `clodStreet` excludes `crossMargin`.
-  const totalAssetsUnits = walletUnits + depositsUnits + bondsMtmUnits + clodStreetUnits;
+  const totalAssetsUnits = walletUnits + depositsUnits + bondsMtmUnits + clodStreetUnits + reserveSharesUnits;
   const totalLiabilitiesUnits = loansUnits;
   const netWorthUnits = totalAssetsUnits - totalLiabilitiesUnits;
 
@@ -506,6 +523,7 @@ export async function computeGoonWorth(params: ComputeGoonWorthParams): Promise<
         bonds,
         clodStreet,
         loans,
+        reserveShares,
       },
       {
         force: forceSnapshot,
@@ -525,6 +543,7 @@ export async function computeGoonWorth(params: ComputeGoonWorthParams): Promise<
     bonds,
     clodStreet,
     loans,
+    reserveShares,
   };
 
   const historyRaw = storedHistory.slice();
@@ -564,6 +583,7 @@ export async function computeGoonWorth(params: ComputeGoonWorthParams): Promise<
     bondsRateGainPnl: fromUnits(bondsRateGainUnits),
     clodStreet,
     clodStreetConnected: csRes.connected,
+    reserveShares,
     loans,
     loansPrincipal: fromUnits(loansPrincipalUnits),
     loansAccruedInterest: fromUnits(loansInterestUnits),

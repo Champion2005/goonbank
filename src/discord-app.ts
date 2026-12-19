@@ -161,7 +161,7 @@ export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
     {
       type: 1,
       name: 'seed',
-      description: 'Seed vault reserves (SEED memo, non-withdrawable)',
+      description: 'Stake CC into the GoonBank Reserve Pool (mints Reserve Shares)',
       options: [{ type: 10, name: 'amount', description: 'Amount to seed', required: true }],
     },
     {
@@ -317,7 +317,7 @@ export async function handleGoonBankDiscordCommand(
         '`goonpay <@user|id> <amount> [from] [to] [note]` — instant P2P transfer',
         '`networth [1d|7d|30d|all]` — GoonWorth™ balance sheet',
         '`xc <on|off>` — toggle 80% LTV ClodStreet cross-collateral',
-        '`seed <amount>` — seed vault reserves (non-withdrawable)',
+        '`seed <amount>` — stake CC into Reserve Pool (mints redeemable Reserve Shares)',
         '`activity [type] [page]` — personal transaction history',
         '`rates` — live Federal Reserve rate, bond curve & loan tiers',
         '`health` — admin-only solvency, burn & runway report',
@@ -601,7 +601,8 @@ export async function handleGoonBankDiscordCommand(
     return reply(
       [
         '**GoonBank Live Rates**',
-        `Federal Reserve Base: **${fmt(Number(fed.baseDailyRateBps ?? 0) / 100)}%/d** (${String(fed.stance ?? 'neutral')})`,
+        `Savings Rate: **${fmt(Number(fed.savingsDailyRateBps ?? fed.baseDailyRateBps ?? 0) / 100)}%/d** (after 1% tax: **${Number(fed.realSavingsDailyRatePct ?? 0) >= 0 ? '+' : ''}${fmt(fed.realSavingsDailyRatePct ?? 0)}%/d**)`,
+        `Policy Rate (margin & loans): **${fmt(Number(fed.policyDailyRateBps ?? fed.baseDailyRateBps ?? 0) / 100)}%/d** · XC LTV: **${fmt(fed.xcLtvPct ?? 80, 0)}%**`,
         curve ? `Bond Curve: ${curve}` : '',
         tierLine ? `Loan Tiers: ${tierLine}` : '',
       ]

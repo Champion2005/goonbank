@@ -255,7 +255,7 @@ export async function runDailyInterestOnce(deps: {
 
   // Offline / unit-test path (no live Clod client): retain legacy internal deposit credit behavior.
   if (!clod) {
-    const execution = db.executeDailyInterest(runDate, now, fedDecision.baseDailyRateBps);
+    const execution = db.executeDailyInterest(runDate, now, fedDecision.savingsDailyRateBps);
     const liabilities = db.getTotalLiabilities(now).total;
 
     if (!execution.executed) {
@@ -298,7 +298,7 @@ export async function runDailyInterestOnce(deps: {
 
   // Live Clod path: pay nightly savings interest DIRECTLY on-ledger to `wallet@<owner>`
   // without creating any internal SQLite deposit IOUs, verifying vault liquidity first!
-  const plan = db.computeDailyInterestPayouts(runDate, now, fedDecision.baseDailyRateBps);
+  const plan = db.computeDailyInterestPayouts(runDate, now, fedDecision.savingsDailyRateBps);
   const liabilitiesSnap = db.getTotalLiabilities(now);
 
   if (plan.alreadyExecuted) {

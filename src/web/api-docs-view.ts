@@ -336,7 +336,7 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
             <span class="api-path">/api/v1/cross-collateral</span>
             <span class="api-auth-label">Bearer Clod Token</span>
           </div>
-          <p class="muted" style="font-size:13px;"><span class="mono">GET</span> returns opt-in status, max pledgeable, 80% LTV limit, pledged amount, and total seized. <span class="mono">POST</span> toggles opt-in via <span class="mono">{ "enabled": true | false }</span> (disabling requires 0 pledged).</p>
+          <p class="muted" style="font-size:13px;"><span class="mono">GET</span> returns opt-in status, max pledgeable, regime-adjusted LTV limit, pledged amount, and total seized. <span class="mono">POST</span> toggles opt-in via <span class="mono">{ "enabled": true | false }</span> (disabling requires 0 pledged). Pledged deposits earn 0% savings yield while locked.</p>
         </section>
 
         <section class="card api-doc-card" data-api-cat="other">
@@ -345,12 +345,12 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
             <span class="api-path">/api/v1/seed</span>
             <span class="api-auth-label">Bearer Clod Token</span>
           </div>
-          <p class="muted" style="font-size:13px;">Transfers ClodCoins from the caller&rsquo;s wallet to GoonBank vault reserves with memo <span class="mono">SEED</span>. Does <strong>not</strong> add to withdrawable deposits.</p>
+          <p class="muted" style="font-size:13px;">Transfers ClodCoins from the caller&rsquo;s wallet to GoonBank vault reserves with memo <span class="mono">SEED</span> and mints redeemable Reserve Pool shares (72h lockup, 0.50% exit fee, 120% reserve floor). Also see <span class="mono">GET /api/v1/reserve</span>, <span class="mono">POST /api/v1/reserve/stake</span>, and <span class="mono">POST /api/v1/reserve/redeem</span>.</p>
           <pre class="api-pre">// Request
 { "amount": 100000 }
 
 // 200 Response
-{ "ok": true, "entryId": "8407", "amount": 100000 }</pre>
+{ "ok": true, "entryId": "8407", "amount": 100000, "sharesMinted": 100000, "sharePrice": 1 }</pre>
         </section>
 
         <section class="card api-doc-card" data-api-cat="other">

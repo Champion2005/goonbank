@@ -9,7 +9,7 @@ export const RESEARCH_PAGE_HTML = `    <!-- PAGE 3: RESEARCH -->
       <section class="card highlight" style="margin-bottom:20px;">
         <div class="section-head">
           <h2 class="section-title">Treasury Flow Macro Gauge</h2>
-          <span class="tag dormant" id="macroRegimeTag">syncing</span>
+          <span class="mono muted" id="macroRegimeTag" style="font-size:12px;">Syncing</span>
         </div>
 
         <div class="macro-gauge">
@@ -204,7 +204,7 @@ export const RESEARCH_CLIENT_SCRIPT = `    if (!state.research) {
         }
         const regime = String(m.regime || 'dormant');
         if (regimeEl) {
-          regimeEl.className = 'tag ' + regime;
+          regimeEl.className = 'mono muted';
           regimeEl.textContent = researchRegimeLabel(regime);
         }
         if (needleEl) {
@@ -303,7 +303,7 @@ export const RESEARCH_CLIENT_SCRIPT = `    if (!state.research) {
             : 'Clod telemetry unavailable';
         }
         if (regimeEl) {
-          regimeEl.className = 'tag dormant';
+          regimeEl.className = 'mono muted';
           regimeEl.textContent = data.clodConnected ? 'syncing' : 'offline';
         }
         if (needleEl) {

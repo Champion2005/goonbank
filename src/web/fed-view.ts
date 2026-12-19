@@ -14,41 +14,47 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
 
         <div class="grid-3" style="margin-bottom:14px;">
           <div class="mini-stat">
-            <div class="k">Today&rsquo;s Savings Rate</div>
+            <div class="k">Savings Rate</div>
             <div class="v gold" id="fedCurrentRate" style="font-size:1.4rem;">1.00% / day</div>
+            <div class="muted" id="fedRealSavingsRate" style="font-size:11.5px;margin-top:4px;">After 1% wealth tax: 0.00% / day</div>
           </div>
           <div class="mini-stat">
-            <div class="k">Projected Next Rate</div>
+            <div class="k">Policy Rate (Margin &amp; Loans)</div>
             <div class="v" id="fedProjectedRate" style="font-size:1.4rem;">1.00% / day</div>
+            <div class="muted" id="fedPolicyMeta" style="font-size:11.5px;margin-top:4px;">Tomorrow est: 1.00% · XC LTV: 80%</div>
           </div>
           <div class="mini-stat">
             <div class="k">30-Day Bond Yield</div>
-            <div class="v pos" id="fed30dRate" style="font-size:1.4rem;">1.55% / day</div>
+            <div class="v pos" id="fed30dRate" style="font-size:1.4rem;">1.40% / day</div>
+            <div class="muted" id="fedCurveShapeMeta" style="font-size:11.5px;margin-top:4px;">Curve: normal</div>
           </div>
         </div>
 
-        <p class="muted" style="font-size:12.5px;margin-bottom:14px;">
-          Daily savings and bond rates adjust automatically at 12:00 AM ET from live treasury issuance, deposit share, velocity, and credit demand.
+        <p class="muted" id="fedRationaleText" style="font-size:12.5px;margin-bottom:14px;">
+          Rates update daily at 12:00 AM ET from smoothed deposit flows, borrowing and margin demand, activity momentum, and reserve health.
         </p>
 
-        <div class="grid-4" style="margin-bottom:16px;">
+        <div class="grid-4" style="margin-bottom:14px;">
           <div class="mini-stat">
-            <div class="k">Inflation / Issuance</div>
-            <div class="v" id="fedDriverInfl">0 bps</div>
-          </div>
-          <div class="mini-stat">
-            <div class="k">Bank Share</div>
+            <div class="k">Deposit Flows &amp; Hoarding</div>
             <div class="v" id="fedDriverHoard">0 bps</div>
           </div>
           <div class="mini-stat">
-            <div class="k">Economy Velocity</div>
+            <div class="k">Credit &amp; Margin Heat</div>
+            <div class="v" id="fedDriverInfl">0 bps</div>
+          </div>
+          <div class="mini-stat">
+            <div class="k">Activity Momentum</div>
             <div class="v" id="fedDriverVel">0 bps</div>
           </div>
           <div class="mini-stat">
-            <div class="k">Credit &amp; Reserve</div>
+            <div class="k">Reserve Adjustment</div>
             <div class="v" id="fedDriverCred">0 bps</div>
+            <div class="muted" id="fedSavingsMultMeta" style="font-size:11px;margin-top:3px;">Savings scale: 100%</div>
           </div>
         </div>
+
+        <div id="fedBondQuotasRow" class="grid-4" style="margin-bottom:16px;"></div>
 
         <div class="fed-curve-wrap">
           <div class="section-head" style="margin-bottom:8px;">
@@ -174,7 +180,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
             <thead>
               <tr>
                 <th>Date (EST)</th>
-                <th>Stance</th>
+                <th class="num">Policy / d</th>
                 <th class="num">Savings / d</th>
                 <th class="num">1D Bond</th>
                 <th class="num">3D Bond</th>
@@ -605,22 +611,43 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       const cur = data.current;
       const proj = data.projected || cur;
       const deltaBps = Number(data.projectedDeltaBps || 0);
+      const savingsBps = cur.savingsDailyRateBps ?? cur.baseDailyRateBps;
+      const policyBps = cur.policyDailyRateBps ?? cur.baseDailyRateBps;
+      const projPolicyBps = proj.policyDailyRateBps ?? proj.baseDailyRateBps;
+      const realPct = typeof cur.realSavingsDailyRatePct === 'number'
+        ? cur.realSavingsDailyRatePct
+        : Math.round(savingsBps - 100) / 100;
 
       const dateEl = document.getElementById('fedDecisionDate');
       if (dateEl) dateEl.textContent = 'Policy Date: ' + cur.runDate + ' EST';
 
       const curRateEl = document.getElementById('fedCurrentRate');
-      if (curRateEl) curRateEl.textContent = fedFmtPct2(cur.baseDailyRateBps) + ' / day';
+      if (curRateEl) curRateEl.textContent = fedFmtPct2(savingsBps) + ' / day';
+
+      const realEl = document.getElementById('fedRealSavingsRate');
+      if (realEl) {
+        realEl.textContent = 'After 1% wealth tax: ' + (realPct >= 0 ? '+' : '−') + Math.abs(realPct).toFixed(2) + '% / day';
+        realEl.className = realPct < 0 ? 'neg' : 'muted';
+      }
 
       const projRateEl = document.getElementById('fedProjectedRate');
       if (projRateEl) {
-        const deltaStr = deltaBps === 0 ? ' (steady)' : ' (' + fedFmtBpsSigned(deltaBps) + ')';
-        projRateEl.textContent = fedFmtPct2(proj.baseDailyRateBps) + ' / d' + deltaStr;
-        projRateEl.className = 'v ' + (deltaBps > 0 ? 'gold' : deltaBps < 0 ? 'pos' : '');
+        projRateEl.textContent = fedFmtPct2(policyBps) + ' / day';
+        projRateEl.className = 'v';
+      }
+      const policyMetaEl = document.getElementById('fedPolicyMeta');
+      if (policyMetaEl) {
+        const deltaStr = deltaBps === 0 ? 'steady' : fedFmtBpsSigned(deltaBps);
+        policyMetaEl.textContent = 'Tomorrow est: ' + fedFmtPct2(projPolicyBps) + ' (' + deltaStr + ') · XC LTV: ' + (cur.xcLtvPct || 80) + '%';
       }
 
       const rate30El = document.getElementById('fed30dRate');
       if (rate30El) rate30El.textContent = fedFmtPct2(cur.bond30dRateBps) + ' / day';
+      const curveMetaEl = document.getElementById('fedCurveShapeMeta');
+      if (curveMetaEl) curveMetaEl.textContent = 'Curve: ' + (cur.curveShape || 'normal');
+
+      const ratEl = document.getElementById('fedRationaleText');
+      if (ratEl && cur.drivers?.rationale) ratEl.textContent = cur.drivers.rationale;
 
       const setDriver = (id, val) => {
         const el = document.getElementById(id);
@@ -628,10 +655,30 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
         el.textContent = fedFmtBpsSigned(val);
         el.className = 'v ' + (val > 0 ? 'gold' : val < 0 ? 'neg' : 'muted');
       };
-      setDriver('fedDriverInfl', cur.drivers?.inflationAdjBps || 0);
-      setDriver('fedDriverHoard', cur.drivers?.hoardingAdjBps || 0);
-      setDriver('fedDriverVel', cur.drivers?.velocityAdjBps || 0);
-      setDriver('fedDriverCred', cur.drivers?.creditReserveAdjBps || 0);
+      setDriver('fedDriverInfl', cur.drivers?.creditMarginHeatAdjBps ?? cur.drivers?.inflationAdjBps ?? 0);
+      setDriver('fedDriverHoard', cur.drivers?.vaultFlowHoardingAdjBps ?? cur.drivers?.hoardingAdjBps ?? 0);
+      setDriver('fedDriverVel', cur.drivers?.activityMomentumAdjBps ?? cur.drivers?.velocityAdjBps ?? 0);
+      setDriver('fedDriverCred', cur.drivers?.reserveScarcityAdjBps ?? cur.drivers?.creditReserveAdjBps ?? 0);
+      const multEl = document.getElementById('fedSavingsMultMeta');
+      if (multEl) {
+        const mult = typeof cur.drivers?.savingsReserveMultiplier === 'number' ? cur.drivers.savingsReserveMultiplier : 1;
+        multEl.textContent = 'Savings scale: ' + Math.round(mult * 100) + '%';
+      }
+
+      const quotaEl = document.getElementById('fedBondQuotasRow');
+      if (quotaEl && data.quotas) {
+        if (data.quotas.paused) {
+          quotaEl.innerHTML = '<div class="mini-stat" style="grid-column:1 / -1;"><div class="k">Daily Bond Quotas</div><div class="muted" style="font-size:12.5px;margin-top:4px;">' + esc(data.quotas.pauseReason || 'New bond issuance paused below 115% reserve ratio.') + '</div></div>';
+        } else {
+          quotaEl.innerHTML = (data.quotas.terms || []).map((t) => (
+            '<div class="mini-stat">' +
+              '<div class="k">' + t.termDays + 'D Quota Left Today</div>' +
+              '<div class="v" style="font-size:1.05rem;">' + fmtNum(t.principalRemaining) + ' CC</div>' +
+              '<div class="muted" style="font-size:11px;margin-top:3px;">Buy spread: ' + (t.buySpreadBps / 100).toFixed(2) + '%</div>' +
+            '</div>'
+          )).join('');
+        }
+      }
 
       renderFedCurveSvg(cur, proj);
 
@@ -646,8 +693,8 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
           histBody.innerHTML = history.map((h) => (
             '<tr>' +
               '<td class="mono">' + esc(h.runDate) + '</td>' +
-              '<td class="mono ' + (h.stance === 'hawkish' ? 'gold' : h.stance === 'dovish' ? 'neg' : 'muted') + '">' + esc(h.stance) + '</td>' +
-              '<td class="num gold"><strong>' + fedFmtPct2(h.baseDailyRateBps) + '</strong></td>' +
+              '<td class="num">' + fedFmtPct2(h.policyDailyRateBps ?? h.baseDailyRateBps) + '</td>' +
+              '<td class="num gold"><strong>' + fedFmtPct2(h.savingsDailyRateBps ?? h.baseDailyRateBps) + '</strong></td>' +
               '<td class="num">' + fedFmtPct2(h.bond1dRateBps) + '</td>' +
               '<td class="num">' + fedFmtPct2(h.bond3dRateBps) + '</td>' +
               '<td class="num">' + fedFmtPct2(h.bond7dRateBps) + '</td>' +

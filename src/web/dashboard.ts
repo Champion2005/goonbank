@@ -53,9 +53,8 @@ ${DASHBOARD_STYLES}
     <!-- PAGE 1: PUBLIC LANDING OVERVIEW -->
     <main id="page-overview" class="page">
       <section class="landing-hero">
-        <span class="landing-eyebrow">Doom Core Central Bank · ClodCoin Infrastructure</span>
         <h1 class="landing-title">Bank, Earn &amp; Borrow on <em>ClodCoins</em></h1>
-        <p class="landing-desc">100% liquid savings, fixed-rate bonds, credit-tiered loans, instant P2P transfers, and brokerage margin — powered by transparent daily Federal Reserve policy.</p>
+        <p class="landing-desc">Liquid savings, fixed-rate bonds, Reserve Pool shares, credit-tiered loans, and instant transfers powered by daily Federal Reserve policy.</p>
         <div class="landing-actions" id="landingCtaRow">
           <a href="/auth/discord" class="btn discord" id="landingPrimaryCta">Sign in with Discord</a>
           <a href="/fed" data-route="/fed" class="btn">Federal Reserve →</a>
@@ -72,7 +71,7 @@ ${DASHBOARD_STYLES}
           </div>
           <div class="metric-val sm gold" id="landSavingsRate">1.00% / day</div>
           <div class="metric-foot">
-            <span id="landSavingsMeta">Federal Reserve · paid nightly at 12:00 AM ET</span>
+            <span id="landSavingsMeta">After 1% wealth tax: 0.00% / day</span>
           </div>
         </section>
 
@@ -147,19 +146,18 @@ ${DASHBOARD_STYLES}
 
           <article class="feature-card">
             <div>
-              <h3 class="feature-card-title">Federal Reserve &amp; Macro</h3>
-              <p class="feature-card-desc">Automated daily monetary policy responding to treasury flows, velocity, and bank share, plus live economy supply breakdowns.</p>
+              <h3 class="feature-card-title">Reserve Pool</h3>
+              <p class="feature-card-desc">Stake CC into GoonBank&rsquo;s reserve buffer to earn a share of bond spreads, ClodStreet XC fees, loan interest, and GoonPay fees.</p>
             </div>
-            <a href="/fed" data-route="/fed" class="feature-card-link">View Federal Reserve →</a>
+            <a href="/account/reserve" data-route="/account/reserve" class="feature-card-link">Open Reserve Pool →</a>
           </article>
         </div>
       </section>
 
       <section class="cs-promo" aria-label="ClodStreet, A GoonBank Service">
         <div class="cs-promo-copy">
-          <span class="cs-promo-eyebrow">Live Brokerage · Powered by GoonScore™</span>
           <div class="cs-promo-title"><em>ClodStreet</em><span class="cs-promo-sub">, A GoonBank Service</span></div>
-          <p class="cs-promo-desc">Trade 16/5 US stocks &amp; 24/7 crypto on ClodCoins with up to 5× isolated leverage, opt-in 80% LTV cross-collateral, and instant GoonBank transfers.</p>
+          <p class="cs-promo-desc">Trade 16/5 US stocks &amp; 24/7 crypto on ClodCoins with up to 5× isolated leverage, opt-in 60%–85% regime LTV cross-collateral, and instant GoonBank transfers.</p>
         </div>
         <a href="https://clodstreet.apatel.xyz" target="_blank" rel="noopener noreferrer" class="btn cs-promo-cta">Trade on ClodStreet ↗</a>
       </section>
@@ -236,7 +234,8 @@ ${API_DOCS_PAGE_HTML}
       '/account/loans': { page: 'page-account', nav: '/account', sub: 'loans' },
       '/account/bonds': { page: 'page-account', nav: '/account', sub: 'bonds' },
       '/account/collateral': { page: 'page-account', nav: '/account', sub: 'collateral' },
-      '/account/seed': { page: 'page-account', nav: '/account', sub: 'seed' },
+      '/account/reserve': { page: 'page-account', nav: '/account', sub: 'reserve' },
+      '/account/seed': { page: 'page-account', nav: '/account', sub: 'reserve' },
       '/account/activity': { page: 'page-account', nav: '/account', sub: 'activity' },
       '/account/admin': { page: 'page-account', nav: '/account', sub: 'admin' },
       '/worth': { page: 'page-account', nav: '/account', sub: 'goonworth' },
@@ -1106,8 +1105,9 @@ ${API_DOCS_CLIENT_SCRIPT}
 
       // Public Landing Overview live rate highlights
       const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
-      const fedRateBps = d.fed?.baseDailyRateBps ?? 100;
-      const fedStance = d.fed?.stance ? (' · ' + d.fed.stance) : '';
+      const fedRateBps = d.fed?.savingsDailyRateBps ?? d.fed?.baseDailyRateBps ?? 100;
+      const fedRealPct = ((fedRateBps - 100) / 100).toFixed(2);
+      const fedRealSign = fedRateBps >= 100 ? '+' : '';
       const landPrimaryCta = document.getElementById('landingPrimaryCta');
       const isAuthed = Boolean(d.auth?.authenticated && d.auth?.user);
       const canSeeAdmin = Boolean(d.auth?.user?.isAdmin || (d.auth && !d.auth.enabled));
@@ -1127,7 +1127,7 @@ ${API_DOCS_CLIENT_SCRIPT}
       document.getElementById('landingAdminBtn')?.classList.toggle('hidden', !canSeeAdmin);
 
       setTxt('landSavingsRate', (fedRateBps / 100).toFixed(2) + '% / day');
-      setTxt('landSavingsMeta', 'Federal Reserve' + fedStance + ' · paid nightly at 12:00 AM ET');
+      setTxt('landSavingsMeta', 'After 1% wealth tax: ' + fedRealSign + fedRealPct + '% / day');
       const bond30Point = Array.isArray(d.fed?.curve) ? d.fed.curve.find((c) => c.termDays === 30) : null;
       const bond30Bps = bond30Point?.dailyRateBps ?? d.fed?.bond30dRateBps ?? 155;
       setTxt('landBond30Rate', (bond30Bps / 100).toFixed(2) + '% / day');
@@ -1185,14 +1185,6 @@ ${API_DOCS_CLIENT_SCRIPT}
 
       const h = d.adminHealth;
       if (h) {
-        const statusEl = document.getElementById('adminHealthStatus');
-        if (statusEl) {
-          const st = h.status || 'unknown';
-          const lbl = st === 'critical' ? 'CRITICAL' : st === 'warning' ? 'WATCH' : st === 'healthy' ? 'HEALTHY' : 'UNKNOWN';
-          const cls = st === 'critical' ? 'neg' : st === 'warning' ? 'gold' : st === 'healthy' ? 'pos' : 'muted';
-          statusEl.textContent = lbl + (h.seedNowRecommended ? ' · SEED NOW' : '');
-          statusEl.className = 'health-status-text ' + cls;
-        }
         setTxt('adminReserveRatio', h.reserveRatioPct !== null ? (fmtNum(h.reserveRatioPct) + '%') : '—');
         const freeEl = document.getElementById('adminFreeReserve');
         if (freeEl) {
@@ -1255,7 +1247,7 @@ ${API_DOCS_CLIENT_SCRIPT}
           netBurnEl.textContent = (h.netDailyBurn > 0 ? '−' : '+') + fmtNum(Math.abs(h.netDailyBurn)) + '/d';
           netBurnEl.className = 'v ' + (h.netDailyBurn > 0 ? 'neg' : 'pos');
         }
-        setTxt('adminLoanRevDaily', '+' + fmtNum(h.avgDailyLoanRevenue7d));
+        setTxt('adminLoanRevDaily', '+' + fmtNum(h.avgDailyBankRevenue7d ?? h.avgDailyLoanRevenue7d));
         setTxt('adminBondsYieldPaid', fmtNum(h.lifetime?.bondYieldPaidTotal ?? 0));
         setTxt('adminLoanRevTotal', fmtNum(h.lifetime?.loanInterestEarnedTotal ?? 0));
         setTxt('adminTaxAbsorbedTotal', fmtNum(h.lifetime?.wealthTaxBankAbsorbedTotal ?? 0));

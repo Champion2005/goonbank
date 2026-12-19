@@ -35,9 +35,9 @@ export const BONDS_SUBPAGE_HTML = `      <!-- SUBPAGE: BONDS (/account/bonds) --
 
             <div class="grid-4" style="margin-top:12px;margin-bottom:0;">
               <div class="mini-stat"><div class="k">Locked Daily Rate</div><div class="v gold" id="bondPvRate">—</div></div>
-              <div class="mini-stat"><div class="k">Maturity Payout (Face)</div><div class="v pos" id="bondPvFace">—</div></div>
-              <div class="mini-stat"><div class="k">Fixed Profit at Maturity</div><div class="v gold" id="bondPvProfit">—</div></div>
-              <div class="mini-stat"><div class="k">GoonScore™ Bonus</div><div class="v" id="bondPvScore">Hold ≥3d to earn</div></div>
+              <div class="mini-stat"><div class="k">Buy Spread Fee</div><div class="v muted" id="bondPvFee">—</div></div>
+              <div class="mini-stat"><div class="k">Maturity Payout</div><div class="v pos" id="bondPvFace">—</div></div>
+              <div class="mini-stat"><div class="k">Net Profit (after fee)</div><div class="v gold" id="bondPvProfit">—</div></div>
             </div>
             <div id="buyBondFeedback" class="inline-status" style="margin-top:10px;"></div>
           </form>
@@ -48,7 +48,7 @@ export const BONDS_SUBPAGE_HTML = `      <!-- SUBPAGE: BONDS (/account/bonds) --
             <div>
               <h2 class="section-title">My Bonds Portfolio</h2>
               <p class="muted" style="font-size:12px;margin-top:2px;">
-                Hold to maturity for 100% Face Value, or sell early at live Mark-to-Market PV (0.50% 1d/3d · 1.00% 7d · 2.00% 30d spread).
+                Hold to maturity for 100% Face Value, or sell early at live Mark-to-Market PV (0.50% 1d/3d · 1.00% 7d · 1.50% 30d spread).
               </p>
             </div>
             <span class="mono muted" id="myBondsSummary" style="font-size:12px;">0 active</span>
@@ -85,35 +85,27 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
       const pt = cur?.curve?.find((c) => c.termDays === term);
 
       const rateEl = document.getElementById('bondPvRate');
+      const feeEl = document.getElementById('bondPvFee');
       const faceEl = document.getElementById('bondPvFace');
       const profEl = document.getElementById('bondPvProfit');
-      const scoreEl = document.getElementById('bondPvScore');
+
+      const buySpreads = { 1: 25, 3: 35, 7: 50, 30: 100 };
+      const spreadBps = data.bondRules?.buySpreadsBps?.[term + 'd'] ?? buySpreads[term] ?? 25;
 
       if (!pt) return;
       if (rateEl) rateEl.textContent = fedFmtPct2(pt.dailyRateBps) + ' / day';
       if (amt >= 10) {
-        const face = Math.round(amt * Math.pow(1 + pt.dailyRateBps / 10000, term) * 100) / 100;
+        const fee = Math.round(amt * (spreadBps / 10000) * 100) / 100;
+        const netPrin = Math.max(0, Math.round((amt - fee) * 100) / 100);
+        const face = Math.round(netPrin * Math.pow(1 + pt.dailyRateBps / 10000, term) * 100) / 100;
         const profit = Math.round((face - amt) * 100) / 100;
+        if (feeEl) feeEl.textContent = fmtNum(fee) + ' (' + (spreadBps / 100).toFixed(2) + '%)';
         if (faceEl) faceEl.textContent = fmtNum(face);
-        if (profEl) profEl.textContent = '+' + fmtNum(profit) + ' (+' + fmtNum(pt.totalReturnPct) + '%)';
-        if (scoreEl) {
-          if (term < 3 || amt < 1000 || profit < 50) {
-            scoreEl.textContent = term < 3 ? '0 pts (≥3d required)' : '0 pts (≥1k & ≥50 yield)';
-            scoreEl.className = 'v muted';
-          } else {
-            const cap = term >= 30 ? 45 : term >= 7 ? 20 : 10;
-            const pts = Math.max(1, Math.min(cap, Math.max(1, Math.floor(profit / 250))));
-            scoreEl.textContent = '+' + pts + ' pts at maturity';
-            scoreEl.className = 'v pos';
-          }
-        }
+        if (profEl) profEl.textContent = (profit >= 0 ? '+' : '−') + fmtNum(Math.abs(profit)) + ' (' + fmtNum((profit / amt) * 100) + '%)';
       } else {
+        if (feeEl) feeEl.textContent = (spreadBps / 100).toFixed(2) + '%';
         if (faceEl) faceEl.textContent = '—';
-        if (profEl) profEl.textContent = '+' + fmtNum(pt.totalReturnPct) + '% total';
-        if (scoreEl) {
-          scoreEl.textContent = term >= 3 ? 'Up to +' + (term >= 30 ? 45 : term >= 7 ? 20 : 10) + ' pts' : '0 pts (1d)';
-          scoreEl.className = 'v muted';
-        }
+        if (profEl) profEl.textContent = '+' + fmtNum(pt.totalReturnPct) + '% gross';
       }
     }
 
@@ -125,20 +117,24 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
 
       const cardsEl = document.getElementById('bondTenorCards');
       if (cardsEl && Array.isArray(cur.curve)) {
-        const durationLabels = { 1: 'Ultra-Short', 3: 'Short', 7: 'Benchmark', 30: 'Long' };
+        const quotas = data.quotas || null;
+        const buySpreads = { 1: 25, 3: 35, 7: 50, 30: 100 };
         cardsEl.innerHTML = cur.curve.map((pt) => {
           const isSel = Number(state.fed.selectedTerm) === pt.termDays;
-          const spreadStr = fedFmtBpsSigned(pt.spreadOverBaseBps) + ' vs base';
+          const tq = quotas?.terms?.find((t) => t.termDays === pt.termDays) || null;
+          const spBps = tq ? tq.buySpreadBps : (buySpreads[pt.termDays] ?? 25);
+          const quotaText = quotas?.paused
+            ? 'Paused (<115%)'
+            : (tq ? ('Left: ' + fmtNum(tq.principalRemaining) + ' CC') : ('Buy fee: ' + (spBps / 100).toFixed(2) + '%'));
           return (
             '<button type="button" class="bond-tenor-card ' + (isSel ? 'is-selected' : '') + '" data-term="' + pt.termDays + '">' +
               '<div class="bond-tenor-head">' +
                 '<span class="bond-tenor-name">' + pt.termDays + '-Day Bond</span>' +
-                '<span class="mono ' + (isSel ? 'gold' : 'muted') + '" style="font-size:11px;">' + durationLabels[pt.termDays] + '</span>' +
               '</div>' +
               '<div class="bond-tenor-rate">' + fedFmtPct2(pt.dailyRateBps) + '<span>/day</span></div>' +
               '<div class="bond-tenor-meta">' +
-                '<span class="pos">+' + fmtNum(pt.totalReturnPct) + '% at maturity</span>' +
-                '<span class="muted">' + spreadStr + '</span>' +
+                '<span class="pos">+' + fmtNum(pt.totalReturnPct) + '% gross</span>' +
+                '<span class="muted">Fee ' + (spBps / 100).toFixed(2) + '% · ' + esc(quotaText) + '</span>' +
               '</div>' +
             '</button>'
           );

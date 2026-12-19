@@ -769,6 +769,13 @@ export async function executeGoonPaySend(params: {
           amount: quote.fee,
           createdAt: now,
         });
+        db.recordBankRevenueEvent({
+          source: 'goonpay_fee',
+          amountUnits: quote.feeUnits,
+          clodEntryId: `gp-dep-${transferEntryId}`,
+          detail: `GoonPay fee (${quote.amount} CC transfer)`,
+          now,
+        });
       }
 
       const recipientName = cleanDisplayUsername(knownOwners.get(trimmedRecipient), trimmedRecipient);
@@ -931,6 +938,13 @@ export async function executeGoonPaySend(params: {
           clodEntryId: feeEntryId,
           amount: quote.fee,
           createdAt: now,
+        });
+        db.recordBankRevenueEvent({
+          source: 'goonpay_fee',
+          amountUnits: quote.feeUnits,
+          clodEntryId: feeEntryId,
+          detail: `GoonPay fee (${quote.amount} CC transfer)`,
+          now,
         });
       } catch (error) {
         const errMsg = error instanceof Error ? error.message : String(error);

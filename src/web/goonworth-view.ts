@@ -760,6 +760,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         Math.max(0, Number(data.wallet) || 0) +
         Math.max(0, Number(data.deposits) || 0) +
         Math.max(0, Number(data.bonds) || 0) +
+        Math.max(0, Number(data.reserveShares) || 0) +
         Math.max(0, Number(data.clodStreet) || 0);
       const pctOf = (v) => (positiveAssets > 0 && v > 0 ? ((v / positiveAssets) * 100).toFixed(1) + '%' : '0.0%');
 
@@ -821,6 +822,16 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
           valCls: data.bonds > 0 ? 'pos' : 'muted',
           share: pctOf(data.bonds),
           linkHtml: '<a href="/account/bonds" data-route="/account/bonds" class="gw-bs-link" title="View Bonds">→</a>',
+          rowCls: '',
+        },
+        {
+          color: '#f59e0b',
+          name: 'Reserve Pool Shares',
+          sub: 'Revenue-sharing buffer (72h lockup)',
+          valText: fmtNum(data.reserveShares || 0),
+          valCls: (data.reserveShares || 0) > 0 ? 'gold' : 'muted',
+          share: pctOf(data.reserveShares || 0),
+          linkHtml: '<a href="/account/reserve" data-route="/account/reserve" class="gw-bs-link" title="Open Reserve Pool">→</a>',
           rowCls: '',
         },
         {

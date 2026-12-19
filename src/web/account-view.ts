@@ -39,7 +39,7 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
           <a href="/account/loans" data-route="/account/loans" data-sub="loans">Loans</a>
           <a href="/account/bonds" data-route="/account/bonds" data-sub="bonds">Bonds</a>
           <a href="/account/collateral" data-route="/account/collateral" data-sub="collateral">Cross-Collateral</a>
-          <a href="/account/seed" data-route="/account/seed" data-sub="seed">Seed</a>
+          <a href="/account/reserve" data-route="/account/reserve" data-sub="reserve">Reserve Pool</a>
           <a href="/account/activity" data-route="/account/activity" data-sub="activity">Activity</a>
           <a href="/account/admin" data-route="/account/admin" data-sub="admin" id="adminSubNavLink" class="hidden">Admin</a>
         </nav>
@@ -141,7 +141,7 @@ ${BONDS_SUBPAGE_HTML}
             <div class="section-head">
               <div>
                 <h2 class="section-title">ClodStreet Cross-Collateral</h2>
-                <p class="muted" id="acctXcSubtitle" style="font-size:12.5px;margin-top:2px;">Disabled · Opt in to back up to 80% LTV of ClodStreet margin with your unlocked GoonBank deposits.</p>
+                <p class="muted" id="acctXcSubtitle" style="font-size:12.5px;margin-top:2px;">Disabled · Opt in to back ClodStreet margin with unlocked GoonBank deposits (LTV adjusts with the Fed regime).</p>
               </div>
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <button type="button" id="acctXcToggleBtn" class="btn">Enable Cross-Collateral</button>
@@ -151,36 +151,124 @@ ${BONDS_SUBPAGE_HTML}
 
             <div class="grid-4" style="margin-bottom:14px;">
               <div class="mini-stat"><div class="k">Max Pledgeable</div><div class="v" id="acctXcMax">0</div></div>
-              <div class="mini-stat"><div class="k">80% LTV Margin Credit</div><div class="v gold" id="acctXcLimit">0</div></div>
+              <div class="mini-stat"><div class="k" id="acctXcLtvLabel">Regime LTV Margin Credit</div><div class="v gold" id="acctXcLimit">0</div></div>
               <div class="mini-stat"><div class="k">Currently Pledged</div><div class="v" id="acctXcPledged">0</div></div>
               <div class="mini-stat"><div class="k">Total Seized</div><div class="v muted" id="acctXcSeized">0</div></div>
             </div>
 
-            <p class="muted" id="acctXcYieldNote" style="font-size:12.5px;">Pledged deposits keep earning today&rsquo;s Federal Reserve savings rate while backing ClodStreet positions. Losses and liquidations settle automatically from pledged funds.</p>
+            <p class="muted" id="acctXcYieldNote" style="font-size:12.5px;">Pledged deposits earn 0% savings yield while locked. 50% of XC-backed ClodStreet fees and margin interest flow to GoonBank&rsquo;s Reserve Pool.</p>
             <div id="acctXcFeedback" class="inline-status" style="margin-top:10px;"></div>
           </section>
         </div>
 
-        <!-- SUBPAGE: RESERVE SEED (/account/seed) -->
-        <div id="sub-seed" class="account-subpage stack">
+        <!-- SUBPAGE: RESERVE POOL (/account/reserve — replaces Seed) -->
+        <div id="sub-reserve" class="account-subpage stack">
           <section class="card highlight">
             <div class="section-head">
-              <h2 class="section-title">Seed Vault Reserves</h2>
-              <span class="mono muted" id="seedWalletHint" style="font-size:12px;">Requires saved Clod token</span>
+              <div>
+                <h2 class="section-title">Reserve Pool Shares</h2>
+                <p class="muted" style="font-size:12px;margin-top:2px;">Stake ClodCoins into GoonBank&rsquo;s reserve buffer to earn a pro-rata share of bond spreads, ClodStreet XC fees, loan interest, and GoonPay fees.</p>
+              </div>
+              <span class="mono muted" id="reserveWalletHint" style="font-size:12px;">Syncing...</span>
             </div>
 
-            <div class="grid-3" id="seedStatsStrip" style="margin-bottom:14px;">
-              <div class="mini-stat"><div class="k">Vault Balance</div><div class="v gold" id="seedVaultBal">—</div></div>
-              <div class="mini-stat"><div class="k">Net Reserve</div><div class="v" id="seedNetRes">—</div></div>
-              <div class="mini-stat"><div class="k">Total Seeded</div><div class="v" id="seedTotalSeeded">0</div></div>
+            <div class="grid-4" style="margin-bottom:14px;">
+              <div class="mini-stat">
+                <div class="k">Share Price</div>
+                <div class="v gold" id="resSharePrice">1.0000</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="resEstYield">Est. daily yield: —</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Your Value</div>
+                <div class="v" id="resMyValue">0</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="resMySharesMeta">0 shares</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Reserve Ratio</div>
+                <div class="v" id="resRatio">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="resGateStatus">—</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">7-Day Bank Revenue</div>
+                <div class="v pos" id="resRev7d">0</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="resPoolEquity">Equity: —</div>
+              </div>
             </div>
 
-            <form id="seedReserveForm" class="action-row" style="flex-wrap:wrap;">
-              <input type="number" id="seedReserveAmount" class="input" min="0.01" step="any" placeholder="Reserve seed amount" required />
-              <button type="submit" class="btn" id="seedReserveBtn">Seed Reserve</button>
-            </form>
-            <p class="muted" style="font-size:12px;margin-top:8px;">Transfers ClodCoins from your personal Clod wallet into vault reserves (memo: <span class="mono">SEED</span>). Does not add to your withdrawable deposit balance.</p>
-            <div id="seedReserveFeedback" class="inline-status" style="margin-top:10px;"></div>
+            <div class="action-grid" style="margin-top:0;">
+              <form id="reserveStakeForm" class="action-box">
+                <div class="metric-label" style="margin-bottom:0;">
+                  <span>Stake into Reserve Pool</span>
+                  <select id="reserveStakeSource" class="select" style="width:auto;padding:4px 8px;font-size:12px;">
+                    <option value="deposit">GoonBank Deposits</option>
+                    <option value="wallet">Clod Wallet</option>
+                  </select>
+                </div>
+                <div class="action-row">
+                  <input type="number" id="reserveStakeAmount" class="input" min="10" step="any" placeholder="Amount (min 10 CC)" required />
+                  <button type="submit" class="btn" id="reserveStakeBtn">Stake</button>
+                </div>
+                <div class="muted" style="font-size:11.5px;margin-top:6px;">72-hour lockup per stake lot. Historical seeds are grandfathered and unlocked.</div>
+                <div id="reserveStakeFeedback" class="inline-status"></div>
+              </form>
+
+              <form id="reserveRedeemForm" class="action-box">
+                <div class="metric-label" style="margin-bottom:0;">
+                  <span>Redeem Unlocked Shares</span>
+                  <button type="button" class="btn ghost runner-qf" id="reserveRedeemMaxBtn">Max</button>
+                </div>
+                <div class="action-row">
+                  <input type="number" id="reserveRedeemShares" class="input" min="0.01" step="any" placeholder="Shares to redeem" required />
+                  <button type="submit" class="btn ghost" id="reserveRedeemBtn">Redeem</button>
+                </div>
+                <div class="muted" style="font-size:11.5px;margin-top:6px;">0.50% fee stays in the pool. Paid directly to your wallet when reserve ratio is 120%+.</div>
+                <div id="reserveRedeemFeedback" class="inline-status"></div>
+              </form>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <h2 class="section-title">Pool Revenue Breakdown</h2>
+              <span class="mono muted" id="resRevLifetime" style="font-size:12px;">Lifetime: 0</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Revenue Source</th>
+                    <th class="num">Last 7 Days</th>
+                    <th class="num">Lifetime</th>
+                  </tr>
+                </thead>
+                <tbody id="reserveRevenueBody">
+                  <tr><td colspan="3" class="empty">No revenue recorded yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <h2 class="section-title">Your Share Lots</h2>
+              <span class="mono muted" id="resLotsSummary" style="font-size:12px;">0 lots</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Source</th>
+                    <th class="num">Shares</th>
+                    <th class="num">Cost Basis</th>
+                    <th class="num">Current Value</th>
+                    <th class="num">Unlock Status</th>
+                  </tr>
+                </thead>
+                <tbody id="reserveLotsBody">
+                  <tr><td colspan="5" class="empty">No reserve shares yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
           </section>
         </div>
 
@@ -196,7 +284,6 @@ ${ACTIVITY_SUBPAGE_HTML}
               </div>
               <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                 <span class="mono muted" id="vaultName" style="font-size:12px;">goonbank@Champion</span>
-                <span id="adminHealthStatus" class="health-status-text muted">—</span>
               </div>
             </div>
 
@@ -260,7 +347,7 @@ ${ACTIVITY_SUBPAGE_HTML}
               <div class="mini-stat">
                 <div class="k">Treasury Seeded</div>
                 <div class="v" id="kpiSeeded">0</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;"><a href="/account/seed" data-route="/account/seed" style="color:var(--gold);text-decoration:none;">Seed Reserves →</a></div>
+                <div class="muted" style="font-size:11px;margin-top:4px;"><a href="/account/reserve" data-route="/account/reserve" style="color:var(--gold);text-decoration:none;">Open Reserve Pool →</a></div>
               </div>
               <div class="mini-stat">
                 <div class="k">Lifetime Interest Paid</div>
@@ -509,49 +596,116 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         xcBtn.title = xcBtn.disabled ? 'Close cross-collateralized ClodStreet positions before disabling' : '';
       }
       document.getElementById('acctXcMax').textContent = fmtNum(cc.maxPledgeable || 0);
-      document.getElementById('acctXcLimit').textContent = fmtNum(ltvLimit);
+      const activeLtvPct = d.fed?.xcLtvPct ?? 80;
+      const xcLtvLabel = document.getElementById('acctXcLtvLabel');
+      if (xcLtvLabel) xcLtvLabel.textContent = activeLtvPct + '% LTV Margin Credit (current regime)';
+      document.getElementById('acctXcLimit').textContent = fmtNum(Math.floor((cc.maxPledgeable || 0) * (activeLtvPct / 100)));
       document.getElementById('acctXcPledged').textContent = fmtNum(cc.pledgedAmount || 0);
       const seizedEl = document.getElementById('acctXcSeized');
       seizedEl.textContent = fmtNum(cc.totalSeized || 0);
       seizedEl.className = 'v ' + ((cc.totalSeized || 0) > 0 ? 'neg' : 'muted');
-      const fedRateBps = d.fed?.baseDailyRateBps ?? 100;
       const xcNoteEl = document.getElementById('acctXcYieldNote');
       if (xcNoteEl) {
         xcNoteEl.textContent =
-          'Pledged deposits keep earning today\\'s Federal Reserve rate (' + (fedRateBps / 100).toFixed(2) +
-          '%/day) while backing ClodStreet trades. Realized losses and liquidations settle automatically from pledged funds.';
+          'Pledged deposits earn 0% savings yield while locked. New opens allow up to ' + activeLtvPct +
+          '% LTV under the current Fed regime (85% Dovish / 80% Neutral / 65% Hawkish / 60% Crunch). 50% of XC-backed fees and margin interest flow to GoonBank Reserve Pool.';
       }
 
-      // Seed Reserve subpage (hide bank-wide vault/reserve totals from non-admins)
-      document.getElementById('seedStatsStrip')?.classList.toggle('hidden', !showAdmin);
-      const vb = d.clod?.vaultBalance;
-      const seedVaultEl = document.getElementById('seedVaultBal');
-      if (seedVaultEl) seedVaultEl.textContent = typeof vb === 'number' ? fmtNum(vb) : '—';
-      const netResEl = document.getElementById('seedNetRes');
-      if (netResEl) {
-        if (typeof vb === 'number' && d.liabilities && typeof d.liabilities.total === 'number') {
-          const net = vb - d.liabilities.total;
-          netResEl.textContent = (net < 0 ? '−' : '') + fmtNum(Math.abs(net));
-          netResEl.className = 'v ' + (net < 0 ? 'neg' : '');
+      const reserveHint = document.getElementById('reserveWalletHint');
+      if (reserveHint) {
+        reserveHint.textContent = hasToken ? (walletTag + ': ' + walletBalText) : 'Deposit staking ready · Save Clod token for wallet staking';
+      }
+    }
+
+    async function loadReservePool() {
+      try {
+        const res = await fetch('/api/reserve');
+        if (!res.ok) return;
+        const data = await res.json();
+        state.reserve = data;
+        renderReservePool(data);
+      } catch {
+        // Ignore transient UI errors
+      }
+    }
+
+    function renderReservePool(data) {
+      if (!data || !data.pool) return;
+      const p = data.pool;
+      const rev = data.revenue || { total7d: 0, lifetimeTotal: 0, bySource7d: {}, bySourceLifetime: {} };
+      const u = data.user || null;
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+
+      setTxt('resSharePrice', Number(p.sharePrice || 1).toFixed(4) + ' CC');
+      const realSign = (p.estRealDailyRevenueYieldPct || 0) >= 0 ? '+' : '';
+      setTxt('resEstYield', 'Est. ' + Number(p.estDailyRevenueYieldPct || 0).toFixed(2) + '%/d (' + realSign + Number(p.estRealDailyRevenueYieldPct || 0).toFixed(2) + '% real)');
+
+      if (u) {
+        setTxt('resMyValue', fmtNum(u.currentValue || 0) + ' CC');
+        const pnl = Number(u.unrealizedPnl || 0);
+        setTxt('resMySharesMeta', fmtNum(u.totalShares || 0) + ' shares · P&L ' + (pnl >= 0 ? '+' : '−') + fmtNum(Math.abs(pnl)));
+      } else {
+        setTxt('resMyValue', '0 CC');
+        setTxt('resMySharesMeta', '0 shares');
+      }
+
+      const ratioEl = document.getElementById('resRatio');
+      if (ratioEl) {
+        ratioEl.textContent = p.reserveRatioPct !== null ? (fmtNum(p.reserveRatioPct) + '%') : '—';
+        ratioEl.className = 'v ' + (p.redemptionsOpen ? 'pos' : 'neg');
+      }
+      setTxt('resGateStatus', p.redemptionsOpen ? ('Redemptions open (max ' + fmtNum(p.maxRedeemablePayout) + ' CC)') : (p.redemptionGateReason || 'Redemptions paused'));
+      setTxt('resRev7d', '+' + fmtNum(rev.total7d || 0) + ' CC');
+      setTxt('resPoolEquity', 'Equity: ' + (p.reserveEquity !== null ? fmtNum(p.reserveEquity) + ' CC' : '—'));
+      setTxt('resRevLifetime', 'Lifetime: ' + fmtNum(rev.lifetimeTotal || 0) + ' CC');
+
+      const revBody = document.getElementById('reserveRevenueBody');
+      if (revBody) {
+        const rows = [
+          ['Bond buy spreads', rev.bySource7d?.bond_buy_spread || 0, rev.bySourceLifetime?.bond_buy_spread || 0],
+          ['Bond early-exit spreads', rev.bySource7d?.bond_sell_spread || 0, rev.bySourceLifetime?.bond_sell_spread || 0],
+          ['ClodStreet XC fee share (50%)', rev.bySource7d?.xc_fee_share || 0, rev.bySourceLifetime?.xc_fee_share || 0],
+          ['Loan interest earned', rev.bySource7d?.loan_interest || 0, rev.bySourceLifetime?.loan_interest || 0],
+          ['GoonPay transfer fees', rev.bySource7d?.goonpay_fee || 0, rev.bySourceLifetime?.goonpay_fee || 0],
+        ];
+        revBody.innerHTML = rows.map((r) => (
+          '<tr>' +
+            '<td>' + esc(r[0]) + '</td>' +
+            '<td class="num pos">+' + fmtNum(r[1]) + '</td>' +
+            '<td class="num">' + fmtNum(r[2]) + '</td>' +
+          '</tr>'
+        )).join('');
+      }
+
+      const lotsBody = document.getElementById('reserveLotsBody');
+      const lots = Array.isArray(u?.lots) ? u.lots : [];
+      setTxt('resLotsSummary', lots.length + ' lot' + (lots.length === 1 ? '' : 's'));
+      if (lotsBody) {
+        if (lots.length === 0) {
+          lotsBody.innerHTML = '<tr><td colspan="5" class="empty">No reserve shares yet. Stake above to join the pool.</td></tr>';
         } else {
-          netResEl.textContent = '—';
-          netResEl.className = 'v';
+          lotsBody.innerHTML = lots.map((l) => (
+            '<tr>' +
+              '<td>' + esc(l.source === 'grandfathered' ? 'Grandfathered seed' : l.source === 'wallet' ? 'Clod wallet' : 'GoonBank deposit') + '</td>' +
+              '<td class="num">' + fmtNum(l.shares) + '</td>' +
+              '<td class="num muted">' + fmtNum(l.costBasis) + '</td>' +
+              '<td class="num gold">' + fmtNum(l.currentValue) + '</td>' +
+              '<td class="num ' + (l.isUnlocked ? 'pos' : 'muted') + '">' + (l.isUnlocked ? 'Unlocked' : ('Unlocks ' + esc(l.lockedUntil.slice(5, 16).replace('T', ' ')) + ' UTC')) + '</td>' +
+            '</tr>'
+          )).join('');
         }
       }
-      const seedTotalEl = document.getElementById('seedTotalSeeded');
-      if (seedTotalEl) seedTotalEl.textContent = fmtNum(d.counters?.treasurySeededTotal ?? 0);
-      const seedHint = document.getElementById('seedWalletHint');
-      if (seedHint) {
-        seedHint.textContent = hasToken ? (walletTag + ': ' + walletBalText) : 'Save Clod token in Wallet first';
+
+      const redeemBtn = document.getElementById('reserveRedeemBtn');
+      if (redeemBtn) {
+        redeemBtn.disabled = !p.redemptionsOpen || !u || (u.unlockedShares || 0) <= 0;
       }
-      const seedBtn = document.getElementById('seedReserveBtn');
-      const clodOffline = Boolean(d.clod?.circuitState && d.clod.circuitState !== 'closed');
-      if (seedBtn) seedBtn.disabled = !hasToken || clodOffline;
     }
 
     function activateAccountSubpage(sub) {
-      const valid = ['wallet', 'goonworth', 'goonpay', 'loans', 'bonds', 'collateral', 'seed', 'activity', 'admin'];
-      const target = valid.includes(sub) ? sub : 'wallet';
+      const normalized = sub === 'seed' ? 'reserve' : sub;
+      const valid = ['wallet', 'goonworth', 'goonpay', 'loans', 'bonds', 'collateral', 'reserve', 'activity', 'admin'];
+      const target = valid.includes(normalized) ? normalized : 'wallet';
       state.accountSub = target;
       document.querySelectorAll('#accountSubNav a').forEach((a) => {
         a.classList.toggle('active', a.dataset.sub === target);
@@ -562,6 +716,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       if (target === 'goonworth' && typeof loadGoonWorth === 'function') void loadGoonWorth();
       if (target === 'goonpay' && typeof loadGoonPay === 'function') void loadGoonPay();
       if (target === 'bonds' && typeof loadFed === 'function') void loadFed();
+      if (target === 'reserve') void loadReservePool();
       if (target === 'activity' && typeof loadActivity === 'function') void loadActivity();
       if (target === 'admin' && typeof loadAdminActivity === 'function') void loadAdminActivity();
     }
@@ -639,7 +794,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
           showInlineStatus(
             'acctXcFeedback',
             nextEnabled
-              ? 'Cross-Collateral enabled (80% LTV). Your unlocked deposits can now back ClodStreet margin.'
+              ? 'Cross-Collateral enabled. LTV adjusts with the Fed regime; pledged deposits earn 0% savings yield while locked.'
               : 'Cross-Collateral disabled.',
             'ok',
           );
@@ -650,25 +805,54 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         }
       });
 
-      document.getElementById('seedReserveForm')?.addEventListener('submit', async (e) => {
+      document.getElementById('reserveRedeemMaxBtn')?.addEventListener('click', () => {
+        const u = state.reserve?.user;
+        const inp = document.getElementById('reserveRedeemShares');
+        if (u && inp && u.unlockedShares > 0) inp.value = String(u.unlockedShares);
+      });
+
+      document.getElementById('reserveStakeForm')?.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const btn = document.getElementById('seedReserveBtn');
-        const inp = document.getElementById('seedReserveAmount');
+        const btn = document.getElementById('reserveStakeBtn');
+        const inp = document.getElementById('reserveStakeAmount');
+        const src = document.getElementById('reserveStakeSource')?.value || 'deposit';
         const amount = Number(inp.value);
         if (!Number.isFinite(amount) || amount <= 0) return;
-        if (!window.confirm('Seed ' + fmtNum(amount) + ' ClodCoins into GoonBank vault reserves? This does not add to your personal deposit balance.')) {
+        if (!window.confirm('Stake ' + fmtNum(amount) + ' CC into the Reserve Pool from ' + (src === 'wallet' ? 'your Clod wallet' : 'your GoonBank deposits') + '? Shares lock for 72 hours.')) {
           return;
         }
         btn.disabled = true;
         try {
-          const res = await apiMutate('POST', '/api/actions/seed', { amount });
+          const res = await apiMutate('POST', '/api/actions/reserve/stake', { source: src, amount });
           inp.value = '';
-          showInlineStatus('seedReserveFeedback', 'Seeded ' + fmtNum(res.amount ?? amount) + ' into vault reserves (entry #' + res.entryId + ').', 'ok');
-          await load();
+          showInlineStatus('reserveStakeFeedback', 'Staked ' + fmtNum(amount) + ' CC and received ' + fmtNum(res.sharesMinted) + ' shares @ ' + Number(res.sharePrice || 1).toFixed(4) + '.', 'ok');
+          await Promise.all([loadReservePool(), load()]);
         } catch (err) {
-          showInlineStatus('seedReserveFeedback', err.message, 'error');
+          showInlineStatus('reserveStakeFeedback', err.message, 'error');
         } finally {
-          btn.disabled = !state.data?.me?.hasClodToken;
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById('reserveRedeemForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('reserveRedeemBtn');
+        const inp = document.getElementById('reserveRedeemShares');
+        const shares = Number(inp.value);
+        if (!Number.isFinite(shares) || shares <= 0) return;
+        if (!window.confirm('Redeem ' + fmtNum(shares) + ' Reserve Pool shares to your Clod wallet (0.50% fee retained in the pool)?')) {
+          return;
+        }
+        btn.disabled = true;
+        try {
+          const res = await apiMutate('POST', '/api/actions/reserve/redeem', { shares });
+          inp.value = '';
+          showInlineStatus('reserveRedeemFeedback', 'Redeemed ' + fmtNum(res.sharesBurned) + ' shares for ' + fmtNum(res.netPayout) + ' CC (fee ' + fmtNum(res.fee) + ' CC).', 'ok');
+          await Promise.all([loadReservePool(), load()]);
+        } catch (err) {
+          showInlineStatus('reserveRedeemFeedback', err.message, 'error');
+        } finally {
+          btn.disabled = false;
         }
       });
     }
