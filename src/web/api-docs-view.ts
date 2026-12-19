@@ -58,35 +58,26 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
         <section class="card">
           <div class="section-head" style="margin-bottom:10px;">
             <h2 class="section-title">Discord Slash Command Map</h2>
-            <span class="mono muted" style="font-size:12px;">16 subcommands via POST /api/v1/discord</span>
+            <span class="mono muted" style="font-size:12px;">7 subcommands via POST /api/v1/discord</span>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
                   <th>Subcommand</th>
-                  <th>REST Endpoint</th>
+                  <th>Actions / Options</th>
+                  <th>REST Endpoint(s)</th>
                   <th>Auth</th>
-                  <th>Notes</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td class="mono gold">/goonbank balance</td><td class="mono">GET /api/v1/balance</td><td class="muted">Bearer</td><td>Compact wallet, deposits, loan, bonds &amp; GoonScore™</td></tr>
-                <tr><td class="mono gold">/goonbank deposit</td><td class="mono">POST /api/v1/deposit</td><td class="muted">Bearer</td><td>Uses caller token directly (no web save needed)</td></tr>
-                <tr><td class="mono gold">/goonbank withdraw</td><td class="mono">POST /api/v1/withdraw</td><td class="muted">Bearer</td><td>LIFO withdrawal; returns 202 if queued during outage</td></tr>
-                <tr><td class="mono gold">/goonbank borrow</td><td class="mono">POST /api/v1/loans/borrow</td><td class="muted">Bearer</td><td>7d fixed-rate loan to caller&rsquo;s Clod wallet</td></tr>
-                <tr><td class="mono gold">/goonbank repay</td><td class="mono">POST /api/v1/loans/repay</td><td class="muted">Bearer</td><td>Supports wallet or deposits, partial or full</td></tr>
-                <tr><td class="mono gold">/goonbank bonds</td><td class="mono">GET /api/v1/bonds</td><td class="muted">Bearer</td><td>Live yield curve, active bonds &amp; Sell buttons</td></tr>
-                <tr><td class="mono gold">/goonbank bond-buy</td><td class="mono">POST /api/v1/bonds/buy</td><td class="muted">Bearer</td><td>Lock 1d / 3d / 7d / 30d bond from unlocked deposits</td></tr>
-                <tr><td class="mono gold">/goonbank bond-sell</td><td class="mono">POST /api/v1/bonds/:id/redeem</td><td class="muted">Bearer</td><td>Mark-to-market early buyback direct to wallet</td></tr>
-                <tr><td class="mono gold">/goonbank goonpay</td><td class="mono">POST /api/v1/goonpay/send</td><td class="muted">Bearer</td><td>Instant wallet/deposit P2P transfer (¢100k flat; ¢0 bank-to-bank or wallet→dep &gt;10M)</td></tr>
-                <tr><td class="mono gold">/goonbank networth</td><td class="mono">GET /api/v1/goonworth</td><td class="muted">Bearer</td><td>Live balance sheet (?range=1d|7d|30d|all)</td></tr>
-                <tr><td class="mono gold">/goonbank xc</td><td class="mono">POST /api/v1/cross-collateral</td><td class="muted">Bearer</td><td>Opt in/out of 80% LTV ClodStreet cross-collateral</td></tr>
-                <tr><td class="mono gold">/goonbank seed</td><td class="mono">POST /api/v1/seed</td><td class="muted">Bearer</td><td>Seed vault reserves with SEED memo (non-withdrawable)</td></tr>
-                <tr><td class="mono gold">/goonbank activity</td><td class="mono">GET /api/v1/activity</td><td class="muted">Bearer</td><td>Caller&rsquo;s own paginated transaction history</td></tr>
-                <tr><td class="mono gold">/goonbank rates</td><td class="mono">GET /api/v1/rates</td><td class="muted">Public</td><td>Public reply with live Fed base, bonds &amp; loan tiers</td></tr>
-                <tr><td class="mono gold">/goonbank health</td><td class="mono">GET /api/v1/admin/health</td><td class="muted">Admin</td><td>Admin-only vault solvency, burn &amp; runway report</td></tr>
-                <tr><td class="mono gold">/goonbank help</td><td class="mono">POST /api/v1/discord</td><td class="muted">Bearer</td><td>Returns ephemeral command reference card</td></tr>
+                <tr><td class="mono gold">/goonbank wallet</td><td class="muted">action: balance | deposit | withdraw · amount</td><td class="mono">/api/v1/balance, /deposit, /withdraw</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/goonbank loan</td><td class="muted">action: status | borrow | repay · amount, source, full</td><td class="mono">/api/v1/loans, /loans/borrow, /loans/repay</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/goonbank bond</td><td class="muted">action: list | buy | sell · term, amount, id</td><td class="mono">/api/v1/bonds, /bonds/buy, /bonds/:id/redeem</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/goonbank reserve</td><td class="muted">action: info | stake | redeem · amount, shares, source</td><td class="mono">/api/v1/reserve, /reserve/stake, /reserve/redeem</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/goonbank goonpay</td><td class="muted">recipient, amount, from, to, note</td><td class="mono">POST /api/v1/goonpay/send</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/goonbank xc</td><td class="muted">mode: status | on | off</td><td class="mono">GET/POST /api/v1/cross-collateral</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/goonbank info</td><td class="muted">view: rates | networth | activity | health | help</td><td class="mono">/rates, /goonworth, /activity, /admin/health</td><td class="muted">Mixed</td></tr>
               </tbody>
             </table>
           </div>
@@ -113,7 +104,7 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
             <button type="button" class="tab" data-api-cat="loans">Loans</button>
             <button type="button" class="tab" data-api-cat="bonds">Bonds</button>
             <button type="button" class="tab" data-api-cat="goonpay">GoonPay™ &amp; Worth</button>
-            <button type="button" class="tab" data-api-cat="other">XC, Seed &amp; Activity</button>
+            <button type="button" class="tab" data-api-cat="other">Reserve Pool, XC &amp; Activity</button>
             <button type="button" class="tab" data-api-cat="public">Public &amp; Admin</button>
           </div>
           <span class="mono muted" style="font-size:11.5px;">Errors: 400 · 401 · 403 · 404 · 409 · 422 · 502 · 503</span>
@@ -130,7 +121,7 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
           <pre class="api-pre">// Request (identity derived strictly from Authorization: Bearer token)
 {
   "type": "command",
-  "options": { "_sub": "deposit", "amount": 20000 }
+  "options": { "_sub": "wallet", "action": "deposit", "amount": 20000 }
 }
 
 // 200 Response
@@ -279,7 +270,7 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
             <span class="api-path">/api/v1/bonds/:id/redeem</span>
             <span class="api-auth-label">Bearer Clod Token</span>
           </div>
-          <p class="muted" style="font-size:13px;">Sells an active bond early at live Mark-to-Market PV minus term spread (0.50% 1d/3d · 1.00% 7d · 2.00% 30d), or settles a matured bond. Pays directly on-ledger to <span class="mono">wallet</span> (defaulted loans garnished first).</p>
+          <p class="muted" style="font-size:13px;">Sells an active bond early at live Mark-to-Market PV minus term spread (0.50% 1d/3d · 1.00% 7d · 1.50% 30d), or settles a matured bond. Pays directly on-ledger to <span class="mono">wallet</span> (defaulted loans garnished first).</p>
           <pre class="api-pre">// 200 Response
 { "ok": true, "bond": { "id": 8, "status": "redeemed_early" }, "payout": 24875, "walletPayout": 24875, "garnishedAmount": 0, "entryId": "8405" }</pre>
         </section>
@@ -328,7 +319,45 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
           <p class="muted" style="font-size:13px;">Live net worth combining Clod wallet + GoonBank deposits + active bonds (MTM) + ClodStreet equity (excluding XC margin) − active loans. <span class="mono">range</span> accepts <span class="mono">1d</span>, <span class="mono">7d</span>, <span class="mono">30d</span>, or <span class="mono">all</span>.</p>
         </section>
 
-        <!-- XC, SEED & ACTIVITY -->
+        <!-- RESERVE POOL, XC & ACTIVITY -->
+        <section class="card api-doc-card" data-api-cat="other">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/reserve</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Returns live Reserve Pool share price (2 decimal places, 100.00 CC base after 100:1 reverse split), reserve ratio, solvency redemption gate (<span class="mono">&ge;120%</span>), 7d/lifetime bank revenue breakdown by source, and caller&rsquo;s share lots &amp; recent events.</p>
+          <pre class="api-pre">{ "pool": { "sharePrice": 100.04, "reserveRatioPct": 120.52, "redemptionsOpen": true, "totalShares": 2172050.75, "lockupHours": 72, "redemptionFeeBps": 50 }, "revenue": { "total7d": 2361726.13 }, "user": { "totalShares": 1000, "unlockedShares": 1000 } }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="other">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/reserve/stake</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Stakes ClodCoins into GoonBank&rsquo;s Reserve Pool from unlocked <span class="mono">"deposit"</span> balance or directly from the caller&rsquo;s Clod <span class="mono">"wallet"</span> (uses Bearer token). Mints redeemable shares at live NAV price (72h lockup per lot).</p>
+          <pre class="api-pre">// Request
+{ "source": "deposit", "amount": 100000 }
+
+// 200 Response
+{ "ok": true, "source": "deposit", "amount": 100000, "sharesMinted": 1000, "sharePrice": 100 }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="other">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/reserve/redeem</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Burns unlocked Reserve Pool shares (specify <span class="mono">shares</span> or target <span class="mono">amount</span> in CC) and pays directly on-ledger to the caller&rsquo;s Clod wallet. A <span class="mono">0.50%</span> exit fee stays inside the pool; requires post-redemption reserve ratio <span class="mono">&ge;120%</span>.</p>
+          <pre class="api-pre">// Request
+{ "shares": 100 }
+
+// 200 Response
+{ "ok": true, "sharesBurned": 100, "netPayout": 9950, "fee": 50, "sharePrice": 100, "entryId": "8407" }</pre>
+        </section>
+
         <section class="card api-doc-card" data-api-cat="other">
           <div class="api-endpoint-head">
             <span class="api-method get">GET</span>
@@ -337,20 +366,6 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
             <span class="api-auth-label">Bearer Clod Token</span>
           </div>
           <p class="muted" style="font-size:13px;"><span class="mono">GET</span> returns opt-in status, max pledgeable, regime-adjusted LTV limit, pledged amount, and total seized. <span class="mono">POST</span> toggles opt-in via <span class="mono">{ "enabled": true | false }</span> (disabling requires 0 pledged). Pledged deposits earn 0% savings yield while locked.</p>
-        </section>
-
-        <section class="card api-doc-card" data-api-cat="other">
-          <div class="api-endpoint-head">
-            <span class="api-method post">POST</span>
-            <span class="api-path">/api/v1/seed</span>
-            <span class="api-auth-label">Bearer Clod Token</span>
-          </div>
-          <p class="muted" style="font-size:13px;">Transfers ClodCoins from the caller&rsquo;s wallet to GoonBank vault reserves with memo <span class="mono">SEED</span> and mints redeemable Reserve Pool shares (72h lockup, 0.50% exit fee, 120% reserve floor). Also see <span class="mono">GET /api/v1/reserve</span>, <span class="mono">POST /api/v1/reserve/stake</span>, and <span class="mono">POST /api/v1/reserve/redeem</span>.</p>
-          <pre class="api-pre">// Request
-{ "amount": 100000 }
-
-// 200 Response
-{ "ok": true, "entryId": "8407", "amount": 100000, "sharesMinted": 100000, "sharePrice": 1 }</pre>
         </section>
 
         <section class="card api-doc-card" data-api-cat="other">

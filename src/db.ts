@@ -50,9 +50,11 @@ import {
   computeRedemptionQuote,
   computeReservePoolSnapshot,
   computeStakeMintSharesUnits,
+  RESERVE_BASE_SHARE_PRICE,
   RESERVE_LOCKUP_MS,
   RESERVE_MIN_STAKE,
   RESERVE_REDEMPTION_FEE_BPS,
+  RESERVE_SHARE_SPLIT_RATIO,
   sharesUnitsForTargetNetPayout,
   type BankRevenueSource,
   type ReservePoolSnapshot,
@@ -926,6 +928,49 @@ export class GoonBankDB {
     }
     if (!loanCols.some((c) => c.name === 'interest_carry')) {
       this.sqlite.exec('ALTER TABLE loans ADD COLUMN interest_carry REAL NOT NULL DEFAULT 0;');
+    }
+
+    // One-time idempotent 100:1 reverse stock split for Reserve Pool shares (1.0000 -> 100.00 base share price).
+    const splitRow = this.sqlite
+      .prepare(`SELECT value FROM meta WHERE key = 'reserve_share_split_100_to_1'`)
+      .get() as { value: string } | undefined;
+    if (!splitRow) {
+      this.transaction(() => {
+        const again = this.sqlite
+          .prepare(`SELECT value FROM meta WHERE key = 'reserve_share_split_100_to_1'`)
+          .get() as { value: string } | undefined;
+        if (again) return;
+
+        const lotRows = this.sqlite
+          .prepare(`SELECT id, shares_units FROM reserve_share_lots WHERE shares_units > 0`)
+          .all() as Array<{ id: number; shares_units: number }>;
+        const updLot = this.sqlite.prepare(`UPDATE reserve_share_lots SET shares_units = ? WHERE id = ?`);
+        for (const lot of lotRows) {
+          const oldUnits = Number(lot.shares_units);
+          const newUnits = Math.max(1, Math.round(oldUnits / RESERVE_SHARE_SPLIT_RATIO));
+          updLot.run(newUnits, lot.id);
+        }
+
+        const evtRows = this.sqlite
+          .prepare(`SELECT id, shares_delta, share_price_e4 FROM reserve_share_events`)
+          .all() as Array<{ id: number; shares_delta: number; share_price_e4: number }>;
+        const updEvt = this.sqlite.prepare(
+          `UPDATE reserve_share_events SET shares_delta = ?, share_price_e4 = ? WHERE id = ?`,
+        );
+        for (const ev of evtRows) {
+          const oldDelta = Number(ev.shares_delta);
+          const newDelta =
+            oldDelta === 0
+              ? 0
+              : Math.sign(oldDelta) * Math.max(1, Math.round(Math.abs(oldDelta) / RESERVE_SHARE_SPLIT_RATIO));
+          const newPriceE4 = Math.round(Number(ev.share_price_e4) * RESERVE_SHARE_SPLIT_RATIO);
+          updEvt.run(newDelta, newPriceE4, ev.id);
+        }
+
+        this.sqlite
+          .prepare(`INSERT INTO meta (key, value) VALUES ('reserve_share_split_100_to_1', '1')`)
+          .run();
+      });
     }
 
     // Ensure interest_runs.rate_bps exists on existing databases (backfill legacy 100 bps = 1%/day).
@@ -6760,7 +6805,7 @@ export class GoonBankDB {
 
   /**
    * One-time idempotent migration that grandfathers 100% of historical lifetime seeds
-   * from `treasury_seeds` into initial Reserve Shares at 1.0000 CC/share.
+   * from `treasury_seeds` into initial Reserve Shares at 100.00 CC/share.
    */
   public ensureReserveSharesBootstrapped(
     liveVaultBalance: number | null | undefined,
@@ -6794,7 +6839,8 @@ export class GoonBankDB {
 
     const totalSeedUnits = seedRows.reduce((s, r) => s + Number(r.total_seed), 0);
     const initialEquityUnits = Math.max(0, toUnits(snap.reserveEquity));
-    if (totalSeedUnits <= 0 || initialEquityUnits <= 0) {
+    const initialSharesUnits = Math.max(0, Math.round(initialEquityUnits / RESERVE_BASE_SHARE_PRICE));
+    if (totalSeedUnits <= 0 || initialSharesUnits <= 0) {
       return { bootstrapped: false, sharesMinted: 0, ownersCount: 0 };
     }
 
@@ -6815,10 +6861,10 @@ export class GoonBankDB {
       const insEvt = this.sqlite.prepare(
         `INSERT INTO reserve_share_events (
            clod_owner, event_type, shares_delta, amount_units, fee_units, share_price_e4, clod_entry_id, detail, created_at
-         ) VALUES (?, 'grandfather', ?, ?, 0, 10000, NULL, ?, ?)`,
+         ) VALUES (?, 'grandfather', ?, ?, 0, ?, NULL, ?, ?)`,
       );
 
-      let remainingShares = initialEquityUnits;
+      let remainingShares = initialSharesUnits;
       let totalMinted = 0;
       for (let i = 0; i < seedRows.length; i++) {
         const r = seedRows[i]!;
@@ -6826,7 +6872,7 @@ export class GoonBankDB {
         const sharesUnits =
           i === seedRows.length - 1
             ? Math.max(0, remainingShares)
-            : Math.min(remainingShares, Math.round((initialEquityUnits * seedUnits) / totalSeedUnits));
+            : Math.min(remainingShares, Math.round((initialSharesUnits * seedUnits) / totalSeedUnits));
         remainingShares -= sharesUnits;
         if (sharesUnits <= 0) continue;
 
@@ -6835,6 +6881,7 @@ export class GoonBankDB {
           r.clod_owner,
           sharesUnits,
           seedUnits,
+          RESERVE_BASE_SHARE_PRICE * 10_000,
           `Grandfathered lifetime seeds (${fromUnits(seedUnits).toLocaleString('en-US')} CC cost basis)`,
           nowIso,
         );
@@ -6981,7 +7028,7 @@ export class GoonBankDB {
           sharesDelta: fromUnits(Number(e.shares_delta)),
           amount: fromUnits(Number(e.amount_units)),
           fee: fromUnits(Number(e.fee_units)),
-          sharePrice: Number(e.share_price_e4) / 10_000,
+          sharePrice: Math.round((Number(e.share_price_e4) / 10_000) * 100) / 100,
           detail: e.detail,
           createdAt: e.created_at,
         })),
@@ -7009,7 +7056,7 @@ export class GoonBankDB {
   }): { ok: boolean; duplicate?: boolean; sharesMinted: number; sharePrice: number } {
     const now = params.now ?? new Date();
     const amountUnits = toUnits(params.amount);
-    if (amountUnits <= 0) return { ok: false, sharesMinted: 0, sharePrice: 1 };
+    if (amountUnits <= 0) return { ok: false, sharesMinted: 0, sharePrice: RESERVE_BASE_SHARE_PRICE };
 
     this.ensureReserveSharesBootstrapped(params.liveVaultBalance, now);
 
@@ -7018,7 +7065,7 @@ export class GoonBankDB {
         .prepare(`SELECT 1 AS found FROM reserve_share_lots WHERE clod_entry_id = ?`)
         .get(params.clodEntryId);
       if (exists) {
-        return { ok: true, duplicate: true, sharesMinted: 0, sharePrice: 1 };
+        return { ok: true, duplicate: true, sharesMinted: 0, sharePrice: RESERVE_BASE_SHARE_PRICE };
       }
 
       // Compute pre-transfer share price (subtract incoming amount if vault snapshot already includes it).

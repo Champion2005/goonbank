@@ -4,6 +4,8 @@ export const RESERVE_LOCKUP_MS = 72 * 60 * 60 * 1000; // 72-hour lockup per stak
 export const RESERVE_REDEMPTION_FEE_BPS = 50; // 0.50% exit fee retained in pool
 export const RESERVE_MIN_REDEMPTION_RATIO = 1.2; // Post-redemption reserve ratio floor
 export const RESERVE_MIN_STAKE = 10; // 10 CC minimum stake
+export const RESERVE_BASE_SHARE_PRICE = 100; // 100.00 CC per share after 100:1 reverse split
+export const RESERVE_SHARE_SPLIT_RATIO = 100;
 
 export type ReserveShareSource = 'grandfathered' | 'wallet' | 'deposit';
 export type BankRevenueSource =
@@ -25,7 +27,7 @@ export interface ReservePoolSnapshot {
   reserveRatio: number | null;
   reserveRatioPct: number | null;
   totalShares: number;
-  sharePrice: number; // CC per share (4 decimal precision)
+  sharePrice: number; // CC per share (2 decimal precision, 100.00 base)
   redemptionsOpen: boolean;
   redemptionGateReason: string | null;
   maxRedeemablePayout: number;
@@ -103,8 +105,8 @@ export function computeReservePoolSnapshot(params: {
 
   const sharePrice =
     reserveEquity !== null && totalShares > 0
-      ? Math.max(0.0001, round4(reserveEquity / totalShares))
-      : 1.0;
+      ? Math.max(0.01, round2(reserveEquity / totalShares))
+      : RESERVE_BASE_SHARE_PRICE;
 
   let maxRedeemablePayout = 0;
   let redemptionsOpen = false;
@@ -154,7 +156,7 @@ export function computeReservePoolSnapshot(params: {
  */
 export function computeStakeMintSharesUnits(amountUnits: number, sharePrice: number): number {
   const safeUnits = Math.max(0, Math.round(amountUnits));
-  const safePrice = Number.isFinite(sharePrice) && sharePrice > 0 ? sharePrice : 1;
+  const safePrice = Number.isFinite(sharePrice) && sharePrice > 0 ? sharePrice : RESERVE_BASE_SHARE_PRICE;
   return Math.max(0, Math.round(safeUnits / safePrice));
 }
 
@@ -167,7 +169,7 @@ export function computeRedemptionQuote(
   feeBps: number = RESERVE_REDEMPTION_FEE_BPS,
 ): ReserveRedemptionQuote {
   const safeSharesUnits = Math.max(0, Math.round(sharesUnits));
-  const safePrice = Number.isFinite(sharePrice) && sharePrice > 0 ? sharePrice : 1;
+  const safePrice = Number.isFinite(sharePrice) && sharePrice > 0 ? sharePrice : RESERVE_BASE_SHARE_PRICE;
   const grossAmountUnits = Math.max(0, Math.round(safeSharesUnits * safePrice));
   const feeUnits = Math.round(grossAmountUnits * (Math.max(0, feeBps) / 10_000));
   const netPayoutUnits = Math.max(0, grossAmountUnits - feeUnits);
@@ -180,7 +182,7 @@ export function computeRedemptionQuote(
     fee: fromUnits(feeUnits),
     netPayoutUnits,
     netPayout: fromUnits(netPayoutUnits),
-    sharePrice: round4(safePrice),
+    sharePrice: round2(safePrice),
   };
 }
 
@@ -191,7 +193,7 @@ export function sharesUnitsForTargetNetPayout(
 ): number {
   const netUnits = toUnits(netPayout);
   if (netUnits <= 0) return 0;
-  const safePrice = Number.isFinite(sharePrice) && sharePrice > 0 ? sharePrice : 1;
+  const safePrice = Number.isFinite(sharePrice) && sharePrice > 0 ? sharePrice : RESERVE_BASE_SHARE_PRICE;
   const keepFrac = Math.max(0.01, 1 - Math.max(0, feeBps) / 10_000);
   const grossUnits = Math.ceil(netUnits / keepFrac);
   return Math.max(1, Math.ceil(grossUnits / safePrice));

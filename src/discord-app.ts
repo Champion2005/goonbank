@@ -25,57 +25,78 @@ export interface GoonBankDiscordDeps {
 
 export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
   url: 'https://goonbank.apatel.xyz/api/v1/discord',
-  description: 'GoonBank savings, loans, bonds, GoonPay & GoonWorth',
+  description: 'GoonBank savings, loans, bonds, Reserve Pool, GoonPay & GoonWorth',
   options: [
-    { type: 1, name: 'balance', description: 'View wallet, deposits, loan, bonds & GoonScore™' },
     {
       type: 1,
-      name: 'deposit',
-      description: 'Deposit ClodCoins from your Clod wallet',
-      options: [{ type: 10, name: 'amount', description: 'Amount to deposit', required: true }],
-    },
-    {
-      type: 1,
-      name: 'withdraw',
-      description: 'Withdraw unlocked deposits to your Clod wallet',
-      options: [{ type: 10, name: 'amount', description: 'Amount to withdraw', required: true }],
-    },
-    {
-      type: 1,
-      name: 'borrow',
-      description: 'Take a 7-day fixed-rate loan',
-      options: [{ type: 10, name: 'amount', description: 'Loan amount', required: true }],
-    },
-    {
-      type: 1,
-      name: 'repay',
-      description: 'Repay active loan from wallet or deposits',
+      name: 'wallet',
+      description: 'Check balance, deposit, or withdraw ClodCoins',
       options: [
-        { type: 10, name: 'amount', description: 'Amount to repay (omit when full=true)', required: false },
+        {
+          type: 3,
+          name: 'action',
+          description: 'Action to perform (default: balance)',
+          required: false,
+          choices: [
+            { name: 'balance', value: 'balance' },
+            { name: 'deposit', value: 'deposit' },
+            { name: 'withdraw', value: 'withdraw' },
+          ],
+        },
+        { type: 10, name: 'amount', description: 'Amount for deposit or withdraw', required: false },
+      ],
+    },
+    {
+      type: 1,
+      name: 'loan',
+      description: 'View loan status, borrow, or repay',
+      options: [
+        {
+          type: 3,
+          name: 'action',
+          description: 'Action to perform (default: status)',
+          required: false,
+          choices: [
+            { name: 'status', value: 'status' },
+            { name: 'borrow', value: 'borrow' },
+            { name: 'repay', value: 'repay' },
+          ],
+        },
+        { type: 10, name: 'amount', description: 'Loan or repayment amount', required: false },
         {
           type: 3,
           name: 'source',
-          description: 'Funding source',
+          description: 'Repayment funding source',
           required: false,
           choices: [
             { name: 'wallet', value: 'wallet' },
             { name: 'deposits', value: 'deposits' },
           ],
         },
-        { type: 5, name: 'full', description: 'Repay full balance', required: false },
+        { type: 5, name: 'full', description: 'Repay full open loan balance', required: false },
       ],
     },
-    { type: 1, name: 'bonds', description: 'List active bonds & live yield curve' },
     {
       type: 1,
-      name: 'bond-buy',
-      description: 'Lock a fixed-term bond from unlocked deposits',
+      name: 'bond',
+      description: 'List active bonds & curve, buy, or sell early',
       options: [
+        {
+          type: 3,
+          name: 'action',
+          description: 'Action to perform (default: list)',
+          required: false,
+          choices: [
+            { name: 'list', value: 'list' },
+            { name: 'buy', value: 'buy' },
+            { name: 'sell', value: 'sell' },
+          ],
+        },
         {
           type: 4,
           name: 'term',
-          description: 'Bond term in days',
-          required: true,
+          description: 'Bond term in days (for buy)',
+          required: false,
           choices: [
             { name: '1d', value: 1 },
             { name: '3d', value: 3 },
@@ -83,14 +104,39 @@ export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
             { name: '30d', value: 30 },
           ],
         },
-        { type: 10, name: 'amount', description: 'Principal amount', required: true },
+        { type: 10, name: 'amount', description: 'Principal amount (for buy)', required: false },
+        { type: 4, name: 'id', description: 'Bond ID (for sell)', required: false },
       ],
     },
     {
       type: 1,
-      name: 'bond-sell',
-      description: 'Redeem a bond early at mark-to-market price',
-      options: [{ type: 4, name: 'id', description: 'Bond ID', required: true }],
+      name: 'reserve',
+      description: 'Reserve Pool info, stake, or redeem shares',
+      options: [
+        {
+          type: 3,
+          name: 'action',
+          description: 'Action to perform (default: info)',
+          required: false,
+          choices: [
+            { name: 'info', value: 'info' },
+            { name: 'stake', value: 'stake' },
+            { name: 'redeem', value: 'redeem' },
+          ],
+        },
+        { type: 10, name: 'amount', description: 'CC to stake, or target CC payout to redeem', required: false },
+        { type: 10, name: 'shares', description: 'Number of Reserve Shares to redeem', required: false },
+        {
+          type: 3,
+          name: 'source',
+          description: 'Stake source (default: deposit)',
+          required: false,
+          choices: [
+            { name: 'deposit', value: 'deposit' },
+            { name: 'wallet', value: 'wallet' },
+          ],
+        },
+      ],
     },
     {
       type: 1,
@@ -124,34 +170,16 @@ export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
     },
     {
       type: 1,
-      name: 'networth',
-      description: 'View GoonWorth™ balance sheet',
-      options: [
-        {
-          type: 3,
-          name: 'range',
-          description: 'History range',
-          required: false,
-          choices: [
-            { name: '1d', value: '1d' },
-            { name: '7d', value: '7d' },
-            { name: '30d', value: '30d' },
-            { name: 'all', value: 'all' },
-          ],
-        },
-      ],
-    },
-    {
-      type: 1,
       name: 'xc',
-      description: 'Opt in/out of 80% LTV ClodStreet Cross-Collateral',
+      description: 'Check status or toggle ClodStreet Cross-Collateral',
       options: [
         {
           type: 3,
           name: 'mode',
-          description: 'on or off',
-          required: true,
+          description: 'status (default), on, or off',
+          required: false,
           choices: [
+            { name: 'status', value: 'status' },
             { name: 'on', value: 'on' },
             { name: 'off', value: 'off' },
           ],
@@ -160,22 +188,38 @@ export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
     },
     {
       type: 1,
-      name: 'seed',
-      description: 'Stake CC into the GoonBank Reserve Pool (mints Reserve Shares)',
-      options: [{ type: 10, name: 'amount', description: 'Amount to seed', required: true }],
-    },
-    {
-      type: 1,
-      name: 'activity',
-      description: 'View recent personal activity',
+      name: 'info',
+      description: 'Live rates, GoonWorth™, activity, health, or help',
       options: [
-        { type: 3, name: 'type', description: 'Filter type (default all)', required: false },
-        { type: 4, name: 'page', description: 'Page number', required: false },
+        {
+          type: 3,
+          name: 'view',
+          description: 'View to display (default: rates)',
+          required: false,
+          choices: [
+            { name: 'rates', value: 'rates' },
+            { name: 'networth', value: 'networth' },
+            { name: 'activity', value: 'activity' },
+            { name: 'health', value: 'health' },
+            { name: 'help', value: 'help' },
+          ],
+        },
+        {
+          type: 3,
+          name: 'range',
+          description: 'History range (for networth)',
+          required: false,
+          choices: [
+            { name: '1d', value: '1d' },
+            { name: '7d', value: '7d' },
+            { name: '30d', value: '30d' },
+            { name: 'all', value: 'all' },
+          ],
+        },
+        { type: 3, name: 'type', description: 'Filter type (for activity)', required: false },
+        { type: 4, name: 'page', description: 'Page number (for activity)', required: false },
       ],
     },
-    { type: 1, name: 'rates', description: 'View live Federal Reserve rate, bond curve & loan tiers' },
-    { type: 1, name: 'health', description: 'Admin-only GoonBank solvency, burn & runway report' },
-    { type: 1, name: 'help', description: 'Show GoonBank command usage' },
   ],
 };
 
@@ -191,6 +235,14 @@ function fmt(n: unknown, digits = 2): string {
   const hasFrac = Math.round(n * 100) % 100 !== 0;
   return n.toLocaleString('en-US', {
     minimumFractionDigits: hasFrac ? digits : 0,
+    maximumFractionDigits: digits,
+  });
+}
+
+function fmtFixed(n: unknown, digits = 2): string {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return '—';
+  return n.toLocaleString('en-US', {
+    minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   });
 }
@@ -236,58 +288,75 @@ export async function handleGoonBankDiscordCommand(
   const reqType = typeof body.type === 'string' ? body.type.trim().toLowerCase() : 'command';
   const rawOptions = asObj(body.options);
 
-  let sub = '';
+  let cmd = '';
   let opts: Record<string, unknown> = { ...rawOptions };
 
   if (reqType === 'button') {
     const btnId = typeof body.id === 'string' ? body.id.trim() : '';
     if (btnId === 'refresh:balance') {
-      sub = 'balance';
+      cmd = 'wallet';
+      opts = { action: 'balance' };
+    } else if (btnId === 'refresh:reserve') {
+      cmd = 'reserve';
+      opts = { action: 'info' };
     } else if (btnId === 'repay:full') {
-      sub = 'repay';
-      opts = { full: true, source: 'wallet' };
+      cmd = 'loan';
+      opts = { action: 'repay', full: true, source: 'wallet' };
     } else if (btnId.startsWith('bond-sell:')) {
-      sub = 'bond-sell';
-      opts = { id: Number(btnId.slice('bond-sell:'.length)) };
+      cmd = 'bond';
+      opts = { action: 'sell', id: Number(btnId.slice('bond-sell:'.length)) };
     } else {
       return reply('Unknown button action.', true);
     }
   } else if (typeof rawOptions._sub === 'string' && rawOptions._sub.trim()) {
-    sub = rawOptions._sub.trim().toLowerCase();
+    cmd = rawOptions._sub.trim().toLowerCase();
   } else if (typeof rawOptions.args === 'string' && rawOptions.args.trim()) {
     const tokens = rawOptions.args.trim().split(/\s+/);
-    const rawSub = (tokens[0] ?? 'help').toLowerCase();
+    cmd = (tokens[0] ?? 'info').toLowerCase();
     const rest = tokens.slice(1);
-    const aliases: Record<string, string> = {
-      bal: 'balance',
-      dep: 'deposit',
-      wdr: 'withdraw',
-      pay: 'goonpay',
-      send: 'goonpay',
-      nw: 'networth',
-      worth: 'networth',
-      bond: 'bonds',
-    };
-    sub = aliases[rawSub] ?? rawSub;
 
-    if (sub === 'deposit' || sub === 'withdraw' || sub === 'borrow' || sub === 'seed') {
-      opts = { amount: rest[0] };
-    } else if (sub === 'repay') {
-      const a0 = (rest[0] ?? '').toLowerCase();
-      const a1 = (rest[1] ?? '').toLowerCase();
-      if (a0 === 'full') {
-        opts = { full: true, source: a1 === 'deposits' || a1 === 'deposit' ? 'deposits' : 'wallet' };
+    if (cmd === 'wallet') {
+      const a0 = (rest[0] ?? 'balance').toLowerCase();
+      if (a0 === 'deposit' || a0 === 'dep' || a0 === 'withdraw' || a0 === 'wdr') {
+        opts = { action: a0 === 'dep' ? 'deposit' : a0 === 'wdr' ? 'withdraw' : a0, amount: rest[1] };
       } else {
-        opts = {
-          amount: rest[0],
-          source: a1 === 'deposits' || a1 === 'deposit' ? 'deposits' : 'wallet',
-        };
+        opts = { action: a0 };
       }
-    } else if (sub === 'bond-buy') {
-      opts = { term: rest[0], amount: rest[1] };
-    } else if (sub === 'bond-sell') {
-      opts = { id: rest[0] };
-    } else if (sub === 'goonpay') {
+    } else if (cmd === 'loan') {
+      const a0 = (rest[0] ?? 'status').toLowerCase();
+      if (a0 === 'borrow') {
+        opts = { action: 'borrow', amount: rest[1] };
+      } else if (a0 === 'repay') {
+        const a1 = (rest[1] ?? '').toLowerCase();
+        const a2 = (rest[2] ?? '').toLowerCase();
+        if (a1 === 'full') {
+          opts = { action: 'repay', full: true, source: a2 === 'deposits' || a2 === 'deposit' ? 'deposits' : 'wallet' };
+        } else {
+          opts = { action: 'repay', amount: rest[1], source: a2 === 'deposits' || a2 === 'deposit' ? 'deposits' : 'wallet' };
+        }
+      } else {
+        opts = { action: a0 };
+      }
+    } else if (cmd === 'bond') {
+      const a0 = (rest[0] ?? 'list').toLowerCase();
+      if (a0 === 'buy') {
+        opts = { action: 'buy', term: rest[1], amount: rest[2] };
+      } else if (a0 === 'sell') {
+        opts = { action: 'sell', id: rest[1] };
+      } else {
+        opts = { action: a0 };
+      }
+    } else if (cmd === 'reserve') {
+      const a0 = (rest[0] ?? 'info').toLowerCase();
+      if (a0 === 'stake') {
+        opts = { action: 'stake', amount: rest[1], source: rest[2] };
+      } else if (a0 === 'redeem') {
+        opts = { action: 'redeem', shares: rest[1] };
+      } else {
+        opts = { action: a0 };
+      }
+    } else if (cmd === 'goonpay' || cmd === 'pay' || cmd === 'send') {
+      cmd = 'goonpay';
       opts = {
         recipient: rest[0],
         amount: rest[1],
@@ -295,206 +364,342 @@ export async function handleGoonBankDiscordCommand(
         to: rest[3],
         note: rest.slice(4).join(' ') || undefined,
       };
-    } else if (sub === 'networth') {
+    } else if (cmd === 'xc') {
+      opts = { mode: rest[0] ?? 'status' };
+    } else if (cmd === 'info') {
+      const v = (rest[0] ?? 'rates').toLowerCase();
+      if (v === 'networth' || v === 'nw' || v === 'worth') {
+        opts = { view: 'networth', range: rest[1] };
+      } else if (v === 'activity') {
+        opts = { view: 'activity', type: rest[1], page: rest[2] };
+      } else {
+        opts = { view: v };
+      }
+    } else if (cmd === 'deposit' || cmd === 'dep' || cmd === 'withdraw' || cmd === 'wdr' || cmd === 'borrow') {
+      opts = { amount: rest[0] };
+    } else if (cmd === 'repay') {
+      const a0 = (rest[0] ?? '').toLowerCase();
+      const a1 = (rest[1] ?? '').toLowerCase();
+      if (a0 === 'full') {
+        opts = { full: true, source: a1 === 'deposits' || a1 === 'deposit' ? 'deposits' : 'wallet' };
+      } else {
+        opts = { amount: rest[0], source: a1 === 'deposits' || a1 === 'deposit' ? 'deposits' : 'wallet' };
+      }
+    } else if (cmd === 'bond-buy') {
+      opts = { term: rest[0], amount: rest[1] };
+    } else if (cmd === 'bond-sell') {
+      opts = { id: rest[0] };
+    } else if (cmd === 'networth' || cmd === 'nw' || cmd === 'worth') {
       opts = { range: rest[0] };
-    } else if (sub === 'xc') {
-      opts = { mode: rest[0] };
-    } else if (sub === 'activity') {
+    } else if (cmd === 'activity') {
       opts = { type: rest[0], page: rest[1] };
     }
   } else {
-    sub = 'help';
+    cmd = 'info';
+    opts = { view: 'help' };
   }
 
-  if (sub === 'help') {
-    return reply(
-      [
-        '**GoonBank Commands**',
-        '`balance` — wallet, deposits, loan, bonds & GoonScore™',
-        '`deposit <amount>` / `withdraw <amount>` — move ClodCoins',
-        '`borrow <amount>` / `repay <amount|full> [wallet|deposits]` — loans',
-        '`bonds` / `bond-buy <1|3|7|30> <amount>` / `bond-sell <id>` — fixed-term bonds',
-        '`goonpay <@user|id> <amount> [from] [to] [note]` — instant P2P transfer',
-        '`networth [1d|7d|30d|all]` — GoonWorth™ balance sheet',
-        '`xc <on|off>` — toggle 80% LTV ClodStreet cross-collateral',
-        '`seed <amount>` — stake CC into Reserve Pool (mints redeemable Reserve Shares)',
-        '`activity [type] [page]` — personal transaction history',
-        '`rates` — live Federal Reserve rate, bond curve & loan tiers',
-        '`health` — admin-only solvency, burn & runway report',
-        `Docs: ${publicOrigin}/api-docs`,
-      ].join('\n'),
-      true,
-    );
+  // Normalize non-seed convenience aliases to the 7 canonical commands.
+  if (cmd === 'bal' || cmd === 'balance') {
+    cmd = 'wallet';
+    opts = { ...opts, action: 'balance' };
+  } else if (cmd === 'dep' || cmd === 'deposit') {
+    cmd = 'wallet';
+    opts = { ...opts, action: 'deposit' };
+  } else if (cmd === 'wdr' || cmd === 'withdraw') {
+    cmd = 'wallet';
+    opts = { ...opts, action: 'withdraw' };
+  } else if (cmd === 'borrow') {
+    cmd = 'loan';
+    opts = { ...opts, action: 'borrow' };
+  } else if (cmd === 'repay') {
+    cmd = 'loan';
+    opts = { ...opts, action: 'repay' };
+  } else if (cmd === 'bonds') {
+    cmd = 'bond';
+    opts = { ...opts, action: 'list' };
+  } else if (cmd === 'bond-buy') {
+    cmd = 'bond';
+    opts = { ...opts, action: 'buy' };
+  } else if (cmd === 'bond-sell') {
+    cmd = 'bond';
+    opts = { ...opts, action: 'sell' };
+  } else if (cmd === 'pay' || cmd === 'send') {
+    cmd = 'goonpay';
+  } else if (cmd === 'rates' || cmd === 'health' || cmd === 'help' || cmd === 'activity') {
+    opts = { ...opts, view: cmd };
+    cmd = 'info';
+  } else if (cmd === 'networth' || cmd === 'nw' || cmd === 'worth') {
+    opts = { ...opts, view: 'networth' };
+    cmd = 'info';
   }
 
-  if (sub === 'balance') {
-    const res = await callV1({ method: 'GET', path: '/api/v1/balance' });
-    if (res.status >= 400) return reply(`Balance error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    const dep = asObj(res.data.deposits);
-    const loan = asObj(res.data.activeLoan);
-    const bonds = asObj(res.data.activeBonds);
-    const gs = asObj(res.data.goonScore);
-    const displayName = typeof res.data.displayName === 'string' && res.data.displayName ? res.data.displayName : user.username;
-    const loanOwed = typeof loan.owed === 'number' ? loan.owed : 0;
-    const buttons: DiscordButton[] = [{ id: 'refresh:balance', label: 'Refresh', style: 'secondary' }];
-    if (loanOwed > 0) {
-      buttons.push({ id: 'repay:full', label: 'Repay Full', style: 'success' });
-    }
-    return reply(
-      [
-        `**GoonBank — ${displayName}**`,
-        `Clod Wallet: **¢${fmt(res.data.clodWalletBalance)}** · Deposits: **¢${fmt(dep.total)}** (withdrawable: **¢${fmt(dep.withdrawable)}**)`,
-        `Eligible: ¢${fmt(dep.eligible)} · Locked: ¢${fmt(dep.locked)} · Est. Daily Interest: **+¢${fmt(dep.estimatedDailyInterest)}**`,
-        `GoonScore™: **${fmt(gs.score, 0)}** (${String(gs.tier ?? 'Standard')}) · Active Bonds: **${fmt(bonds.count, 0)}** (¢${fmt(bonds.principal)})`,
-        loanOwed > 0
-          ? `Active Loan: **¢${fmt(loanOwed)}** (${String(loan.status ?? 'active')})`
-          : 'Active Loan: None',
-      ].join('\n'),
-      true,
-      buttons,
-    );
-  }
-
-  if (sub === 'deposit') {
-    const amount = Number(opts.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `deposit <amount>`', true);
-    const res = await callV1({ method: 'POST', path: '/api/v1/deposit', body: { amount } });
-    if (res.status >= 400) return reply(`Deposit failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    if (res.status === 202 || res.data.queued === true) {
-      return reply(String(res.data.message ?? `Queued deposit of **¢${fmt(amount)}** while Clod recovers.`), true);
-    }
-    const bal = asObj(res.data.balance);
-    return reply(
-      `Deposited **¢${fmt(res.data.amount)}** (entry #${String(res.data.entryId ?? '?')}). Total deposits: **¢${fmt(bal.total)}**.`,
-      true,
-      [{ id: 'refresh:balance', label: 'View Balance', style: 'secondary' }],
-    );
-  }
-
-  if (sub === 'withdraw') {
-    const amount = Number(opts.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `withdraw <amount>`', true);
-    const res = await callV1({ method: 'POST', path: '/api/v1/withdraw', body: { amount } });
-    if (res.status >= 400) return reply(`Withdrawal failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    if (res.status === 202 || res.data.queued === true) {
-      return reply(String(res.data.message ?? `Queued withdrawal of **¢${fmt(amount)}** while Clod recovers.`), true);
-    }
-    const bal = asObj(res.data.balance);
-    return reply(
-      `Withdrew **¢${fmt(res.data.amount)}** to your Clod wallet (entry #${String(res.data.entryId ?? '?')}). Remaining withdrawable: **¢${fmt(bal.withdrawable)}**.`,
-      true,
-      [{ id: 'refresh:balance', label: 'View Balance', style: 'secondary' }],
-    );
-  }
-
-  if (sub === 'borrow') {
-    const amount = Number(opts.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `borrow <amount>`', true);
-    const res = await callV1({ method: 'POST', path: '/api/v1/loans/borrow', body: { amount } });
-    if (res.status >= 400) return reply(`Loan rejected: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    const loan = asObj(res.data.loan);
-    return reply(
-      `Disbursed Loan **#${String(loan.id ?? '?')}** for **¢${fmt(loan.principal ?? amount)}** (entry #${String(res.data.entryId ?? '?')}) · Rate: **${fmt(Number(loan.dailyRateBps ?? 0) / 100)}%/d**.`,
-      true,
-      [{ id: 'refresh:balance', label: 'View Balance', style: 'secondary' }],
-    );
-  }
-
-  if (sub === 'repay') {
-    const payFull = opts.full === true || String(opts.full ?? '').toLowerCase() === 'true';
-    const rawSource = String(opts.source ?? 'wallet').toLowerCase();
-    const source = rawSource === 'deposits' || rawSource === 'deposit' ? 'deposits' : 'wallet';
-    const payload: Record<string, unknown> = { source, payFull };
-    if (!payFull) {
-      const amount = Number(opts.amount);
-      if (!Number.isFinite(amount) || amount <= 0) {
-        return reply('Usage: `repay <amount|full> [wallet|deposits]`', true);
+  // 1. WALLET (balance | deposit | withdraw)
+  if (cmd === 'wallet') {
+    const action = String(opts.action ?? 'balance').toLowerCase();
+    if (action === 'balance') {
+      const res = await callV1({ method: 'GET', path: '/api/v1/balance' });
+      if (res.status >= 400) return reply(`Balance error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const dep = asObj(res.data.deposits);
+      const loan = asObj(res.data.activeLoan);
+      const bonds = asObj(res.data.activeBonds);
+      const gs = asObj(res.data.goonScore);
+      const displayName = typeof res.data.displayName === 'string' && res.data.displayName ? res.data.displayName : user.username;
+      const loanOwed = typeof loan.owed === 'number' ? loan.owed : 0;
+      const buttons: DiscordButton[] = [{ id: 'refresh:balance', label: 'Refresh', style: 'secondary' }];
+      if (loanOwed > 0) {
+        buttons.push({ id: 'repay:full', label: 'Repay Full', style: 'success' });
       }
-      payload.amount = amount;
+      return reply(
+        [
+          `**GoonBank — ${displayName}**`,
+          `Clod Wallet: **¢${fmt(res.data.clodWalletBalance)}** · Deposits: **¢${fmt(dep.total)}** (withdrawable: **¢${fmt(dep.withdrawable)}**)`,
+          `Eligible: ¢${fmt(dep.eligible)} · Locked: ¢${fmt(dep.locked)} · Est. Daily Interest: **+¢${fmt(dep.estimatedDailyInterest)}**`,
+          `GoonScore™: **${fmt(gs.score, 0)}** (${String(gs.tier ?? 'Standard')}) · Active Bonds: **${fmt(bonds.count, 0)}** (¢${fmt(bonds.principal)})`,
+          loanOwed > 0
+            ? `Active Loan: **¢${fmt(loanOwed)}** (${String(loan.status ?? 'active')})`
+            : 'Active Loan: None',
+        ].join('\n'),
+        true,
+        buttons,
+      );
     }
-    const res = await callV1({ method: 'POST', path: '/api/v1/loans/repay', body: payload });
-    if (res.status >= 400) return reply(`Repayment failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    if (res.status === 202 || res.data.queued === true) {
-      return reply(String(res.data.message ?? 'Repayment queued while Clod recovers.'), true);
+    if (action === 'deposit') {
+      const amount = Number(opts.amount);
+      if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `wallet deposit <amount>`', true);
+      const res = await callV1({ method: 'POST', path: '/api/v1/deposit', body: { amount } });
+      if (res.status >= 400) return reply(`Deposit failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      if (res.status === 202 || res.data.queued === true) {
+        return reply(String(res.data.message ?? `Queued deposit of **¢${fmt(amount)}** while Clod recovers.`), true);
+      }
+      const bal = asObj(res.data.balance);
+      return reply(
+        `Deposited **¢${fmt(res.data.amount)}** (entry #${String(res.data.entryId ?? '?')}). Total deposits: **¢${fmt(bal.total)}**.`,
+        true,
+        [{ id: 'refresh:balance', label: 'View Balance', style: 'secondary' }],
+      );
     }
-    const gs = asObj(res.data.goonScoreChange);
-    const delta = typeof gs.delta === 'number' && gs.delta !== 0 ? ` · GoonScore™ ${gs.delta > 0 ? '+' : ''}${gs.delta}` : '';
-    return reply(
-      `Repaid **¢${fmt(res.data.amount)}** from **${source}**${delta}.`,
-      true,
-      [{ id: 'refresh:balance', label: 'View Balance', style: 'secondary' }],
-    );
+    if (action === 'withdraw') {
+      const amount = Number(opts.amount);
+      if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `wallet withdraw <amount>`', true);
+      const res = await callV1({ method: 'POST', path: '/api/v1/withdraw', body: { amount } });
+      if (res.status >= 400) return reply(`Withdrawal failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      if (res.status === 202 || res.data.queued === true) {
+        return reply(String(res.data.message ?? `Queued withdrawal of **¢${fmt(amount)}** while Clod recovers.`), true);
+      }
+      const bal = asObj(res.data.balance);
+      return reply(
+        `Withdrew **¢${fmt(res.data.amount)}** to your Clod wallet (entry #${String(res.data.entryId ?? '?')}). Remaining withdrawable: **¢${fmt(bal.withdrawable)}**.`,
+        true,
+        [{ id: 'refresh:balance', label: 'View Balance', style: 'secondary' }],
+      );
+    }
+    return reply('Usage: `wallet [balance|deposit|withdraw] [amount]`', true);
   }
 
-  if (sub === 'bonds') {
-    const res = await callV1({ method: 'GET', path: '/api/v1/bonds' });
-    if (res.status >= 400) return reply(`Bonds error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    const current = asObj(res.data.current);
-    const rateEntries: Array<[string, unknown]> = [
-      ['1d', current.bond1dRateBps],
-      ['3d', current.bond3dRateBps],
-      ['7d', current.bond7dRateBps],
-      ['30d', current.bond30dRateBps],
-    ];
-    const rateLine = rateEntries
-      .map(([k, v]) => {
-        const bps = Number(v ?? NaN);
-        return Number.isFinite(bps) ? `${k}: **${fmt(bps / 100)}%/d**` : null;
-      })
-      .filter(Boolean)
-      .join(' · ');
-    const myBonds = Array.isArray(res.data.myBonds) ? (res.data.myBonds as Array<Record<string, unknown>>) : [];
-    const active = myBonds.filter((b) => b.status === 'active');
-    const lines = active.slice(0, 8).map((b) => {
-      const val = asObj(b.valuation);
-      const payout = typeof val.netBuybackPayout === 'number' ? val.netBuybackPayout : b.principal;
-      return `• #${String(b.id)} **${String(b.termDays)}d** · ¢${fmt(b.principal)} @ ${fmt(Number(b.lockedDailyRateBps ?? 0) / 100)}%/d · MTM **¢${fmt(payout)}**`;
-    });
-    const buttons: DiscordButton[] = active.slice(0, 4).map((b) => ({
-      id: `bond-sell:${String(b.id)}`,
-      label: `Sell #${String(b.id)}`,
-      style: 'danger',
-    }));
-    return reply(
-      [
-        '**GoonBank Bonds**',
-        rateLine ? `Live Curve: ${rateLine}` : '',
-        active.length > 0 ? `\n**Active Bonds (${active.length})**\n${lines.join('\n')}` : '\nNo active bonds.',
-      ]
+  // 2. LOAN (status | borrow | repay)
+  if (cmd === 'loan') {
+    const action = String(opts.action ?? 'status').toLowerCase();
+    if (action === 'status') {
+      const res = await callV1({ method: 'GET', path: '/api/v1/loans' });
+      if (res.status >= 400) return reply(`Loan status error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const gs = asObj(res.data.goonScore);
+      const tier = asObj(gs.tier);
+      const limits = asObj(res.data.limits);
+      const openLoan = res.data.openLoan ? asObj(res.data.openLoan) : null;
+      const buttons: DiscordButton[] = [];
+      if (openLoan) {
+        buttons.push({ id: 'repay:full', label: 'Repay Full', style: 'success' });
+      }
+      const lines = [
+        `**GoonBank Loans — ${user.username}**`,
+        `GoonScore™: **${fmt(gs.score, 0)}** (${String(tier.name ?? 'Standard')}) · Max Borrowable: **¢${fmt(limits.maxBorrowable)}**`,
+        `Uncollateralized Earned Cap: ¢${fmt(limits.earnedUncollateralizedCap)} · Personal Cap: ¢${fmt(limits.personalLoanCap)}`,
+      ];
+      if (openLoan) {
+        lines.push(
+          `Open Loan **#${String(openLoan.id ?? '?')}** (${String(openLoan.status ?? 'active')}): Principal ¢${fmt(openLoan.principal)} · Owed **¢${fmt(openLoan.totalOwed ?? openLoan.owed ?? openLoan.principal)}** @ ${fmt(Number(openLoan.dailyRateBps ?? 0) / 100)}%/d`,
+        );
+      } else {
+        lines.push('Open Loan: None');
+      }
+      return reply(lines.join('\n'), true, buttons);
+    }
+    if (action === 'borrow') {
+      const amount = Number(opts.amount);
+      if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `loan borrow <amount>`', true);
+      const res = await callV1({ method: 'POST', path: '/api/v1/loans/borrow', body: { amount } });
+      if (res.status >= 400) return reply(`Loan rejected: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const loan = asObj(res.data.loan);
+      return reply(
+        `Disbursed Loan **#${String(loan.id ?? '?')}** for **¢${fmt(loan.principal ?? amount)}** (entry #${String(res.data.entryId ?? '?')}) · Rate: **${fmt(Number(loan.dailyRateBps ?? 0) / 100)}%/d**.`,
+        true,
+        [{ id: 'refresh:balance', label: 'View Balance', style: 'secondary' }],
+      );
+    }
+    if (action === 'repay') {
+      const payFull = opts.full === true || String(opts.full ?? '').toLowerCase() === 'true';
+      const rawSource = String(opts.source ?? 'wallet').toLowerCase();
+      const source = rawSource === 'deposits' || rawSource === 'deposit' ? 'deposits' : 'wallet';
+      const payload: Record<string, unknown> = { source, payFull };
+      if (!payFull) {
+        const amount = Number(opts.amount);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return reply('Usage: `loan repay <amount|full> [wallet|deposits]`', true);
+        }
+        payload.amount = amount;
+      }
+      const res = await callV1({ method: 'POST', path: '/api/v1/loans/repay', body: payload });
+      if (res.status >= 400) return reply(`Repayment failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      if (res.status === 202 || res.data.queued === true) {
+        return reply(String(res.data.message ?? 'Repayment queued while Clod recovers.'), true);
+      }
+      const gs = asObj(res.data.goonScoreChange);
+      const delta = typeof gs.delta === 'number' && gs.delta !== 0 ? ` · GoonScore™ ${gs.delta > 0 ? '+' : ''}${gs.delta}` : '';
+      return reply(
+        `Repaid **¢${fmt(res.data.amount)}** from **${source}**${delta}.`,
+        true,
+        [{ id: 'refresh:balance', label: 'View Balance', style: 'secondary' }],
+      );
+    }
+    return reply('Usage: `loan [status|borrow|repay] [amount|full] [wallet|deposits]`', true);
+  }
+
+  // 3. BOND (list | buy | sell)
+  if (cmd === 'bond') {
+    const action = String(opts.action ?? 'list').toLowerCase();
+    if (action === 'list') {
+      const res = await callV1({ method: 'GET', path: '/api/v1/bonds' });
+      if (res.status >= 400) return reply(`Bonds error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const current = asObj(res.data.current);
+      const rateEntries: Array<[string, unknown]> = [
+        ['1d', current.bond1dRateBps],
+        ['3d', current.bond3dRateBps],
+        ['7d', current.bond7dRateBps],
+        ['30d', current.bond30dRateBps],
+      ];
+      const rateLine = rateEntries
+        .map(([k, v]) => {
+          const bps = Number(v ?? NaN);
+          return Number.isFinite(bps) ? `${k}: **${fmt(bps / 100)}%/d**` : null;
+        })
         .filter(Boolean)
-        .join('\n'),
-      true,
-      buttons,
-    );
-  }
-
-  if (sub === 'bond-buy') {
-    const termDays = parseTermDays(opts.term);
-    const amount = Number(opts.amount);
-    if (![1, 3, 7, 30].includes(termDays) || !Number.isFinite(amount) || amount <= 0) {
-      return reply('Usage: `bond-buy <1|3|7|30> <amount>`', true);
+        .join(' · ');
+      const myBonds = Array.isArray(res.data.myBonds) ? (res.data.myBonds as Array<Record<string, unknown>>) : [];
+      const active = myBonds.filter((b) => b.status === 'active');
+      const lines = active.slice(0, 8).map((b) => {
+        const val = asObj(b.valuation);
+        const payout = typeof val.netBuybackPayout === 'number' ? val.netBuybackPayout : b.principal;
+        return `• #${String(b.id)} **${String(b.termDays)}d** · ¢${fmt(b.principal)} @ ${fmt(Number(b.lockedDailyRateBps ?? 0) / 100)}%/d · MTM **¢${fmt(payout)}**`;
+      });
+      const buttons: DiscordButton[] = active.slice(0, 4).map((b) => ({
+        id: `bond-sell:${String(b.id)}`,
+        label: `Sell #${String(b.id)}`,
+        style: 'danger',
+      }));
+      return reply(
+        [
+          '**GoonBank Bonds**',
+          rateLine ? `Live Curve: ${rateLine}` : '',
+          active.length > 0 ? `\n**Active Bonds (${active.length})**\n${lines.join('\n')}` : '\nNo active bonds.',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        true,
+        buttons,
+      );
     }
-    const res = await callV1({ method: 'POST', path: '/api/v1/bonds/buy', body: { termDays, amount } });
-    if (res.status >= 400) return reply(`Bond purchase failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    const bond = asObj(res.data.bond);
-    return reply(
-      `Bought **${String(bond.termDays ?? termDays)}d Bond #${String(bond.id ?? '?')}** · Principal: **¢${fmt(bond.principal ?? amount)}** @ **${fmt(Number(bond.lockedDailyRateBps ?? 0) / 100)}%/d**.`,
-      true,
-    );
+    if (action === 'buy') {
+      const termDays = parseTermDays(opts.term);
+      const amount = Number(opts.amount);
+      if (![1, 3, 7, 30].includes(termDays) || !Number.isFinite(amount) || amount <= 0) {
+        return reply('Usage: `bond buy <1|3|7|30> <amount>`', true);
+      }
+      const res = await callV1({ method: 'POST', path: '/api/v1/bonds/buy', body: { termDays, amount } });
+      if (res.status >= 400) return reply(`Bond purchase failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const bond = asObj(res.data.bond);
+      return reply(
+        `Bought **${String(bond.termDays ?? termDays)}d Bond #${String(bond.id ?? '?')}** · Principal: **¢${fmt(bond.principal ?? amount)}** @ **${fmt(Number(bond.lockedDailyRateBps ?? 0) / 100)}%/d**.`,
+        true,
+      );
+    }
+    if (action === 'sell') {
+      const id = Number(opts.id);
+      if (!Number.isInteger(id) || id <= 0) return reply('Usage: `bond sell <bondId>`', true);
+      const res = await callV1({ method: 'POST', path: `/api/v1/bonds/${id}/redeem`, body: {} });
+      if (res.status >= 400) return reply(`Bond redemption failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      return reply(
+        `Redeemed Bond **#${id}** · Payout: **¢${fmt(res.data.payout)}**${res.data.entryId ? ` (entry #${String(res.data.entryId)})` : ''}.`,
+        true,
+      );
+    }
+    return reply('Usage: `bond [list|buy|sell] ...`', true);
   }
 
-  if (sub === 'bond-sell') {
-    const id = Number(opts.id);
-    if (!Number.isInteger(id) || id <= 0) return reply('Usage: `bond-sell <bondId>`', true);
-    const res = await callV1({ method: 'POST', path: `/api/v1/bonds/${id}/redeem`, body: {} });
-    if (res.status >= 400) return reply(`Bond redemption failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    return reply(
-      `Redeemed Bond **#${id}** · Payout: **¢${fmt(res.data.payout)}**${res.data.entryId ? ` (entry #${String(res.data.entryId)})` : ''}.`,
-      true,
-    );
+  // 4. RESERVE (info | stake | redeem) — replaces legacy seed
+  if (cmd === 'reserve') {
+    const action = String(opts.action ?? 'info').toLowerCase();
+    if (action === 'info') {
+      const res = await callV1({ method: 'GET', path: '/api/v1/reserve' });
+      if (res.status >= 400) return reply(`Reserve Pool error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const pool = asObj(res.data.pool);
+      const rev = asObj(res.data.revenue);
+      const u = res.data.user ? asObj(res.data.user) : null;
+      const ratioTxt = typeof pool.reserveRatioPct === 'number' ? `${fmtFixed(pool.reserveRatioPct, 2)}%` : '—';
+      const gateTxt = pool.redemptionsOpen
+        ? `Open (max ¢${fmt(pool.maxRedeemablePayout)})`
+        : String(pool.redemptionGateReason ?? 'Paused below 120%');
+      const lines = [
+        '**GoonBank Reserve Pool**',
+        `Share Price: **¢${fmtFixed(pool.sharePrice, 2)}** · Reserve Ratio: **${ratioTxt}** · Redemptions: ${gateTxt}`,
+        `7d Revenue: **+¢${fmt(rev.total7d)}** · Est. Yield: ${fmtFixed(pool.estDailyRevenueYieldPct, 2)}%/d (${Number(pool.estRealDailyRevenueYieldPct ?? 0) >= 0 ? '+' : ''}${fmtFixed(pool.estRealDailyRevenueYieldPct, 2)}% real)`,
+      ];
+      if (u && Number(u.totalShares ?? 0) > 0) {
+        const pnl = Number(u.unrealizedPnl ?? 0);
+        lines.push(
+          `Your Shares: **${fmt(u.totalShares)}** (unlocked: ${fmt(u.unlockedShares)}) · Value: **¢${fmt(u.currentValue)}** · P&L: ${pnl >= 0 ? '+' : '−'}¢${fmt(Math.abs(pnl))}`,
+        );
+      } else {
+        lines.push('Your Shares: **0** (use `reserve stake <amount> [deposit|wallet]`)');
+      }
+      return reply(lines.join('\n'), true, [{ id: 'refresh:reserve', label: 'Refresh', style: 'secondary' }]);
+    }
+    if (action === 'stake') {
+      const amount = Number(opts.amount);
+      if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `reserve stake <amount> [deposit|wallet]`', true);
+      const source = String(opts.source ?? 'deposit').toLowerCase() === 'wallet' ? 'wallet' : 'deposit';
+      const res = await callV1({ method: 'POST', path: '/api/v1/reserve/stake', body: { source, amount } });
+      if (res.status >= 400) return reply(`Reserve stake failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      return reply(
+        `Staked **¢${fmt(res.data.amount ?? amount)}** from **${source}** → minted **${fmt(res.data.sharesMinted)}** shares @ **¢${fmtFixed(res.data.sharePrice, 2)}** (72h lockup).`,
+        true,
+        [{ id: 'refresh:reserve', label: 'View Reserve Pool', style: 'secondary' }],
+      );
+    }
+    if (action === 'redeem') {
+      const shares = Number(opts.shares);
+      const amount = Number(opts.amount);
+      const bodyPayload: Record<string, unknown> = {};
+      if (Number.isFinite(shares) && shares > 0) {
+        bodyPayload.shares = shares;
+      } else if (Number.isFinite(amount) && amount > 0) {
+        bodyPayload.amount = amount;
+      } else {
+        return reply('Usage: `reserve redeem <shares>` (or pass `amount` for target CC payout)', true);
+      }
+      const res = await callV1({ method: 'POST', path: '/api/v1/reserve/redeem', body: bodyPayload });
+      if (res.status >= 400) return reply(`Reserve redemption failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      return reply(
+        `Redeemed **${fmt(res.data.sharesBurned)}** shares @ **¢${fmtFixed(res.data.sharePrice, 2)}** → payout **¢${fmt(res.data.netPayout)}** (0.50% fee ¢${fmt(res.data.fee)} retained in pool).`,
+        true,
+        [{ id: 'refresh:reserve', label: 'View Reserve Pool', style: 'secondary' }],
+      );
+    }
+    return reply('Usage: `reserve [info|stake|redeem] ...`', true);
   }
 
-  if (sub === 'goonpay') {
+  // 5. GOONPAY
+  if (cmd === 'goonpay') {
     const recipientId = stripMention(String(opts.recipient ?? ''));
     const amount = Number(opts.amount);
     if (!recipientId || !Number.isFinite(amount) || amount <= 0) {
@@ -516,120 +721,147 @@ export async function handleGoonBankDiscordCommand(
     );
   }
 
-  if (sub === 'networth') {
-    const rawRange = String(opts.range ?? '7d').toLowerCase();
-    const range = ['1d', '7d', '30d', 'all'].includes(rawRange) ? rawRange : '7d';
-    const res = await callV1({ method: 'GET', path: `/api/v1/goonworth?range=${encodeURIComponent(range)}` });
-    if (res.status >= 400) return reply(`GoonWorth™ error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    const chg = Number(res.data.changeAmount ?? 0);
-    const chgSign = chg >= 0 ? '+' : '−';
-    const pct = Number(res.data.changePct ?? 0);
-    return reply(
-      [
-        `**GoonWorth™ (${range}) — ${String(res.data.displayName ?? user.username)}**`,
-        `Net Worth: **¢${fmt(res.data.netWorth)}** (${chgSign}¢${fmt(Math.abs(chg))} / ${pct >= 0 ? '+' : ''}${fmt(pct)}%)`,
-        `Wallet: ¢${fmt(res.data.wallet)} · Deposits: ¢${fmt(res.data.deposits)} · Bonds: ¢${fmt(res.data.bonds)}`,
-        `ClodStreet: ¢${fmt(res.data.clodStreet)} · Loans: −¢${fmt(res.data.loans)}`,
-      ].join('\n'),
-      true,
-    );
-  }
-
-  if (sub === 'xc') {
-    const mode = String(opts.mode ?? '').toLowerCase();
+  // 6. XC (status | on | off)
+  if (cmd === 'xc') {
+    const mode = String(opts.mode ?? 'status').toLowerCase();
+    if (mode === 'status') {
+      const res = await callV1({ method: 'GET', path: '/api/v1/cross-collateral' });
+      if (res.status >= 400) return reply(`Cross-Collateral error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const enabled = Boolean(res.data.enabled ?? res.data.optedIn);
+      const ltv = res.data.ltvPct ?? res.data.xcLtvPct ?? 80;
+      return reply(
+        [
+          `**ClodStreet Cross-Collateral** — ${enabled ? '**Enabled**' : 'Disabled'}`,
+          `Live Regime LTV: **${fmt(ltv, 0)}%** · Pledged: **¢${fmt(res.data.pledgedAmount ?? res.data.pledged)}** · Max Pledgeable: **¢${fmt(res.data.maxPledgeable)}**`,
+          'Note: Pledged deposits earn **0%** savings yield while locked.',
+        ].join('\n'),
+        true,
+      );
+    }
     if (mode !== 'on' && mode !== 'off' && mode !== 'enable' && mode !== 'disable') {
-      return reply('Usage: `xc on` or `xc off`', true);
+      return reply('Usage: `xc [status|on|off]`', true);
     }
     const enabled = mode === 'on' || mode === 'enable';
     const res = await callV1({ method: 'POST', path: '/api/v1/cross-collateral', body: { enabled } });
     if (res.status >= 400) return reply(`Cross-Collateral error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
     return reply(
       enabled
-        ? 'ClodStreet Cross-Collateral **enabled** (80% LTV). Pledged deposits keep earning nightly interest.'
+        ? 'ClodStreet Cross-Collateral **enabled** (regime LTV 60%–85%). Pledged deposits earn 0% savings yield while locked.'
         : 'ClodStreet Cross-Collateral **disabled**.',
       true,
     );
   }
 
-  if (sub === 'seed') {
-    const amount = Number(opts.amount);
-    if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `seed <amount>`', true);
-    const res = await callV1({ method: 'POST', path: '/api/v1/seed', body: { amount } });
-    if (res.status >= 400) return reply(`Seed failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    return reply(
-      `Seeded **¢${fmt(res.data.amount)}** into GoonBank vault reserves (entry #${String(res.data.entryId ?? '?')}, non-withdrawable).`,
-      true,
-    );
-  }
-
-  if (sub === 'activity') {
-    const type = encodeURIComponent(String(opts.type ?? 'all').trim() || 'all');
-    const pageNum = Number(opts.page ?? 1);
-    const page = Number.isInteger(pageNum) && pageNum > 0 ? pageNum : 1;
-    const res = await callV1({ method: 'GET', path: `/api/v1/activity?type=${type}&page=${page}&perPage=10` });
-    if (res.status >= 400) return reply(`Activity error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    const items = Array.isArray(res.data.items) ? (res.data.items as Array<Record<string, unknown>>) : [];
-    if (items.length === 0) return reply('No matching activity found.', true);
-    const lines = items.slice(0, 10).map((it) => {
-      const lbl = String(it.type ?? it.kind ?? 'entry').replace(/_/g, ' ');
-      return `• **${lbl}** · ¢${fmt(it.amount)}${it.detail ? ` — ${String(it.detail)}` : ''}`;
-    });
-    return reply(`**Recent Activity (Page ${String(res.data.page ?? page)}/${String(res.data.totalPages ?? 1)})**\n${lines.join('\n')}`, true);
-  }
-
-  if (sub === 'rates') {
-    const res = await callV1({ method: 'GET', path: '/api/v1/rates' });
-    if (res.status >= 400) return reply(`Rates error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    const fed = asObj(res.data.fed);
-    const curveEntries: Array<[string, unknown]> = [
-      ['1d', fed.bond1dRateBps],
-      ['3d', fed.bond3dRateBps],
-      ['7d', fed.bond7dRateBps],
-      ['30d', fed.bond30dRateBps],
-    ];
-    const curve = curveEntries
-      .map(([k, v]) => {
-        const bps = Number(v ?? NaN);
-        return Number.isFinite(bps) ? `${k} ${fmt(bps / 100)}%/d` : null;
-      })
-      .filter(Boolean)
-      .join(' · ');
-    const tiers = Array.isArray(res.data.loanTiers) ? (res.data.loanTiers as Array<Record<string, unknown>>) : [];
-    const tierLine = tiers
-      .map((t) => `${String(t.name)} ${fmt(Number(t.dailyRateBps ?? 0) / 100)}%/d`)
-      .join(' · ');
-    return reply(
-      [
-        '**GoonBank Live Rates**',
-        `Savings Rate: **${fmt(Number(fed.savingsDailyRateBps ?? fed.baseDailyRateBps ?? 0) / 100)}%/d** (after 1% tax: **${Number(fed.realSavingsDailyRatePct ?? 0) >= 0 ? '+' : ''}${fmt(fed.realSavingsDailyRatePct ?? 0)}%/d**)`,
-        `Policy Rate (margin & loans): **${fmt(Number(fed.policyDailyRateBps ?? fed.baseDailyRateBps ?? 0) / 100)}%/d** · XC LTV: **${fmt(fed.xcLtvPct ?? 80, 0)}%**`,
-        curve ? `Bond Curve: ${curve}` : '',
-        tierLine ? `Loan Tiers: ${tierLine}` : '',
-      ]
+  // 7. INFO (rates | networth | activity | health | help)
+  if (cmd === 'info') {
+    const view = String(opts.view ?? 'rates').toLowerCase();
+    if (view === 'help') {
+      return reply(
+        [
+          '**GoonBank Commands (7)**',
+          '`wallet [balance|deposit|withdraw] [amount]` — wallet & savings',
+          '`loan [status|borrow|repay] [amount|full] [wallet|deposits]` — loans & GoonScore™',
+          '`bond [list|buy|sell] [term|id] [amount]` — fixed-term bonds',
+          '`reserve [info|stake|redeem] [amount|shares] [deposit|wallet]` — Reserve Pool shares (100.00 base)',
+          '`goonpay <@user|id> <amount> [from] [to] [note]` — instant P2P transfer',
+          '`xc [status|on|off]` — ClodStreet Cross-Collateral (0% yield while pledged)',
+          '`info [rates|networth|activity|health|help]` — rates, GoonWorth™, history & admin health',
+          `Docs: ${publicOrigin}/api-docs`,
+        ].join('\n'),
+        true,
+      );
+    }
+    if (view === 'rates') {
+      const res = await callV1({ method: 'GET', path: '/api/v1/rates' });
+      if (res.status >= 400) return reply(`Rates error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const fed = asObj(res.data.fed);
+      const curveEntries: Array<[string, unknown]> = [
+        ['1d', fed.bond1dRateBps],
+        ['3d', fed.bond3dRateBps],
+        ['7d', fed.bond7dRateBps],
+        ['30d', fed.bond30dRateBps],
+      ];
+      const curve = curveEntries
+        .map(([k, v]) => {
+          const bps = Number(v ?? NaN);
+          return Number.isFinite(bps) ? `${k} ${fmt(bps / 100)}%/d` : null;
+        })
         .filter(Boolean)
-        .join('\n'),
-      false,
-    );
+        .join(' · ');
+      const tiers = Array.isArray(res.data.loanTiers) ? (res.data.loanTiers as Array<Record<string, unknown>>) : [];
+      const tierLine = tiers
+        .map((t) => `${String(t.name)} ${fmt(Number(t.dailyRateBps ?? 0) / 100)}%/d`)
+        .join(' · ');
+      return reply(
+        [
+          '**GoonBank Live Rates**',
+          `Savings Rate: **${fmt(Number(fed.savingsDailyRateBps ?? fed.baseDailyRateBps ?? 0) / 100)}%/d** (after 1% tax: **${Number(fed.realSavingsDailyRatePct ?? 0) >= 0 ? '+' : ''}${fmt(fed.realSavingsDailyRatePct ?? 0)}%/d**)`,
+          `Policy Rate (margin & loans): **${fmt(Number(fed.policyDailyRateBps ?? fed.baseDailyRateBps ?? 0) / 100)}%/d** · XC LTV: **${fmt(fed.xcLtvPct ?? 80, 0)}%**`,
+          curve ? `Bond Curve: ${curve}` : '',
+          tierLine ? `Loan Tiers: ${tierLine}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        false,
+      );
+    }
+    if (view === 'networth') {
+      const rawRange = String(opts.range ?? '7d').toLowerCase();
+      const range = ['1d', '7d', '30d', 'all'].includes(rawRange) ? rawRange : '7d';
+      const res = await callV1({ method: 'GET', path: `/api/v1/goonworth?range=${encodeURIComponent(range)}` });
+      if (res.status >= 400) return reply(`GoonWorth™ error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const chg = Number(res.data.changeAmount ?? 0);
+      const chgSign = chg >= 0 ? '+' : '−';
+      const pct = Number(res.data.changePct ?? 0);
+      return reply(
+        [
+          `**GoonWorth™ (${range}) — ${String(res.data.displayName ?? user.username)}**`,
+          `Net Worth: **¢${fmt(res.data.netWorth)}** (${chgSign}¢${fmt(Math.abs(chg))} / ${pct >= 0 ? '+' : ''}${fmt(pct)}%)`,
+          `Wallet: ¢${fmt(res.data.wallet)} · Deposits: ¢${fmt(res.data.deposits)} · Bonds: ¢${fmt(res.data.bonds)}`,
+          `ClodStreet: ¢${fmt(res.data.clodStreet)} · Loans: −¢${fmt(res.data.loans)}`,
+        ].join('\n'),
+        true,
+      );
+    }
+    if (view === 'activity') {
+      const type = encodeURIComponent(String(opts.type ?? 'all').trim() || 'all');
+      const pageNum = Number(opts.page ?? 1);
+      const page = Number.isInteger(pageNum) && pageNum > 0 ? pageNum : 1;
+      const res = await callV1({ method: 'GET', path: `/api/v1/activity?type=${type}&page=${page}&perPage=10` });
+      if (res.status >= 400) return reply(`Activity error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const items = Array.isArray(res.data.items) ? (res.data.items as Array<Record<string, unknown>>) : [];
+      if (items.length === 0) return reply('No matching activity found.', true);
+      const lines = items.slice(0, 10).map((it) => {
+        const lbl = String(it.type ?? it.kind ?? 'entry').replace(/_/g, ' ');
+        return `• **${lbl}** · ¢${fmt(it.amount)}${it.detail ? ` — ${String(it.detail)}` : ''}`;
+      });
+      return reply(`**Recent Activity (Page ${String(res.data.page ?? page)}/${String(res.data.totalPages ?? 1)})**\n${lines.join('\n')}`, true);
+    }
+    if (view === 'health') {
+      const res = await callV1({ method: 'GET', path: '/api/v1/admin/health' });
+      if (res.status === 403) return reply('Admin access required.', true);
+      if (res.status >= 400) return reply(`Health error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
+      const clod = asObj(res.data.clod);
+      const health = asObj(res.data.health);
+      const runway = health.runwayDaysToZero;
+      const nextTopUp = typeof health.nextSeedDateIso === 'string' ? health.nextSeedDateIso.slice(0, 10) : '—';
+      return reply(
+        [
+          `**GoonBank Health (${String(health.status ?? 'unknown').toUpperCase()})**`,
+          `Vault: **¢${fmt(clod.vaultBalance)}** · Reserve Ratio: **${fmt(health.reserveRatioPct)}%**`,
+          `Net Daily Burn: **¢${fmt(health.netDailyBurn)}** · Runway: **${runway !== null && runway !== undefined ? `${fmt(runway, 1)} days` : '∞'}**`,
+          `Reserve Floor Date: **${nextTopUp}**`,
+        ].join('\n'),
+        true,
+      );
+    }
+    return reply('Usage: `info [rates|networth|activity|health|help]`', true);
   }
 
-  if (sub === 'health') {
-    const res = await callV1({ method: 'GET', path: '/api/v1/admin/health' });
-    if (res.status === 403) return reply('Admin access required.', true);
-    if (res.status >= 400) return reply(`Health error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
-    const clod = asObj(res.data.clod);
-    const health = asObj(res.data.health);
-    const runway = health.runwayDaysToZero;
-    const nextSeed = typeof health.nextSeedDateIso === 'string' ? health.nextSeedDateIso.slice(0, 10) : '—';
-    return reply(
-      [
-        `**GoonBank Health (${String(health.status ?? 'unknown').toUpperCase()})**`,
-        `Vault: **¢${fmt(clod.vaultBalance)}** · Reserve Ratio: **${fmt(health.reserveRatioPct)}%**`,
-        `Net Daily Burn: **¢${fmt(health.netDailyBurn)}** · Runway: **${runway !== null && runway !== undefined ? `${fmt(runway, 1)} days` : '∞'}**`,
-        `Next Seed Date: **${nextSeed}**`,
-      ].join('\n'),
-      true,
-    );
-  }
-
-  return reply(`Unknown subcommand \`${sub}\`. Try \`help\`.`, true);
+  return reply(
+    cmd === 'seed'
+      ? 'Unknown subcommand `seed` — seeding has been replaced by `reserve` (`reserve stake <amount>`). Try `info help`.'
+      : `Unknown subcommand \`${cmd}\`. Try \`info help\`.`,
+    true,
+  );
 }

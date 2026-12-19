@@ -1,5 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import ts from 'typescript';
 import { GoonBankDB } from '../src/db.js';
 import { DEFAULT_LOAN_CONFIG, loadConfig } from '../src/config.js';
@@ -24,6 +27,7 @@ import {
 } from '../src/bonds.js';
 import { computeEffectiveUncollateralizedCap } from '../src/credit.js';
 import { renderDashboardHtml } from '../src/web/dashboard.js';
+import { GOONBANK_DISCORD_COMMAND_SCHEMA } from '../src/discord-app.js';
 import { AuthCrypto, createSessionCookieValue, SESSION_COOKIE_NAME } from '../src/web/auth.js';
 import { computeBankHealth } from '../src/health.js';
 import { startWebServer } from '../src/web/server.js';
@@ -4191,13 +4195,41 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
 
         assert.equal((await fetch(`${base}/api/v1/goonworth?range=7d`, { headers: aliceHeaders })).status, 200);
 
-        const seedRes = await fetch(`${base}/api/v1/seed`, {
+        // Legacy /api/v1/seed is removed — replaced by Reserve Pool endpoints
+        const removedSeedRes = await fetch(`${base}/api/v1/seed`, {
           method: 'POST',
           headers: aliceHeaders,
           body: JSON.stringify({ amount: 12_345 }),
         });
-        assert.equal(seedRes.status, 200);
-        assert.equal(((await seedRes.json()) as any).amount, 12_345);
+        assert.equal(removedSeedRes.status, 404);
+
+        // Ensure Reserve Pool endpoints work cleanly at 100.00 base share price
+        const resInfo0 = await fetch(`${base}/api/v1/reserve`, { headers: aliceHeaders });
+        assert.equal(resInfo0.status, 200);
+        const resStakeDep = await fetch(`${base}/api/v1/reserve/stake`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ source: 'deposit', amount: 1_000 }),
+        });
+        assert.equal(resStakeDep.status, 200, await resStakeDep.clone().text());
+        const resStakeDepBody = (await resStakeDep.json()) as any;
+        assert.equal(resStakeDepBody.ok, true);
+        assert.ok(resStakeDepBody.sharesMinted > 0);
+
+        const resStakeWal = await fetch(`${base}/api/v1/reserve/stake`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ source: 'wallet', amount: 12_345 }),
+        });
+        assert.equal(resStakeWal.status, 200, await resStakeWal.clone().text());
+        assert.equal(((await resStakeWal.json()) as any).amount, 12_345);
+
+        const resRedeemLocked = await fetch(`${base}/api/v1/reserve/redeem`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ shares: 1 }),
+        });
+        assert.equal(resRedeemLocked.status, 422); // 72h lockup enforced
 
         const actRes = await fetch(`${base}/api/v1/activity?type=all&page=1&perPage=10`, {
           headers: aliceHeaders,
@@ -4212,7 +4244,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.equal(adminHRes.status, 200);
         assert.ok(((await adminHRes.json()) as any).health);
 
-        // 11. /api-docs page serves HTML & linked from /guide
+        // 11. /api-docs page serves HTML & linked from /guide (Reserve Pool replaces Seed; 7 commands)
         const docsRes = await fetch(`${base}/api-docs`);
         assert.equal(docsRes.status, 200);
         const html = await docsRes.text();
@@ -4220,8 +4252,19 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.ok(html.includes('PUT https://clod.boratto.ca/apps/commands/goonbank'));
         assert.ok(html.includes('POST /api/v1/discord'));
         assert.ok(html.includes('id="gbDiscordSchemaPre"'));
+        assert.ok(html.includes('7 subcommands via POST /api/v1/discord'));
+        assert.ok(html.includes('GET</span>\n            <span class="api-path">/api/v1/reserve</span>'));
+        assert.ok(html.includes('/api/v1/reserve/stake'));
+        assert.ok(html.includes('/api/v1/reserve/redeem'));
+        assert.ok(!html.includes('/api/v1/seed'));
+        assert.ok(!html.includes('/goonbank seed'));
         const guideSlice = html.slice(html.indexOf('id="page-guide"'), html.indexOf('id="page-api-docs"'));
         assert.ok(guideSlice.includes('href="/api-docs"'));
+
+        // Verify schema has exactly 7 consolidated commands and no seed command
+        assert.equal(GOONBANK_DISCORD_COMMAND_SCHEMA.options.length, 7);
+        assert.ok(!GOONBANK_DISCORD_COMMAND_SCHEMA.options.some((o) => o.name === 'seed'));
+        assert.ok(GOONBANK_DISCORD_COMMAND_SCHEMA.options.some((o) => o.name === 'reserve'));
 
         // 12. POST /api/v1/discord auth guards, anti-spoofing, and all 16 subcommands + buttons
         assert.equal(
@@ -4266,39 +4309,41 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
           };
         };
 
-        const helpReply = await callDiscord({ user_id: 'bob', options: { args: 'help' } });
+        const helpReply = await callDiscord({ user_id: 'bob', options: { _sub: 'info', view: 'help' } });
         assert.equal(helpReply.ephemeral, true);
-        assert.ok(helpReply.content.includes('GoonBank Commands'));
+        assert.ok(helpReply.content.includes('GoonBank Commands (7)'), helpReply.content);
 
-        const ratesReply = await callDiscord({ options: { _sub: 'rates' } });
+        const ratesReply = await callDiscord({ options: { _sub: 'info', view: 'rates' } });
         assert.equal(ratesReply.ephemeral, false);
         assert.ok(ratesReply.content.includes('GoonBank Live Rates'));
 
-        const depReply = await callDiscord({ user_id: 'bob', options: { _sub: 'deposit', amount: 20_000 } });
+        const depReply = await callDiscord({ user_id: 'bob', options: { _sub: 'wallet', action: 'deposit', amount: 20_000 } });
         assert.ok(depReply.content.includes('Deposited'), depReply.content);
         assert.ok(depReply.content.includes('20,000'), depReply.content);
 
-        const balReply = await callDiscord({ user_id: 'bob', options: { _sub: 'balance' } });
+        const balReply = await callDiscord({ user_id: 'bob', options: { _sub: 'wallet', action: 'balance' } });
         assert.ok(balReply.content.includes('Alice'), balReply.content);
         assert.ok(!balReply.content.includes('Bob'), balReply.content);
         assert.ok(balReply.buttons?.some((b) => b.id === 'refresh:balance'));
 
-        const wdrReply = await callDiscord({ options: { _sub: 'withdraw', amount: 1_000 } });
+        const wdrReply = await callDiscord({ options: { _sub: 'wallet', action: 'withdraw', amount: 1_000 } });
         assert.ok(wdrReply.content.includes('Withdrew'), wdrReply.content);
 
-        const bondBuyReply = await callDiscord({ options: { _sub: 'bond-buy', term: 7, amount: 5_000 } });
+        const bondBuyReply = await callDiscord({ options: { _sub: 'bond', action: 'buy', term: 7, amount: 5_000 } });
         assert.ok(bondBuyReply.content.includes('7d Bond #'), bondBuyReply.content);
-        const bondsReply = await callDiscord({ options: { _sub: 'bonds' } });
+        const bondsReply = await callDiscord({ options: { _sub: 'bond', action: 'list' } });
         assert.ok(bondsReply.content.includes('Active Bonds'), bondsReply.content);
         const sellBtn = bondsReply.buttons?.find((b) => b.id.startsWith('bond-sell:'));
         assert.ok(sellBtn, 'expected bond-sell button');
         const sellReply = await callDiscord({ type: 'button', id: sellBtn.id });
         assert.ok(sellReply.content.includes('Redeemed Bond'), sellReply.content);
 
-        const borrowReply = await callDiscord({ options: { _sub: 'borrow', amount: 2_000 } });
+        const loanStatusReply = await callDiscord({ options: { _sub: 'loan', action: 'status' } });
+        assert.ok(loanStatusReply.content.includes('GoonBank Loans'), loanStatusReply.content);
+        const borrowReply = await callDiscord({ options: { _sub: 'loan', action: 'borrow', amount: 2_000 } });
         assert.ok(borrowReply.content.includes('Disbursed Loan'), borrowReply.content);
         const repayReply = await callDiscord({
-          options: { _sub: 'repay', source: 'deposits', full: true },
+          options: { _sub: 'loan', action: 'repay', source: 'deposits', full: true },
         });
         assert.ok(repayReply.content.includes('Repaid'), repayReply.content);
         assert.ok(repayReply.content.includes('deposits'), repayReply.content);
@@ -4316,24 +4361,33 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.ok(gpReply.content.includes('Sent'), gpReply.content);
         assert.ok(gpReply.content.includes('deposit → wallet'), gpReply.content);
 
-        const nwReply = await callDiscord({ options: { _sub: 'networth', range: '7d' } });
+        const nwReply = await callDiscord({ options: { _sub: 'info', view: 'networth', range: '7d' } });
         assert.ok(nwReply.content.includes('GoonWorth'), nwReply.content);
 
+        const xcStatusReply = await callDiscord({ options: { _sub: 'xc', mode: 'status' } });
+        assert.ok(xcStatusReply.content.includes('Cross-Collateral'), xcStatusReply.content);
         const xcOnReply = await callDiscord({ options: { _sub: 'xc', mode: 'on' } });
         assert.ok(xcOnReply.content.toLowerCase().includes('enabled'), xcOnReply.content);
+        assert.ok(xcOnReply.content.includes('0%'), xcOnReply.content);
         const xcOffReply = await callDiscord({ options: { _sub: 'xc', mode: 'off' } });
         assert.ok(xcOffReply.content.toLowerCase().includes('disabled'), xcOffReply.content);
 
-        const seedReply = await callDiscord({ options: { _sub: 'seed', amount: 1_000 } });
-        assert.ok(seedReply.content.includes('Seeded'), seedReply.content);
+        const reserveInfoReply = await callDiscord({ options: { _sub: 'reserve', action: 'info' } });
+        assert.ok(reserveInfoReply.content.includes('GoonBank Reserve Pool'), reserveInfoReply.content);
+        assert.ok(reserveInfoReply.content.includes('Share Price:'), reserveInfoReply.content);
+        const reserveStakeReply = await callDiscord({ options: { _sub: 'reserve', action: 'stake', amount: 1_000, source: 'wallet' } });
+        assert.ok(reserveStakeReply.content.includes('Staked'), reserveStakeReply.content);
+        assert.ok(reserveStakeReply.content.includes('shares'), reserveStakeReply.content);
+        const seedRemovedReply = await callDiscord({ options: { _sub: 'seed', amount: 1_000 } });
+        assert.ok(seedRemovedReply.content.includes('Unknown subcommand `seed`'), seedRemovedReply.content);
 
-        const actReply = await callDiscord({ options: { _sub: 'activity', type: 'all', page: 1 } });
+        const actReply = await callDiscord({ options: { _sub: 'info', view: 'activity', type: 'all', page: 1 } });
         assert.ok(actReply.content.includes('Recent Activity'), actReply.content);
 
-        const nonAdminHealth = await callDiscord({ options: { _sub: 'health' } });
+        const nonAdminHealth = await callDiscord({ options: { _sub: 'info', view: 'health' } });
         assert.equal(nonAdminHealth.content, 'Admin access required.');
 
-        const adminHealth = await callDiscord({ options: { _sub: 'health' } }, adminHeaders);
+        const adminHealth = await callDiscord({ options: { _sub: 'info', view: 'health' } }, adminHeaders);
         assert.ok(adminHealth.content.includes('GoonBank Health'), adminHealth.content);
         assert.ok(adminHealth.content.includes('Runway:'), adminHealth.content);
       } finally {
@@ -4452,18 +4506,18 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
       db.insertTreasurySeedIfNew({ clodOwner: 'helper', clodEntryId: 'seed-2', amount: 20_000, memo: 'SEED', createdAt: '2026-12-02T00:00:00.000Z' });
       db.insertDepositIfNew({ clodOwner: 'alice', clodEntryId: 'dep-a', amount: 100_000, createdAt: '2026-12-10T00:00:00.000Z' });
 
-      // Vault = 200,000, Deposits = 100,000 -> Initial reserve equity = 100,000 -> bootstrapped at 1.0000 CC/share
+      // Vault = 200,000, Deposits = 100,000 -> Initial reserve equity = 100,000 -> bootstrapped at 100.00 CC/share
       const boot = db.ensureReserveSharesBootstrapped(200_000, t0);
       assert.equal(boot.bootstrapped, true);
-      assert.equal(boot.sharesMinted, 100_000);
+      assert.equal(boot.sharesMinted, 1_000);
 
       // Idempotent second call does nothing
       assert.equal(db.ensureReserveSharesBootstrapped(200_000, t0).bootstrapped, false);
 
       const fState = db.getReservePoolState(200_000, t0, 'founder');
-      assert.equal(fState.pool.sharePrice, 1);
-      assert.equal(fState.user?.totalShares, 80_000);
-      assert.equal(fState.user?.unlockedShares, 80_000); // Grandfathered shares are unlocked immediately
+      assert.equal(fState.pool.sharePrice, 100);
+      assert.equal(fState.user?.totalShares, 800);
+      assert.equal(fState.user?.unlockedShares, 800); // Grandfathered shares are unlocked immediately
       assert.equal(fState.user?.costBasis, 80_000);
 
       // Loan disbursement is NAV-neutral (vault drops by 10k, performingLoansPrincipal rises by 10k)
@@ -4478,10 +4532,10 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
       });
       assert.equal(rLoan.action, 'reserved');
       db.activatePendingLoan('nav-loan-1', t0);
-      assert.equal(db.getReservePoolSnapshotOnly(190_000, t0).sharePrice, 1);
+      assert.equal(db.getReservePoolSnapshotOnly(190_000, t0).sharePrice, 100);
 
       // XC_FEE_SHARE (+10,000) & RESERVE_STAKE (+11,000) via deposit poller:
-      // Post-loan vault was 190,000; +10,000 fee share = 200,000 (sharePrice = 1.1000) when Bob stakes 11,000 -> 211,000 total!
+      // Post-loan vault was 190,000; +10,000 fee share = 200,000 (sharePrice = 110.00) when Bob stakes 11,000 -> 211,000 total!
       db.saveVaultSnapshot({
         vaultBalance: 200_000,
         walletFound: true,
@@ -4522,24 +4576,24 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
       assert.equal(db.getBalanceBreakdown('Champion', t0).total, 0);
       assert.equal(db.getBalanceBreakdown('bob', t0).total, 0);
 
-      // Post-stake vault is 211,000 (+10k loan principal - 100k deposits = 121k equity / 110k shares = 1.1000)
+      // Post-stake vault is 211,000 (+10k loan principal - 100k deposits = 121k equity / 1,100 shares = 110.00)
       const afterRev = db.getReservePoolState(211_000, t0, 'bob');
-      assert.equal(afterRev.pool.sharePrice, 1.1);
-      // Bob staked 11,000 @ 1.1000 -> ~10,000 shares locked for 72h
-      assert.ok((afterRev.user?.totalShares ?? 0) >= 9_999 && (afterRev.user?.totalShares ?? 0) <= 10_001);
+      assert.equal(afterRev.pool.sharePrice, 110);
+      // Bob staked 11,000 @ 110.00 -> ~100 shares locked for 72h
+      assert.ok((afterRev.user?.totalShares ?? 0) >= 99.9 && (afterRev.user?.totalShares ?? 0) <= 100.1);
       assert.equal(afterRev.user?.unlockedShares, 0);
       assert.equal(db.previewReserveRedemption({ clodOwner: 'bob', shares: 100, liveVaultBalance: 211_000, now: t0 }).ok, false);
 
       // Solvency gate blocks redemption if reserve ratio < 1.20x
       assert.equal(
-        db.previewReserveRedemption({ clodOwner: 'founder', shares: 10_000, liveVaultBalance: 115_000, now: t0 }).ok,
+        db.previewReserveRedemption({ clodOwner: 'founder', shares: 100, liveVaultBalance: 115_000, now: t0 }).ok,
         false,
       );
 
       // Healthy redemption applies 0.50% fee retained in pool
       const prevRedeem = db.previewReserveRedemption({
         clodOwner: 'founder',
-        shares: 10_000,
+        shares: 100,
         liveVaultBalance: 211_000,
         now: t0,
       });
@@ -4556,6 +4610,54 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
       assert.equal(bobUnlocked.user?.unlockedShares, bobUnlocked.user?.totalShares);
     } finally {
       db.close();
+    }
+  });
+
+  it('migrates legacy 1.0000-scale Reserve Shares via idempotent 100:1 reverse stock split', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'goonbank-split-'));
+    const dbPath = path.join(tmpDir, 'test.sqlite');
+    try {
+      const t0 = new Date('2026-12-19T05:00:00.000Z');
+      const nowIso = t0.toISOString();
+
+      // Step 1: Initialize DB, remove split meta marker, and seed legacy 1.0000-scale rows
+      const db1 = new GoonBankDB(dbPath);
+      db1.sqlite.prepare(`DELETE FROM meta WHERE key = 'reserve_share_split_100_to_1'`).run();
+      db1.sqlite
+        .prepare(
+          `INSERT INTO reserve_share_lots (
+             clod_owner, shares_units, cost_basis_units, source, clod_entry_id, locked_until, created_at
+           ) VALUES (?, ?, ?, 'grandfathered', NULL, ?, ?)`,
+        )
+        .run('founder', 21_720_507_535, 21_720_507_535, nowIso, nowIso);
+      db1.sqlite
+        .prepare(
+          `INSERT INTO reserve_share_events (
+             clod_owner, event_type, shares_delta, amount_units, fee_units, share_price_e4, clod_entry_id, detail, created_at
+           ) VALUES (?, 'grandfather', ?, ?, 0, 10000, NULL, 'legacy', ?)`,
+        )
+        .run('founder', 21_720_507_535, 21_720_507_535, nowIso);
+      db1.close();
+
+      // Step 2: Reopen DB — triggers one-time 100:1 reverse stock split
+      const db2 = new GoonBankDB(dbPath);
+      const stateAfter = db2.getReservePoolState(217_302_453.99, t0, 'founder');
+      assert.equal(stateAfter.pool.totalShares, 2_172_050.75);
+      assert.equal(stateAfter.pool.sharePrice, 100.04);
+      assert.equal(stateAfter.user?.costBasis, 217_205_075.35);
+      assert.equal(stateAfter.user?.recentEvents[0]?.sharePrice, 100);
+      assert.equal(stateAfter.user?.recentEvents[0]?.sharesDelta, 2_172_050.75);
+      db2.close();
+
+      // Step 3: Reopen a second time — strictly idempotent (must NOT divide again!)
+      const db3 = new GoonBankDB(dbPath);
+      const stateAgain = db3.getReservePoolState(217_302_453.99, t0, 'founder');
+      assert.equal(stateAgain.pool.totalShares, 2_172_050.75);
+      assert.equal(stateAgain.pool.sharePrice, 100.04);
+      assert.equal(stateAgain.user?.recentEvents[0]?.sharePrice, 100);
+      db3.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 

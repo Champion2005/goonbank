@@ -175,7 +175,7 @@ ${BONDS_SUBPAGE_HTML}
             <div class="grid-4" style="margin-bottom:14px;">
               <div class="mini-stat">
                 <div class="k">Share Price</div>
-                <div class="v gold" id="resSharePrice">1.0000</div>
+                <div class="v gold" id="resSharePrice">100.00</div>
                 <div class="muted" style="font-size:11px;margin-top:4px;" id="resEstYield">Est. daily yield: —</div>
               </div>
               <div class="mini-stat">
@@ -636,7 +636,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       const u = data.user || null;
       const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
 
-      setTxt('resSharePrice', Number(p.sharePrice || 1).toFixed(4) + ' CC');
+      setTxt('resSharePrice', Number(p.sharePrice || 100).toFixed(2) + ' CC');
       const realSign = (p.estRealDailyRevenueYieldPct || 0) >= 0 ? '+' : '';
       setTxt('resEstYield', 'Est. ' + Number(p.estDailyRevenueYieldPct || 0).toFixed(2) + '%/d (' + realSign + Number(p.estRealDailyRevenueYieldPct || 0).toFixed(2) + '% real)');
 
@@ -825,7 +825,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         try {
           const res = await apiMutate('POST', '/api/actions/reserve/stake', { source: src, amount });
           inp.value = '';
-          showInlineStatus('reserveStakeFeedback', 'Staked ' + fmtNum(amount) + ' CC and received ' + fmtNum(res.sharesMinted) + ' shares @ ' + Number(res.sharePrice || 1).toFixed(4) + '.', 'ok');
+          showInlineStatus('reserveStakeFeedback', 'Staked ' + fmtNum(amount) + ' CC and received ' + fmtNum(res.sharesMinted) + ' shares @ ' + Number(res.sharePrice || 100).toFixed(2) + ' CC.', 'ok');
           await Promise.all([loadReservePool(), load()]);
         } catch (err) {
           showInlineStatus('reserveStakeFeedback', err.message, 'error');
