@@ -131,7 +131,7 @@ export function buildGoonBankGuidePayload(params: {
       rules: [
         'Sign in with Discord (Doom Core server membership required) to manage Wallet, GoonWorth™, GoonPay™, Loans, Bonds, Cross-Collateral, Seeds, and Activity in My Account.',
         'Saving your Clod API token in My Account -> Wallet is optional and strictly scoped to user-initiated Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Seeds, and initial ownership verification (GET /me).',
-        'GoonPay™ lets users send ClodCoins from wallet@<you> or unlocked GoonBank deposits to another user’s Clod wallet or existing GoonBank deposits with favourites and one-click send (flat 100,000 CC fee paid into Champion’s deposits; waived to 0 on GoonBank-to-GoonBank transfers and on wallet-to-deposit transfers when you hold >10,000,000 CC in GoonBank deposits; always charged on deliveries to a Clod wallet regardless of deposits).',
+        'GoonPay™ lets users send ClodCoins from wallet@<you> or unlocked GoonBank deposits to another user’s Clod wallet or existing GoonBank deposits with favourites and one-click send (flat 100,000 CC fee retained in GoonBank’s Reserve Pool; waived to 0 on GoonBank-to-GoonBank transfers and on wallet-to-deposit transfers when you hold >10,000,000 CC in GoonBank deposits; always charged on deliveries to a Clod wallet regardless of deposits).',
         'GoonWorth™ tracks your live net worth across Clod Wallet, GoonBank Deposits, GoonBank Bonds (MTM), and ClodStreet equity (excluding cross-collateral to avoid double-counting) minus active GoonBank Loans.',
       ],
       edgeCases: [

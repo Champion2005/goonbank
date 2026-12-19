@@ -2838,7 +2838,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     }
   });
 
-  it('supports GoonPay™ (100,000 flat fee into Champion deposits, deposit->deposit & >10M wallet->deposit waivers, wallet delivery always charged, favorites) and GoonWorth™ live net worth without double-counting XC', async () => {
+  it('supports GoonPay™ (100,000 flat fee into Reserve Pool equity, deposit->deposit & >10M wallet->deposit waivers, wallet delivery always charged, favorites) and GoonWorth™ live net worth without double-counting XC', async () => {
     const db = new GoonBankDB(':memory:');
     try {
       const cfg = loadConfig({ CLOD_API_TOKEN: 'test-token', BANK_CLOD_OWNER: 'Champion' });
@@ -2923,8 +2923,9 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.equal(sentCalls[1]!.toWallet, 'goonbank');
         assert.equal(sentCalls[1]!.toOwner, 'Champion');
         assert.equal(sentCalls[1]!.amount, 100_000);
-        // Champion's GoonBank deposits were credited with the 100,000 flat fee!
-        assert.equal(db.getBalanceBreakdown('Champion').total, 100_000);
+        // Fee stays in Reserve Pool equity (never creates a Champion deposit liability!)
+        assert.equal(db.getBalanceBreakdown('Champion').total, 0);
+        assert.equal(db.getBankRevenueSummary().bySource7d.goonpay_fee, 100_000);
       }
 
       // 2. GoonWorth™ live net worth = wallet + deposits + bonds(MTM) + clodStreet(excl XC) - loans
@@ -3122,9 +3123,10 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.equal(bankSends[0]!.toOwner, 'charlie');
         assert.equal(bankSends[0]!.toWallet, 'wallet');
         assert.equal(bankSends[0]!.amount, 5_000);
-        // Bob had 175,000, sent 5,000 + 100,000 flat fee = 70,000 left
+        // Bob had 175,000, sent 5,000 + 100,000 flat fee = 70,000 left; fee stays in Reserve Pool equity
         assert.equal(db.getBalanceBreakdown('bob', t0).total, 70_000);
-        assert.equal(db.getBalanceBreakdown('Champion', t0).total, 100_000);
+        assert.equal(db.getBalanceBreakdown('Champion', t0).total, 0);
+        assert.equal(db.getBankRevenueSummary(t0).bySource7d.goonpay_fee, 100_000);
       }
 
       // 3b. deposit -> wallet by >10M depositor (alice -> charlie) STILL charges 100,000 flat fee!
@@ -3146,7 +3148,8 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       if (aliceDepToWallet.ok) {
         assert.equal(aliceDepToWallet.feeWaived, false);
         assert.equal(aliceDepToWallet.fee, 100_000);
-        assert.equal(db.getBalanceBreakdown('Champion', t0).total, 200_000);
+        assert.equal(db.getBalanceBreakdown('Champion', t0).total, 0);
+        assert.equal(db.getBankRevenueSummary(t0).bySource7d.goonpay_fee, 200_000);
       }
 
       // 4. deposit -> wallet refunds on non-transient Clod error
@@ -3248,7 +3251,8 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       });
       await pollDepositsOnce({ db, clod: pollerClod, config: cfg, now: t0, logger: silentLogger });
       assert.equal(db.getBalanceBreakdown('bob', t0).total, 72_500); // 72,000 + 500 (1201 was not double-counted)
-      assert.equal(db.getBalanceBreakdown('Champion', t0).total, 300_000); // 200,000 + 100,000
+      assert.equal(db.getBalanceBreakdown('Champion', t0).total, 0); // GoonPay fees go to Reserve Pool equity, never Champion deposits
+      assert.equal(db.getBankRevenueSummary(t0).bySource7d.goonpay_fee, 300_000); // 100k + 100k + 100k
       assert.equal(db.getBalanceBreakdown('charlie', t0).total, 0);
     } finally {
       db.close();

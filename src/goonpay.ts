@@ -787,11 +787,6 @@ export async function executeGoonPaySend(params: {
 
       db.markWithdrawalCompleted(reqId, transferEntryId);
       if (quote.feeUnits > 0) {
-        db.insertInternalDeposit({
-          clodOwner: config.bankClodOwner,
-          amount: quote.fee,
-          createdAt: now,
-        });
         db.recordBankRevenueEvent({
           source: 'goonpay_fee',
           amountUnits: quote.feeUnits,
@@ -954,14 +949,6 @@ export async function executeGoonPaySend(params: {
         if (typeof transfer2.from_balance === 'number' && Number.isFinite(transfer2.from_balance)) {
           latestFromBalance = fromUnits(toUnits(transfer2.from_balance));
         }
-        // Credit fee directly into Champion's (config.bankClodOwner) GoonBank deposits with the
-        // exact on-ledger entry ID so the deposit poller never double-credits it.
-        db.insertDepositIfNew({
-          clodOwner: config.bankClodOwner,
-          clodEntryId: feeEntryId,
-          amount: quote.fee,
-          createdAt: now,
-        });
         db.recordBankRevenueEvent({
           source: 'goonpay_fee',
           amountUnits: quote.feeUnits,

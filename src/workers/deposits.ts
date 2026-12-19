@@ -228,6 +228,23 @@ export async function pollDepositsOnce(deps: {
       continue;
     }
 
+    // GoonPay fee transfer -> record directly in bank revenue ledger (never a deposit liability!).
+    if (typeof entry.memo === 'string' && /^GoonPay\s+fee\b/i.test(entry.memo.trim())) {
+      const insertedFee = db.recordBankRevenueEvent({
+        source: 'goonpay_fee',
+        amountUnits: Math.round(entry.amount * 100),
+        clodEntryId: entryId,
+        detail: entry.memo.trim(),
+        now: new Date(parseEntryTsMs(entry.ts) || now.getTime()),
+      });
+      if (insertedFee) {
+        logger.info(
+          `[deposits] Recorded GoonPay fee revenue entry=${entryId} from=${from.owner} amount=${entry.amount}`,
+        );
+      }
+      continue;
+    }
+
     // Reserve Pool stake transfer (memo starts with RESERVE_STAKE) -> mint Reserve Shares directly.
     if (typeof entry.memo === 'string' && RESERVE_STAKE_MEMO_REGEX.test(entry.memo.trim())) {
       const stakeRes = db.stakeReserveSharesFromWalletEntry({
@@ -317,9 +334,7 @@ export async function pollDepositsOnce(deps: {
       }
     } else if (typeof entry.memo === 'string') {
       const trimmedMemo = entry.memo.trim();
-      if (/^GoonPay\s+fee\b/i.test(trimmedMemo)) {
-        creditOwner = config.bankClodOwner;
-      } else if (/^GoonPay\b/i.test(trimmedMemo)) {
+      if (/^GoonPay\b/i.test(trimmedMemo)) {
         const forMatch = trimmedMemo.match(/\[for:([^\]]+)\]/i);
         if (forMatch && forMatch[1]) {
           creditOwner = forMatch[1].trim();
