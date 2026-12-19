@@ -420,14 +420,14 @@ export function computeFedDecision(params: ComputeFedDecisionParams): FedRateDec
     reasons.push(`activity at ${round2(momentumRatio)}x baseline (${activityMomentumAdjBps} bps)`);
   }
   if (reserveScarcityAdjBps >= 5 && safeReserve !== null) {
-    reasons.push(`reserve ratio ${round2(safeReserve * 100)}% (+${reserveScarcityAdjBps} bps policy, savings scaled to ${Math.round(savingsReserveMultiplier * 100)}%)`);
+    reasons.push(`reserve ratio ${round2(safeReserve * 100)}% (+${reserveScarcityAdjBps} bps policy)`);
   }
 
   const label = getStanceLabel(stance);
   const rationale =
     reasons.length > 0
-      ? `${label}: ${reasons.join(', ')}.`
-      : `${label}: steady deposit flows, borrowing demand, and healthy vault reserves.`;
+      ? `${label}: ${reasons.join(', ')}. Depositor payouts split 50% of daily bank revenue (capped at Policy Rate).`
+      : `${label}: steady deposit flows, borrowing demand, and healthy vault reserves. Depositor payouts split 50% of daily bank revenue (capped at Policy Rate).`;
 
   return {
     runDate,

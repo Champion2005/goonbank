@@ -331,7 +331,7 @@ async function resolvePersonalWalletBalance(
         return {
           balance: round2(match.balance),
           live: true,
-          displayName: match.display ?? cachedDisplay,
+          displayName: match.username ?? match.display ?? cachedDisplay,
         };
       }
       return {

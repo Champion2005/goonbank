@@ -265,7 +265,7 @@ export function getGoonPayDirectory(params: {
     if (ownerLower === selfLower || excludedLower.has(ownerLower)) continue;
 
     const knownName = knownOwners.get(owner);
-    const username = cleanDisplayUsername(w.display ?? knownName, owner);
+    const username = cleanDisplayUsername(w.username ?? w.display ?? knownName, owner);
     const existing = candidates.get(ownerLower);
     if (!existing || existing.username === existing.discordId) {
       candidates.set(ownerLower, { discordId: owner, username });
@@ -772,7 +772,7 @@ export async function executeGoonPaySend(params: {
           amount: quote.amount,
           memo,
         });
-        transferEntryId = extractClodEntryId(transfer1.entry);
+        transferEntryId = extractClodEntryId(transfer1);
       } catch (error) {
         if (!isTransientClodError(error)) {
           db.refundPendingWithdrawal(reqId, reservation.deductedLots);
@@ -884,7 +884,7 @@ export async function executeGoonPaySend(params: {
         (w.name ?? '').trim().toLowerCase() === 'wallet',
     );
     const recipientName = cleanDisplayUsername(
-      recipientWallet?.display ?? knownOwners.get(trimmedRecipient),
+      recipientWallet?.username ?? recipientWallet?.display ?? knownOwners.get(trimmedRecipient),
       trimmedRecipient,
     );
 
@@ -910,7 +910,7 @@ export async function executeGoonPaySend(params: {
         amount: quote.amount,
         memo: transferMemo,
       });
-      transferEntryId = extractClodEntryId(transfer1.entry);
+      transferEntryId = extractClodEntryId(transfer1);
       if (typeof transfer1.from_balance === 'number' && Number.isFinite(transfer1.from_balance)) {
         latestFromBalance = fromUnits(toUnits(transfer1.from_balance));
       }
@@ -944,7 +944,7 @@ export async function executeGoonPaySend(params: {
           amount: quote.fee,
           memo: 'GoonPay fee',
         });
-        feeEntryId = extractClodEntryId(transfer2.entry);
+        feeEntryId = extractClodEntryId(transfer2);
         collectedFeeUnits = quote.feeUnits;
         if (typeof transfer2.from_balance === 'number' && Number.isFinite(transfer2.from_balance)) {
           latestFromBalance = fromUnits(toUnits(transfer2.from_balance));

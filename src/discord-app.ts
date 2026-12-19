@@ -24,9 +24,13 @@ export interface GoonBankDiscordDeps {
 }
 
 export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
+  name: 'goonbank',
   url: 'https://goonbank.apatel.xyz/api/v1/discord',
-  description: 'GoonBank savings, loans, bonds, Reserve Pool, GoonPay & GoonWorth',
-  options: [
+  commands: [
+    {
+      name: 'goonbank',
+      description: 'GoonBank savings, loans, bonds, Reserve Pool, GoonPay & GoonWorth',
+      options: [
     {
       type: 1,
       name: 'wallet',
@@ -219,6 +223,8 @@ export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
         { type: 3, name: 'type', description: 'Filter type (for activity)', required: false },
         { type: 4, name: 'page', description: 'Page number (for activity)', required: false },
       ],
+    },
+  ],
     },
   ],
 };
@@ -454,7 +460,7 @@ export async function handleGoonBankDiscordCommand(
         [
           `**GoonBank — ${displayName}**`,
           `Clod Wallet: **¢${fmt(res.data.clodWalletBalance)}** · Deposits: **¢${fmt(dep.total)}** (withdrawable: **¢${fmt(dep.withdrawable)}**)`,
-          `Eligible: ¢${fmt(dep.eligible)} · Locked: ¢${fmt(dep.locked)} · Est. Daily Interest: **+¢${fmt(dep.estimatedDailyInterest)}**`,
+          `Eligible: ¢${fmt(dep.eligible)} · Locked: ¢${fmt(dep.locked)} · Your Est. Share Tonight: **+¢${fmt(dep.estimatedDailyInterest)}**`,
           `GoonScore™: **${fmt(gs.score, 0)}** (${String(gs.tier ?? 'Standard')}) · Active Bonds: **${fmt(bonds.count, 0)}** (¢${fmt(bonds.principal)})`,
           loanOwed > 0
             ? `Active Loan: **¢${fmt(loanOwed)}** (${String(loan.status ?? 'active')})`
@@ -746,7 +752,7 @@ export async function handleGoonBankDiscordCommand(
     if (res.status >= 400) return reply(`Cross-Collateral error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
     return reply(
       enabled
-        ? 'ClodStreet Cross-Collateral **enabled** (regime LTV 60%–85%). Pledged deposits earn 0% savings yield while locked.'
+        ? 'ClodStreet Cross-Collateral **enabled** (regime LTV 60%–85%). Pledged deposits don\'t receive the depositor revenue share while locked.'
         : 'ClodStreet Cross-Collateral **disabled**.',
       true,
     );
@@ -764,7 +770,7 @@ export async function handleGoonBankDiscordCommand(
           '`bond [list|buy|sell] [term|id] [amount]` — fixed-term bonds',
           '`reserve [info|stake|redeem] [amount|shares] [deposit|wallet]` — Reserve Pool shares (100.00 base)',
           '`goonpay <@user|id> <amount> [from] [to] [note]` — instant P2P transfer',
-          '`xc [status|on|off]` — ClodStreet Cross-Collateral (0% yield while pledged)',
+          '`xc [status|on|off]` — ClodStreet Cross-Collateral (no revenue share while pledged)',
           '`info [rates|networth|activity|health|help]` — rates, GoonWorth™, history & admin health',
           `Docs: ${publicOrigin}/api-docs`,
         ].join('\n'),
@@ -792,10 +798,13 @@ export async function handleGoonBankDiscordCommand(
       const tierLine = tiers
         .map((t) => `${String(t.name)} ${fmt(Number(t.dailyRateBps ?? 0) / 100)}%/d`)
         .join(' · ');
+      const ds = asObj(res.data.depositorShare);
+      const poolAmt = typeof ds.todayPool === 'number' ? ds.todayPool : null;
+      const effBps = Number(ds.estDailyRateBps ?? fed.savingsDailyRateBps ?? 0);
       return reply(
         [
           '**GoonBank Live Rates**',
-          `Savings Rate: **${fmt(Number(fed.savingsDailyRateBps ?? fed.baseDailyRateBps ?? 0) / 100)}%/d** (after 1% tax: **${Number(fed.realSavingsDailyRatePct ?? 0) >= 0 ? '+' : ''}${fmt(fed.realSavingsDailyRatePct ?? 0)}%/d**)`,
+          `Depositor Revenue Share: **Est. ${fmt(effBps / 100)}%/d**${poolAmt !== null ? ` (¢${fmt(poolAmt)} pool so far today)` : ''} — 50% of daily bank revenue, capped at Policy Rate`,
           `Policy Rate (margin & loans): **${fmt(Number(fed.policyDailyRateBps ?? fed.baseDailyRateBps ?? 0) / 100)}%/d** · XC LTV: **${fmt(fed.xcLtvPct ?? 80, 0)}%**`,
           curve ? `Bond Curve: ${curve}` : '',
           tierLine ? `Loan Tiers: ${tierLine}` : '',

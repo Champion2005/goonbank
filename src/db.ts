@@ -4277,6 +4277,341 @@ export class GoonBankDB {
     return Math.round(total * 100) / 100;
   }
 
+  public getPreviousEtDateString(etDate: string): string {
+    const [y, m, d] = etDate.split('-').map((n) => Number(n));
+    if (!y || !m || !d) return etDate;
+    const prev = new Date(Date.UTC(y, m - 1, d - 1));
+    return prev.toISOString().slice(0, 10);
+  }
+
+  public getBankRevenueForEtDate(etDate: string): {
+    etDate: string;
+    total: number;
+    totalUnits: number;
+    bySource: Record<BankRevenueSource, number>;
+  } {
+    const empty = (): Record<BankRevenueSource, number> => ({
+      bond_buy_spread: 0,
+      bond_sell_spread: 0,
+      xc_fee_share: 0,
+      loan_interest: 0,
+      goonpay_fee: 0,
+    });
+    const bySourceUnits = empty();
+    const [y, m, d] = etDate.split('-').map((n) => Number(n));
+    const safeStartIso =
+      y && m && d ? new Date(Date.UTC(y, m - 1, d - 1)).toISOString() : '1970-01-01T00:00:00.000Z';
+    const safeEndIso =
+      y && m && d ? new Date(Date.UTC(y, m - 1, d + 2)).toISOString() : '2999-12-31T23:59:59.999Z';
+
+    const revRows = this.sqlite
+      .prepare(
+        `SELECT source, amount_units, created_at
+         FROM bank_revenue_events
+         WHERE created_at >= ? AND created_at < ?`,
+      )
+      .all(safeStartIso, safeEndIso) as Array<{
+      source: BankRevenueSource;
+      amount_units: number;
+      created_at: string;
+    }>;
+    for (const r of revRows) {
+      if (r.source in bySourceUnits && getNewYorkDateString(new Date(r.created_at)) === etDate) {
+        bySourceUnits[r.source] += Math.max(0, Number(r.amount_units) || 0);
+      }
+    }
+
+    const loanRows = this.sqlite
+      .prepare(
+        `SELECT applied_interest, created_at
+         FROM loan_repayments
+         WHERE created_at >= ? AND created_at < ?`,
+      )
+      .all(safeStartIso, safeEndIso) as Array<{ applied_interest: number; created_at: string }>;
+    for (const r of loanRows) {
+      if (getNewYorkDateString(new Date(r.created_at)) === etDate) {
+        bySourceUnits.loan_interest += Math.max(0, Number(r.applied_interest) || 0);
+      }
+    }
+
+    const bySource = empty();
+    let totalUnits = 0;
+    for (const k of Object.keys(bySourceUnits) as BankRevenueSource[]) {
+      const units = Math.round(bySourceUnits[k]);
+      bySource[k] = fromUnits(units);
+      totalUnits += units;
+    }
+
+    return {
+      etDate,
+      total: fromUnits(totalUnits),
+      totalUnits,
+      bySource,
+    };
+  }
+
+  private getEligibleDepositorUnits(now: Date = new Date()): {
+    totalEligibleUnits: number;
+    rows: Array<{ clodOwner: string; eligibleUnits: number }>;
+  } {
+    const cutoffIso = new Date(now.getTime() - LOCKUP_MS).toISOString();
+    const eligibleRows = this.sqlite
+      .prepare(
+        `SELECT
+           d.clod_owner,
+           SUM(CASE WHEN d.created_at <= ? THEN d.remaining_amount ELSE 0 END) AS eligible_24h,
+           SUM(d.remaining_amount) AS total_bal
+         FROM deposits d
+         WHERE d.remaining_amount > 0
+           AND NOT EXISTS (
+             SELECT 1 FROM loans l
+             WHERE l.clod_owner = d.clod_owner AND l.status = 'defaulted'
+           )
+         GROUP BY d.clod_owner
+         ORDER BY d.clod_owner ASC`,
+      )
+      .all(cutoffIso) as Array<{ clod_owner: string; eligible_24h: number; total_bal: number }>;
+
+    let totalEligibleUnits = 0;
+    const rows: Array<{ clodOwner: string; eligibleUnits: number }> = [];
+    for (const row of eligibleRows) {
+      const ccLockedUnits = this.getCrossCollateralPledgedUnits(row.clod_owner);
+      const nonXcUnits = Math.max(0, Number(row.total_bal) - ccLockedUnits);
+      const eligibleUnits = Math.min(Number(row.eligible_24h), nonXcUnits);
+      if (eligibleUnits > 0) {
+        rows.push({ clodOwner: row.clod_owner, eligibleUnits });
+        totalEligibleUnits += eligibleUnits;
+      }
+    }
+    return { totalEligibleUnits, rows };
+  }
+
+  public getDepositorShareSummary(
+    now: Date = new Date(),
+    policyDailyRateBps?: number,
+  ): {
+    sharePct: number;
+    todayDateEt: string;
+    todayRevenue: number;
+    todayBySource: Record<BankRevenueSource, number>;
+    prevDayDateEt: string;
+    prevDayRevenue: number;
+    eligibleDepositsTotal: number;
+    policyCapRateBps: number;
+    todayUncappedPool: number;
+    todayPool: number;
+    todayCappedByPolicy: boolean;
+    estDailyRateBps: number;
+    estDailyRatePct: number;
+    lastRunDate: string | null;
+    lastPayoutTotal: number;
+    lastPayoutRateBps: number;
+    avgDailyPayout7d: number;
+  } {
+    const todayDateEt = getNewYorkDateString(now);
+    const prevDayDateEt = this.getPreviousEtDateString(todayDateEt);
+    const todayRev = this.getBankRevenueForEtDate(todayDateEt);
+    const prevRev = this.getBankRevenueForEtDate(prevDayDateEt);
+    const { totalEligibleUnits } = this.getEligibleDepositorUnits(now);
+    const effectivePolicyCapBps =
+      typeof policyDailyRateBps === 'number' && Number.isFinite(policyDailyRateBps) && policyDailyRateBps > 0
+        ? Math.round(policyDailyRateBps)
+        : this.getFedDecisionForDate(todayDateEt)?.policyDailyRateBps ?? FED_NEUTRAL_BASE_RATE_BPS;
+
+    const todayUncappedPoolUnits = Math.floor(todayRev.totalUnits * 0.5);
+    const policyCapPoolUnits = Math.floor(totalEligibleUnits * (effectivePolicyCapBps / 10_000));
+    const todayPoolUnits =
+      totalEligibleUnits > 0 ? Math.min(todayUncappedPoolUnits, policyCapPoolUnits) : 0;
+    const todayCappedByPolicy =
+      totalEligibleUnits > 0 && todayUncappedPoolUnits > policyCapPoolUnits;
+    const estDailyRateBps =
+      totalEligibleUnits > 0 ? Math.round((todayPoolUnits / totalEligibleUnits) * 10_000) : 0;
+
+    const recentRuns = this.getInterestRuns(7);
+    const latestRun = recentRuns[0] ?? null;
+    const avgDailyPayout7d =
+      recentRuns.length > 0
+        ? Math.round(
+            (recentRuns.reduce((sum, r) => sum + (Number(r.total_paid) || 0), 0) / recentRuns.length) *
+              100,
+          ) / 100
+        : 0;
+
+    return {
+      sharePct: 50,
+      todayDateEt,
+      todayRevenue: todayRev.total,
+      todayBySource: todayRev.bySource,
+      prevDayDateEt,
+      prevDayRevenue: prevRev.total,
+      eligibleDepositsTotal: fromUnits(totalEligibleUnits),
+      policyCapRateBps: effectivePolicyCapBps,
+      todayUncappedPool: fromUnits(todayUncappedPoolUnits),
+      todayPool: fromUnits(todayPoolUnits),
+      todayCappedByPolicy,
+      estDailyRateBps,
+      estDailyRatePct: Math.round(estDailyRateBps) / 100,
+      lastRunDate: latestRun?.run_date ?? null,
+      lastPayoutTotal: latestRun ? Number(latestRun.total_paid) : 0,
+      lastPayoutRateBps: latestRun ? Number(latestRun.rate_bps ?? 0) : 0,
+      avgDailyPayout7d,
+    };
+  }
+
+  public computeDailyRevenueSharePayouts(
+    runDate: string,
+    now: Date = new Date(),
+    opts?: { policyRateBps?: number; revenueOverrideUnits?: number },
+  ): {
+    alreadyExecuted: boolean;
+    runDate: string;
+    prevEtDate: string;
+    prevDayRevenue: number;
+    poolAmount: number;
+    cappedByPolicy: boolean;
+    rateBps: number;
+    payouts: Array<{ clodOwner: string; eligibleBalance: number; payout: number }>;
+  } {
+    const prevEtDate = this.getPreviousEtDateString(runDate);
+    const decisionForDate = this.getFedDecisionForDate(runDate);
+    const policyCapBps =
+      typeof opts?.policyRateBps === 'number' && Number.isFinite(opts.policyRateBps) && opts.policyRateBps > 0
+        ? Math.round(opts.policyRateBps)
+        : decisionForDate?.policyDailyRateBps ?? FED_NEUTRAL_BASE_RATE_BPS;
+
+    const existing = this.sqlite
+      .prepare('SELECT run_date, rate_bps FROM interest_runs WHERE run_date = ?')
+      .get(runDate) as { run_date: string; rate_bps?: number } | undefined;
+
+    if (existing) {
+      return {
+        alreadyExecuted: true,
+        runDate,
+        prevEtDate,
+        prevDayRevenue: 0,
+        poolAmount: 0,
+        cappedByPolicy: false,
+        rateBps: Number(existing.rate_bps ?? 0),
+        payouts: [],
+      };
+    }
+
+    const revUnits =
+      typeof opts?.revenueOverrideUnits === 'number' && Number.isFinite(opts.revenueOverrideUnits)
+        ? Math.max(0, Math.round(opts.revenueOverrideUnits))
+        : this.getBankRevenueForEtDate(prevEtDate).totalUnits;
+
+    const { totalEligibleUnits, rows } = this.getEligibleDepositorUnits(now);
+    const rawPoolUnits = Math.floor(revUnits * 0.5);
+    const policyCapUnits = Math.floor(totalEligibleUnits * (policyCapBps / 10_000));
+    const effectivePoolUnits = totalEligibleUnits > 0 ? Math.min(rawPoolUnits, policyCapUnits) : 0;
+    const cappedByPolicy = totalEligibleUnits > 0 && rawPoolUnits > policyCapUnits;
+    const rateBps =
+      totalEligibleUnits > 0 ? Math.round((effectivePoolUnits / totalEligibleUnits) * 10_000) : 0;
+
+    const alreadySentRows = this.sqlite
+      .prepare(
+        `SELECT clod_owner FROM interest_payouts
+         WHERE run_date = ? AND status = 'sent'`,
+      )
+      .all(runDate) as Array<{ clod_owner: string }>;
+    const alreadySentOwners = new Set(alreadySentRows.map((r) => r.clod_owner));
+
+    const payouts: Array<{ clodOwner: string; eligibleBalance: number; payout: number }> = [];
+    if (effectivePoolUnits > 0 && totalEligibleUnits > 0) {
+      for (const row of rows) {
+        if (alreadySentOwners.has(row.clodOwner)) continue;
+        const payoutUnits = Math.floor((effectivePoolUnits * row.eligibleUnits) / totalEligibleUnits);
+        if (payoutUnits <= 0) continue;
+        payouts.push({
+          clodOwner: row.clodOwner,
+          eligibleBalance: fromUnits(row.eligibleUnits),
+          payout: fromUnits(payoutUnits),
+        });
+      }
+    }
+
+    return {
+      alreadyExecuted: false,
+      runDate,
+      prevEtDate,
+      prevDayRevenue: fromUnits(revUnits),
+      poolAmount: fromUnits(effectivePoolUnits),
+      cappedByPolicy,
+      rateBps,
+      payouts,
+    };
+  }
+
+  public executeDailyRevenueShare(
+    runDate: string,
+    now: Date = new Date(),
+    opts?: { policyRateBps?: number; revenueOverrideUnits?: number },
+  ): {
+    executed: boolean;
+    runDate: string;
+    prevEtDate: string;
+    prevDayRevenue: number;
+    poolAmount: number;
+    cappedByPolicy: boolean;
+    rateBps: number;
+    totalPaid: number;
+    accountsPaid: number;
+    payouts: Array<{ clodOwner: string; eligibleBalance: number; payout: number }>;
+  } {
+    const cutoffIso = new Date(now.getTime() - LOCKUP_MS).toISOString();
+    const executedAtIso = now.toISOString();
+
+    return this.transaction(() => {
+      const plan = this.computeDailyRevenueSharePayouts(runDate, now, opts);
+      if (plan.alreadyExecuted) {
+        return {
+          executed: false,
+          runDate,
+          prevEtDate: plan.prevEtDate,
+          prevDayRevenue: 0,
+          poolAmount: 0,
+          cappedByPolicy: false,
+          rateBps: plan.rateBps,
+          totalPaid: 0,
+          accountsPaid: 0,
+          payouts: [],
+        };
+      }
+
+      const insertInterestStmt = this.sqlite.prepare(
+        `INSERT INTO deposits (
+          clod_owner, clod_entry_id, original_amount, remaining_amount, source, created_at
+        ) VALUES (?, NULL, ?, ?, 'interest', ?)`,
+      );
+
+      let totalPaidUnits = 0;
+      for (const item of plan.payouts) {
+        const payoutUnits = toUnits(item.payout);
+        if (payoutUnits <= 0) continue;
+        insertInterestStmt.run(item.clodOwner, payoutUnits, payoutUnits, cutoffIso);
+        totalPaidUnits += payoutUnits;
+      }
+
+      this.sqlite
+        .prepare('INSERT INTO interest_runs (run_date, total_paid, rate_bps, executed_at) VALUES (?, ?, ?, ?)')
+        .run(runDate, totalPaidUnits, plan.rateBps, executedAtIso);
+
+      return {
+        executed: true,
+        runDate,
+        prevEtDate: plan.prevEtDate,
+        prevDayRevenue: plan.prevDayRevenue,
+        poolAmount: plan.poolAmount,
+        cappedByPolicy: plan.cappedByPolicy,
+        rateBps: plan.rateBps,
+        totalPaid: fromUnits(totalPaidUnits),
+        accountsPaid: plan.payouts.length,
+        payouts: plan.payouts,
+      };
+    });
+  }
+
   public executeDailyInterest(
     runDate: string,
     now: Date = new Date(),
@@ -6919,8 +7254,28 @@ export class GoonBankDB {
     const pool = this.getReservePoolSnapshotOnly(liveVaultBalance, now);
     const revenue = this.getBankRevenueSummary(now);
     const avgDailyRev = revenue.avgDaily7d;
+    const cutoff7dIso = new Date(now.getTime() - 7 * DAY_MS).toISOString();
+    const depShare7dRow = this.sqlite
+      .prepare(`SELECT COALESCE(SUM(total_paid), 0) AS total FROM interest_runs WHERE executed_at >= ?`)
+      .get(cutoff7dIso) as { total: number };
+    const wt7dRow = this.sqlite
+      .prepare(
+        `SELECT COALESCE(SUM(reserve_absorbed_amount), 0) AS total FROM wealth_tax_runs WHERE created_at >= ?`,
+      )
+      .get(cutoff7dIso) as { total: number };
+    const bondAccrualDaily = this.getActiveBondsDailyAccrual();
+    const depositorShareSummary = this.getDepositorShareSummary(now);
+    const depositorShare7dEst = Math.round(revenue.total7d * 0.5 * 100) / 100;
+    const depositorSharePaid7d = fromUnits(Number(depShare7dRow.total));
+    const retainedByReserve7d = Math.round((revenue.total7d - depositorShare7dEst) * 100) / 100;
+    const estBondYield7d = Math.round(bondAccrualDaily * 7 * 100) / 100;
+    const operatingProfit7d =
+      Math.round((revenue.total7d - depositorShare7dEst - estBondYield7d) * 100) / 100;
+    const wealthTaxReserveAbsorbed7d = fromUnits(Number(wt7dRow.total));
+
+    const retainedAvgDaily = Math.max(0, avgDailyRev * 0.5);
     const estDailyYieldPct =
-      pool.reserveEquity && pool.reserveEquity > 0 ? (avgDailyRev / pool.reserveEquity) * 100 : 0;
+      pool.reserveEquity && pool.reserveEquity > 0 ? (retainedAvgDaily / pool.reserveEquity) * 100 : 0;
     const realDailyYieldPct = estDailyYieldPct - 1.0;
 
     let user: {
@@ -7041,7 +7396,16 @@ export class GoonBankDB {
         estDailyRevenueYieldPct: Math.round(estDailyYieldPct * 100) / 100,
         estRealDailyRevenueYieldPct: Math.round(realDailyYieldPct * 100) / 100,
       },
-      revenue,
+      revenue: {
+        ...revenue,
+        depositorShare7dEst,
+        depositorSharePaid7d,
+        retainedByReserve7d,
+        estBondYield7d,
+        operatingProfit7d,
+        wealthTaxReserveAbsorbed7d,
+      },
+      depositorShare: depositorShareSummary,
       user,
     };
   }

@@ -19,6 +19,8 @@ export interface BankHealthSnapshot {
   grossDailyOutflow: number;
   avgDailyLoanRevenue7d: number;
   avgDailyBankRevenue7d: number;
+  dailyOperatingProfit: number;
+  dailyNetAfterWealthTax: number;
   netDailyBurn: number;
   seedLeadDays: number;
   runwayDaysToZero: number | null;
@@ -50,6 +52,7 @@ export interface ComputeBankHealthParams {
     activeAccounts: number;
   };
   fedBaseDailyRateBps: number;
+  depositorShareDailyEst?: number;
   activeBondsDailyAccrual: number;
   loanRevenue: {
     totalInterestEarned: number;
@@ -127,8 +130,16 @@ export function computeBankHealth(params: ComputeBankHealthParams): BankHealthSn
       ? round2((vaultBalance / liabilities.total) * 100)
       : null;
 
-  const dailySavingsInterestBurn =
+  const avgDailyLoanRevenue7d = round2(Math.max(0, loanRevenue.interestEarned7d) / 7);
+  const avgDailyBankRevenue7d = round2(
+    Math.max(0, bankRevenue ? bankRevenue.avgDaily7d : avgDailyLoanRevenue7d),
+  );
+  const policyCapDaily =
     Math.floor(liabilities.eligible * 100 * (fedBaseDailyRateBps / 10_000)) / 100;
+  const dailySavingsInterestBurn =
+    typeof params.depositorShareDailyEst === 'number' && Number.isFinite(params.depositorShareDailyEst)
+      ? round2(Math.max(0, params.depositorShareDailyEst))
+      : round2(Math.min(avgDailyBankRevenue7d * 0.5, policyCapDaily));
   const last7Runs = interestRuns.slice(0, 7);
   const avgDailyInterestPaid7d =
     last7Runs.length > 0
@@ -149,10 +160,10 @@ export function computeBankHealth(params: ComputeBankHealthParams): BankHealthSn
   const grossDailyOutflow = round2(
     dailySavingsInterestBurn + dailyBondYieldAccrual + estDailyWealthTaxBurn,
   );
-  const avgDailyLoanRevenue7d = round2(Math.max(0, loanRevenue.interestEarned7d) / 7);
-  const avgDailyBankRevenue7d = round2(
-    Math.max(0, bankRevenue ? bankRevenue.avgDaily7d : avgDailyLoanRevenue7d),
+  const dailyOperatingProfit = round2(
+    avgDailyBankRevenue7d - dailySavingsInterestBurn - dailyBondYieldAccrual,
   );
+  const dailyNetAfterWealthTax = round2(dailyOperatingProfit - estDailyWealthTaxBurn);
   const netDailyBurn = round2(grossDailyOutflow - avgDailyBankRevenue7d);
 
   let runwayDaysToZero: number | null = null;
@@ -207,6 +218,8 @@ export function computeBankHealth(params: ComputeBankHealthParams): BankHealthSn
     grossDailyOutflow,
     avgDailyLoanRevenue7d,
     avgDailyBankRevenue7d,
+    dailyOperatingProfit,
+    dailyNetAfterWealthTax,
     netDailyBurn,
     seedLeadDays: SEED_LEAD_DAYS,
     runwayDaysToZero,

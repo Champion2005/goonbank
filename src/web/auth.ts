@@ -5,6 +5,7 @@ import type { GoonBankDB } from '../db.js';
 
 export const SESSION_COOKIE_NAME = 'gb_session';
 export const OAUTH_STATE_COOKIE_NAME = 'gb_oauth_state';
+export const CLOD_CONNECT_STATE_COOKIE_NAME = 'gb_clod_state';
 const SESSION_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
 const OAUTH_STATE_TTL_SEC = 10 * 60; // 10 minutes
 
@@ -166,20 +167,50 @@ export function createOAuthStateCookieValue(authCrypto: AuthCrypto): {
   };
 }
 
-export function verifyOAuthState(
+export function verifyStateCookie(
   req: http.IncomingMessage,
+  cookieName: string,
   incomingState: string | null,
   authCrypto: AuthCrypto,
 ): boolean {
   if (!incomingState) return false;
   const cookies = parseCookies(req);
-  const raw = cookies[OAUTH_STATE_COOKIE_NAME];
+  const raw = cookies[cookieName];
   if (!raw) return false;
   const parsed = authCrypto.verifyPayload<{ state: string; exp: number }>(raw);
   if (!parsed || Date.now() / 1000 >= parsed.exp) return false;
   const a = Buffer.from(parsed.state);
   const b = Buffer.from(incomingState);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+export function verifyOAuthState(
+  req: http.IncomingMessage,
+  incomingState: string | null,
+  authCrypto: AuthCrypto,
+): boolean {
+  return verifyStateCookie(req, OAUTH_STATE_COOKIE_NAME, incomingState, authCrypto);
+}
+
+export function verifyClodState(
+  req: http.IncomingMessage,
+  incomingState: string | null,
+  authCrypto: AuthCrypto,
+): boolean {
+  return verifyStateCookie(req, CLOD_CONNECT_STATE_COOKIE_NAME, incomingState, authCrypto);
+}
+
+export function buildClodConnectAuthorizeUrl(
+  clodApiBaseUrl: string,
+  redirectUri: string,
+  state: string,
+): string {
+  const base = clodApiBaseUrl.replace(/\/+$/, '');
+  const params = new URLSearchParams({
+    redirect: redirectUri,
+    state,
+  });
+  return `${base}/connect?${params.toString()}`;
 }
 
 export function buildDiscordAuthorizeUrl(discord: DiscordOAuthConfig, state: string): string {

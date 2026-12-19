@@ -23,9 +23,11 @@ import { computeGoonWorth, normalizeGoonWorthRange } from '../goonworth.js';
 import type { MacroTelemetrySnapshot } from '../macro.js';
 import {
   ClodClient,
+  exchangeClodConnectCode,
   isTransientClodError,
   type ClodCircuitState,
   type ClodClientLike,
+  type ClodConnectTokenResponse,
   type ClodMe,
 } from '../clod.js';
 import { createClodBearerVerifier } from '../api-auth.js';
@@ -36,8 +38,10 @@ import type { PollerHandle, WorkerStatus } from '../workers/deposits.js';
 import { settleMaturedBondsOnLedger, settlingBondIds, type InterestSchedulerHandle } from '../workers/interest.js';
 import { extractClodEntryId, syncVaultSnapshotOnce } from '../workers/outbox.js';
 import {
+  buildClodConnectAuthorizeUrl,
   buildCookie,
   buildDiscordAuthorizeUrl,
+  CLOD_CONNECT_STATE_COOKIE_NAME,
   createAuthCrypto,
   createOAuthStateCookieValue,
   createSessionCookieValue,
@@ -46,6 +50,7 @@ import {
   OAUTH_STATE_COOKIE_NAME,
   readSessionFromRequest,
   SESSION_COOKIE_NAME,
+  verifyClodState,
   verifyOAuthState,
   type AuthCrypto,
   type AuthSession,
@@ -76,6 +81,7 @@ export interface WebServerDeps {
   getInterestScheduler: () => InterestSchedulerHandle | null;
   getInitialClodAccount: () => string | null;
   verifyClodToken?: (token: string) => Promise<ClodMe>;
+  exchangeConnectCode?: (code: string) => Promise<ClodConnectTokenResponse>;
   createUserClod?: (token: string) => ClodClientLike;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }
@@ -245,6 +251,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         baseUrl: config.clodApiBaseUrl,
         token,
       }));
+  const exchangeConnectCode =
+    deps.exchangeConnectCode ??
+    ((code: string) => exchangeClodConnectCode(config.clodApiBaseUrl, code));
 
   /**
    * Non-blocking snapshot reader: reads persisted SQLite vault snapshot + live circuit health
@@ -335,6 +344,18 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
     const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
     const tokenRow = db.getEncryptedClodToken(session.discordId);
     const cc = db.getCrossCollateralState(session.discordId);
+    const depShare = db.getDepositorShareSummary(now);
+    const userNonXcUnits = Math.max(0, toUnits(breakdown.total) - toUnits(cc.pledgedAmount));
+    const userEligibleForShare = Math.min(breakdown.eligible, fromUnits(userNonXcUnits));
+    const estDailyInterest =
+      breakdown.activeLoanStatus !== 'defaulted' &&
+      userEligibleForShare > 0 &&
+      depShare.eligibleDepositsTotal > 0
+        ? Math.floor(
+            (toUnits(depShare.todayPool) * toUnits(userEligibleForShare)) /
+              toUnits(depShare.eligibleDepositsTotal),
+          ) / 100
+        : 0;
     const unlockedDeposits = Math.max(0, breakdown.total - cc.pledgedAmount);
     const lifetimeRepaidLoanInterest = db.getEligibleRepaidLoanInterest(session.discordId);
     const earnedUncollateralizedCap = computeEffectiveUncollateralizedCap({
@@ -378,6 +399,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         tierUncollateralizedCap: goonScore.tier.uncollateralizedCap,
         personalLoanCap: personalCap,
         maxBorrowable,
+        estDailyInterest,
       },
       openLoan: openLoanDetail
         ? {
@@ -481,6 +503,73 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         return;
       }
 
+      // ---- Clod Connect OAuth-style Routes ----
+      if (url.pathname === '/auth/clod' && method === 'GET') {
+        const currentSession = readSessionFromRequest(req, authCrypto, config.discord.adminIds);
+        if (!currentSession) {
+          redirect(res, '/auth/discord');
+          return;
+        }
+        const { state, cookieValue } = createOAuthStateCookieValue(authCrypto);
+        const stateCookie = buildCookie(CLOD_CONNECT_STATE_COOKIE_NAME, cookieValue, {
+          maxAgeSec: 600,
+          secure: isSecureReq,
+        });
+        const callbackUri = `${expectedOrigin}/auth/clod/callback`;
+        redirect(
+          res,
+          buildClodConnectAuthorizeUrl(config.clodApiBaseUrl, callbackUri, state),
+          [stateCookie],
+        );
+        return;
+      }
+
+      if (url.pathname === '/auth/clod/callback' && method === 'GET') {
+        const clearState = buildCookie(CLOD_CONNECT_STATE_COOKIE_NAME, '', {
+          maxAgeSec: 0,
+          secure: isSecureReq,
+        });
+        const currentSession = readSessionFromRequest(req, authCrypto, config.discord.adminIds);
+        if (!currentSession) {
+          redirect(res, '/?auth_error=login_required', [clearState]);
+          return;
+        }
+        const errParam = url.searchParams.get('error');
+        if (errParam) {
+          redirect(res, '/account/wallet?clod_error=cancelled', [clearState]);
+          return;
+        }
+        const code = url.searchParams.get('code');
+        const state = url.searchParams.get('state');
+        if (!code || !verifyClodState(req, state, authCrypto)) {
+          redirect(res, '/account/wallet?clod_error=invalid_state', [clearState]);
+          return;
+        }
+        try {
+          const exchanged = await exchangeConnectCode(code);
+          if (String(exchanged.id) !== currentSession.discordId) {
+            logger.warn(
+              `[auth] Clod Connect account mismatch: session=${currentSession.discordId} clod=${exchanged.id}`,
+            );
+            redirect(res, '/account/wallet?clod_error=account_mismatch', [clearState]);
+            return;
+          }
+          const sealed = authCrypto.encryptSecret(exchanged.token);
+          db.saveEncryptedClodToken(currentSession.discordId, sealed, exchanged.username);
+          logger.info(
+            `[auth] Connected Clod account for ${currentSession.username} (${currentSession.discordId}) via Clod Connect`,
+          );
+          redirect(res, '/account/wallet?clod_connected=1', [clearState]);
+          return;
+        } catch (error) {
+          logger.warn(
+            `[auth] Clod Connect token exchange failed for ${currentSession.discordId}: ${error instanceof Error ? error.message : String(error)}`,
+          );
+          redirect(res, '/account/wallet?clod_error=exchange_failed', [clearState]);
+          return;
+        }
+      }
+
       // ---- Internal Partner Service Bridge (ClodStreet <-> GoonBank) ----
       if (url.pathname.startsWith('/api/internal/')) {
         if (!config.bridgeSecret) {
@@ -525,6 +614,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           const balance = db.getBalanceBreakdown(discordId, now);
           const goonScore = db.getGoonScore(discordId, config.loans, now, rateContext);
           const cc = db.getCrossCollateralState(discordId);
+          const depShare = db.getDepositorShareSummary(now, fed.policyDailyRateBps);
           const ownerMap = db.getKnownOwnersMap();
           const maxPledgeable =
             balance.activeLoanStatus === 'defaulted'
@@ -547,12 +637,13 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 baseDailyRateBps: fed.policyDailyRateBps,
                 baseDailyRatePct: fed.policyDailyRatePct,
                 fedPolicyRateBps: fed.policyDailyRateBps,
-                fedSavingsRateBps: fed.savingsDailyRateBps,
+                fedSavingsRateBps: depShare.estDailyRateBps,
                 projectedBaseDailyRateBps: projectedFed.policyDailyRateBps,
                 projectedBaseDailyRatePct: projectedFed.policyDailyRatePct,
                 stance: fed.stance,
                 xcLtvPct: fed.xcLtvPct,
               },
+              depositorShare: depShare,
               hasClodToken: Boolean(db.getEncryptedClodToken(discordId)),
             },
             isHead,
@@ -666,7 +757,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 amount: outcome.seizedAmount,
                 memo: `XC Seizure [${discordId}]`,
               });
-              entryId = extractClodEntryId(transfer.entry);
+              entryId = extractClodEntryId(transfer);
             } catch (err) {
               logger.warn(
                 `[bridge] Cross-collateral Clod transfer deferred (${seizureKey}, ${outcome.seizedAmount}): ${err instanceof Error ? err.message : String(err)}`,
@@ -762,7 +853,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: `${memo} [for:${discordId}]`,
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             db.markWithdrawalCompleted(reqId, entryId);
             triggerBackgroundRefresh();
             logger.info(
@@ -852,13 +943,21 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             utilizationPct: loanPool.utilizationPct,
           };
           const utilizationSurchargeBps = computeLoanUtilizationSurchargeBps(loanPool.utilizationPct);
+          const depositorShare = db.getDepositorShareSummary(now, fedDecision.policyDailyRateBps);
+          const fedWithShare = {
+            ...fedDecision,
+            savingsDailyRateBps: depositorShare.estDailyRateBps,
+            savingsDailyRatePct: depositorShare.estDailyRatePct,
+            realSavingsDailyRatePct: Math.round((depositorShare.estDailyRatePct - 1) * 100) / 100,
+          };
           sendJson(
             res,
             200,
             {
               generatedAt: now.toISOString(),
-              fed: fedDecision,
+              fed: fedWithShare,
               projectedFed,
+              depositorShare,
               bondRules: {
                 minPrincipal: BOND_MIN_PRINCIPAL,
                 earlyExitSpreadBps: BOND_EARLY_EXIT_SPREAD_BPS,
@@ -870,7 +969,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               loanPricing: {
                 fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
                 fedPolicyRateBps: fedDecision.policyDailyRateBps,
-                fedSavingsRateBps: fedDecision.savingsDailyRateBps,
+                fedSavingsRateBps: depositorShare.estDailyRateBps,
                 utilizationPct: loanPool.utilizationPct,
                 utilizationSurchargeBps,
               },
@@ -961,10 +1060,11 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             config.loans.poolUtilizationCap,
           );
           const rateContext: LoanRateContext = {
-            fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+            fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
             utilizationPct: loanPool.utilizationPct,
           };
           const ownerDisplayMap = db.getKnownOwnersMap();
+          const depositorShare = db.getDepositorShareSummary(now, fedDecision.policyDailyRateBps);
           sendJson(
             res,
             200,
@@ -978,7 +1078,13 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               },
               ...buildPersonalSnapshot(apiSession, vaultState, ownerDisplayMap, now, rateContext),
               queuedActions: db.getQueuedActions(apiUser.discordId, 20),
-              fed: fedDecision,
+              fed: {
+                ...fedDecision,
+                savingsDailyRateBps: depositorShare.estDailyRateBps,
+                savingsDailyRatePct: depositorShare.estDailyRatePct,
+                realSavingsDailyRatePct: Math.round((depositorShare.estDailyRatePct - 1) * 100) / 100,
+              },
+              depositorShare,
               nextInterestRunIso: getInterestScheduler()?.getNextRunIso() ?? null,
             },
             isHead,
@@ -1000,10 +1106,23 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             config.loans.poolUtilizationCap,
           );
           const rateContext: LoanRateContext = {
-            fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+            fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
             utilizationPct: loanPool.utilizationPct,
           };
           const breakdown = db.getBalanceBreakdown(apiUser.discordId, now);
+          const cc = db.getCrossCollateralState(apiUser.discordId);
+          const depShare = db.getDepositorShareSummary(now, fedDecision.policyDailyRateBps);
+          const userNonXcUnits = Math.max(0, toUnits(breakdown.total) - toUnits(cc.pledgedAmount));
+          const userEligibleForShare = Math.min(breakdown.eligible, fromUnits(userNonXcUnits));
+          const estShareTonight =
+            breakdown.activeLoanStatus !== 'defaulted' &&
+            userEligibleForShare > 0 &&
+            depShare.eligibleDepositsTotal > 0
+              ? Math.floor(
+                  (toUnits(depShare.todayPool) * toUnits(userEligibleForShare)) /
+                    toUnits(depShare.eligibleDepositsTotal),
+                ) / 100
+              : 0;
           const goonScore = db.getGoonScore(apiUser.discordId, config.loans, now, rateContext);
           const ownerDisplayMap = db.getKnownOwnersMap();
           sendJson(
@@ -1021,8 +1140,9 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 collateralLocked: breakdown.collateralLocked,
                 crossCollateralLocked: breakdown.crossCollateralLocked,
                 withdrawable: breakdown.withdrawable,
-                estimatedDailyInterest: breakdown.estimatedDailyInterest,
+                estimatedDailyInterest: estShareTonight,
               },
+              depositorShare: depShare,
               activeLoan: {
                 owed: breakdown.activeLoanOwed,
                 status: breakdown.activeLoanStatus,
@@ -1085,7 +1205,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: `Deposit [${correlationTag}]`,
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             const outcome = db.ingestIncomingTransfer({
               clodOwner: apiUser.discordId,
               clodEntryId: entryId,
@@ -1188,7 +1308,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: `Withdraw [${correlationTag}]`,
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             db.markWithdrawalCompleted(reqId, entryId);
             triggerBackgroundRefresh();
             const balance = db.getBalanceBreakdown(apiUser.discordId, now);
@@ -1383,7 +1503,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: `Loan #${reservation.loanId}`,
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             db.activatePendingLoan(reqId, now);
             triggerBackgroundRefresh();
             logger.info(`[api-v1] Loan disbursed loan=#${reservation.loanId} user=${apiUser.discordId} amount=${normalizedAmount} entry=${entryId}`);
@@ -1507,7 +1627,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: `Repay [${correlationTag}]`,
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             const outcome = db.ingestIncomingTransfer({
               clodOwner: apiUser.discordId,
               clodEntryId: entryId,
@@ -1718,7 +1838,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                   amount: fromUnits(preview.walletSendUnits),
                   memo,
                 });
-                entryId = extractClodEntryId(transfer.entry);
+                entryId = extractClodEntryId(transfer);
               } catch (error) {
                 const status = isTransientClodError(error) ? 503 : 502;
                 sendJson(res, status, {
@@ -1945,7 +2065,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: 'RESERVE_STAKE',
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             const mint = db.stakeReserveSharesFromWalletEntry({
               clodOwner: apiUser.discordId,
               amount: normalizedAmount,
@@ -2003,7 +2123,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: preview.netPayout,
               memo: 'Reserve Pool redemption',
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             const fin = db.finalizeReserveRedemption({
               clodOwner: apiUser.discordId,
               sharesToBurnUnits: preview.sharesToBurnUnits,
@@ -2086,7 +2206,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           const health = computeBankHealth({
             vaultBalance: vaultState.vaultBalance,
             liabilities,
-            fedBaseDailyRateBps: fedDecision.savingsDailyRateBps,
+            fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
             activeBondsDailyAccrual: db.getActiveBondsDailyAccrual(),
             loanRevenue: db.getLoanRevenueStats(now),
             bankRevenue: db.getBankRevenueSummary(now),
@@ -2107,6 +2227,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               counters,
               bondMarket,
               health,
+              depositorShare: db.getDepositorShareSummary(now, fedDecision.policyDailyRateBps),
               interestRuns,
               wealthTaxRuns,
               workers: {
@@ -2181,7 +2302,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         const health = computeBankHealth({
           vaultBalance: vaultState.vaultBalance,
           liabilities,
-          fedBaseDailyRateBps: fedDecision.savingsDailyRateBps,
+          fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
           activeBondsDailyAccrual: db.getActiveBondsDailyAccrual(),
           loanRevenue: db.getLoanRevenueStats(now),
           bankRevenue: db.getBankRevenueSummary(now),
@@ -2202,6 +2323,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             counters,
             bondMarket,
             health,
+            depositorShare: db.getDepositorShareSummary(now, fedDecision.policyDailyRateBps),
             interestRuns,
             wealthTaxRuns,
             workers: {
@@ -2306,14 +2428,14 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }));
         }
 
-        const estNextTotalInterest =
-          Math.floor(liabilities.eligible * 100 * (fedDecision.savingsDailyRateBps / 10_000)) / 100;
+        const depositorShare = db.getDepositorShareSummary(now, fedDecision.policyDailyRateBps);
+        const estNextTotalInterest = depositorShare.todayPool;
         const wealthTaxRuns = canSeeAdmin ? db.getWealthTaxRuns(14) : [];
         const adminHealth = canSeeAdmin
           ? computeBankHealth({
               vaultBalance: vaultState.vaultBalance,
               liabilities,
-              fedBaseDailyRateBps: fedDecision.savingsDailyRateBps,
+              fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
               activeBondsDailyAccrual: db.getActiveBondsDailyAccrual(),
               loanRevenue: db.getLoanRevenueStats(now),
               bankRevenue: db.getBankRevenueSummary(now),
@@ -2355,13 +2477,19 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               loanPricing: {
                 fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
                 fedPolicyRateBps: fedDecision.policyDailyRateBps,
-                fedSavingsRateBps: fedDecision.savingsDailyRateBps,
+                fedSavingsRateBps: depositorShare.estDailyRateBps,
                 utilizationPct: loanPool.utilizationPct,
                 utilizationSurchargeBps,
               },
             },
             clod: canSeeAdmin ? vaultState : { ...vaultState, vaultBalance: null },
-            fed: fedDecision,
+            fed: {
+              ...fedDecision,
+              savingsDailyRateBps: depositorShare.estDailyRateBps,
+              savingsDailyRatePct: depositorShare.estDailyRatePct,
+              realSavingsDailyRatePct: Math.round((depositorShare.estDailyRatePct - 1) * 100) / 100,
+            },
+            depositorShare,
             bondMarket: canSeeAdmin ? bondMarket : null,
             liabilities: canSeeAdmin ? liabilities : null,
             estNextTotalInterest: canSeeAdmin ? estNextTotalInterest : null,
@@ -2525,16 +2653,23 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         const myBalance = session ? db.getBalanceBreakdown(session.discordId, now) : null;
         const myCrossCollateral = session ? db.getCrossCollateralState(session.discordId) : null;
         const myGoonScore = session ? db.getGoonScore(session.discordId, config.loans) : null;
+        const depositorShare = db.getDepositorShareSummary(now, current.policyDailyRateBps);
 
         sendJson(
           res,
           200,
           {
             generatedAt: now.toISOString(),
-            current,
+            current: {
+              ...current,
+              savingsDailyRateBps: depositorShare.estDailyRateBps,
+              savingsDailyRatePct: depositorShare.estDailyRatePct,
+              realSavingsDailyRatePct: Math.round((depositorShare.estDailyRatePct - 1) * 100) / 100,
+            },
             projected,
+            depositorShare,
             projectedDeltaBps: projected.policyDailyRateBps - current.policyDailyRateBps,
-            projectedSavingsDeltaBps: projected.savingsDailyRateBps - current.savingsDailyRateBps,
+            projectedSavingsDeltaBps: projected.savingsDailyRateBps - depositorShare.estDailyRateBps,
             history,
             bondMarket,
             quotas: db.getDailyBondQuotaStatus(vaultState.vaultBalance, now),
@@ -3008,7 +3143,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: `Withdraw [${correlationTag}]`,
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             db.markWithdrawalCompleted(reqId, entryId);
             triggerBackgroundRefresh();
             logger.info(
@@ -3113,7 +3248,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: `Loan #${reservation.loanId}`,
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             db.activatePendingLoan(reqId, now);
             triggerBackgroundRefresh();
             logger.info(
@@ -3267,7 +3402,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: `${isRepay ? 'Repay' : 'Deposit'} [${correlationTag}]`,
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             const outcome = db.ingestIncomingTransfer({
               clodOwner: session.discordId,
               clodEntryId: entryId,
@@ -3375,7 +3510,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: normalizedAmount,
               memo: 'RESERVE_STAKE',
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             const mint = db.stakeReserveSharesFromWalletEntry({
               clodOwner: session.discordId,
               amount: normalizedAmount,
@@ -3433,7 +3568,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               amount: preview.netPayout,
               memo: 'Reserve Pool redemption',
             });
-            const entryId = extractClodEntryId(transfer.entry);
+            const entryId = extractClodEntryId(transfer);
             const fin = db.finalizeReserveRedemption({
               clodOwner: session.discordId,
               sharesToBurnUnits: preview.sharesToBurnUnits,
@@ -3610,7 +3745,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                   amount: fromUnits(preview.walletSendUnits),
                   memo,
                 });
-                entryId = extractClodEntryId(transfer.entry);
+                entryId = extractClodEntryId(transfer);
               } catch (error) {
                 const status = isTransientClodError(error) ? 503 : 502;
                 sendJson(res, status, {

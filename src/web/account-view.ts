@@ -49,7 +49,7 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
           <section class="card highlight">
             <div class="grid-4" style="margin-bottom:14px;">
               <div class="mini-stat"><div class="k" id="walletClodLabel">wallet@user</div><div class="v gold" id="walletClodBal">—</div></div>
-              <div class="mini-stat"><div class="k">Eligible (≥24h)</div><div class="v pos" id="walletEligible">0</div></div>
+              <div class="mini-stat"><div class="k">Eligible (≥24h)</div><div class="v pos" id="walletEligible">0</div><div class="muted" style="font-size:11px;margin-top:4px;" id="walletEstShare">Your est. share tonight: +0 CC</div></div>
               <div class="mini-stat"><div class="k">Locked (&lt;24h)</div><div class="v muted" id="walletLocked">0</div></div>
               <div class="mini-stat"><div class="k">Collateral / XC</div><div class="v muted" id="walletCollateral">0</div></div>
             </div>
@@ -89,18 +89,11 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
             </div>
 
             <div class="token-bar">
-              <div id="tokenStatusText">Get your token at <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> → click &ldquo;show my ledger token&rdquo; (stored AES-256-GCM encrypted).</div>
-              <form id="saveTokenForm" class="inline-form">
-                <input type="password" id="clodTokenInput" class="input token-input" placeholder="Paste your Clod API token..." autocomplete="off" />
-                <button type="submit" class="btn ghost" id="saveTokenBtn">Save Token</button>
-              </form>
+              <div id="tokenStatusText">Connect your Clod account once to enable one-click deposits, GoonPay™, wallet repayments, Reserve Pool staking, and /goonbank Discord commands.</div>
+              <a href="/auth/clod" class="btn" id="connectClodBtn">Connect Clod</a>
               <div id="savedTokenActions" class="inline-form hidden">
-                <button type="button" class="btn ghost" id="viewTokenBtn">View Token</button>
-                <button type="button" class="btn danger" id="removeTokenBtn">Remove</button>
-              </div>
-              <div id="tokenRevealBox" class="token-reveal-box hidden">
-                <div class="code" id="revealedTokenCode"></div>
-                <button type="button" class="btn ghost" id="copyRevealedTokenBtn">Copy</button>
+                <a href="/auth/clod" class="btn ghost" id="reconnectClodBtn">Reconnect</a>
+                <button type="button" class="btn danger" id="removeTokenBtn">Disconnect</button>
               </div>
               <div id="tokenFeedback" class="inline-status" style="width:100%;"></div>
             </div>
@@ -156,7 +149,7 @@ ${BONDS_SUBPAGE_HTML}
               <div class="mini-stat"><div class="k">Total Seized</div><div class="v muted" id="acctXcSeized">0</div></div>
             </div>
 
-            <p class="muted" id="acctXcYieldNote" style="font-size:12.5px;">Pledged deposits earn 0% savings yield while locked. 50% of XC-backed ClodStreet fees and margin interest flow to GoonBank&rsquo;s Reserve Pool.</p>
+            <p class="muted" id="acctXcYieldNote" style="font-size:12.5px;">Pledged deposits don&rsquo;t receive the depositor revenue share while locked. 50% of XC-backed ClodStreet fees and margin interest flow to GoonBank&rsquo;s Reserve Pool.</p>
             <div id="acctXcFeedback" class="inline-status" style="margin-top:10px;"></div>
           </section>
         </div>
@@ -167,7 +160,7 @@ ${BONDS_SUBPAGE_HTML}
             <div class="section-head">
               <div>
                 <h2 class="section-title">Reserve Pool Shares</h2>
-                <p class="muted" style="font-size:12px;margin-top:2px;">Stake ClodCoins into GoonBank&rsquo;s reserve buffer to earn a pro-rata share of bond spreads, ClodStreet XC fees, loan interest, and GoonPay fees.</p>
+                <p class="muted" style="font-size:12px;margin-top:2px;">Stake ClodCoins into GoonBank&rsquo;s reserve buffer. 50% of daily bank revenue is shared with eligible depositors (capped at Policy Rate) and 50% stays in the Reserve Pool.</p>
               </div>
               <span class="mono muted" id="reserveWalletHint" style="font-size:12px;">Syncing...</span>
             </div>
@@ -312,14 +305,9 @@ ${ACTIVITY_SUBPAGE_HTML}
 
             <div class="grid-4" style="margin-bottom:12px;">
               <div class="mini-stat">
-                <div class="k">Daily Savings Burn</div>
+                <div class="k">Depositor Share (50% rev)</div>
                 <div class="v gold" id="adminBurnSavings">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="kpiInterestHeading">Federal Reserve rate</div>
-              </div>
-              <div class="mini-stat">
-                <div class="k">Est. Bank Wealth Tax</div>
-                <div class="v neg" id="adminBurnTax">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="adminBurnTaxSource">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="kpiInterestHeading">50% of daily rev · Policy Rate cap</div>
               </div>
               <div class="mini-stat">
                 <div class="k">Daily Bond Accrual</div>
@@ -327,10 +315,18 @@ ${ACTIVITY_SUBPAGE_HTML}
                 <div class="muted" style="font-size:11px;margin-top:4px;">Unpaid bond yield: <strong id="adminBondUnpaidYield">0</strong></div>
               </div>
               <div class="mini-stat">
-                <div class="k">Net Daily Burn</div>
-                <div class="v neg" id="adminNetDailyBurn">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;">7d avg loan rev: <strong class="pos" id="adminLoanRevDaily">0</strong>/d</div>
+                <div class="k">Operating Profit (Pre-Tax)</div>
+                <div class="v pos" id="adminOperatingProfit">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">7d avg rev: <strong class="pos" id="adminLoanRevDaily">0</strong>/d</div>
               </div>
+              <div class="mini-stat">
+                <div class="k">Est. Bank Wealth Tax (1%)</div>
+                <div class="v neg" id="adminBurnTax">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="adminBurnTaxSource">—</div>
+              </div>
+            </div>
+            <div class="muted" style="font-size:12px;margin-bottom:12px;">
+              Net daily cashflow (incl. 1% wealth tax on Reserve Pool capital): <strong class="mono" id="adminNetDailyBurn">—</strong> · <span id="adminAfterTaxNote"></span>
             </div>
 
             <div class="grid-4" style="margin-bottom:0;">
@@ -371,8 +367,8 @@ ${ACTIVITY_SUBPAGE_HTML}
                 <thead>
                   <tr>
                     <th>Date (ET)</th>
-                    <th class="num">Federal Reserve Rate</th>
-                    <th class="num">Total Paid</th>
+                    <th class="num">Effective Yield</th>
+                    <th class="num">Paid to Savers</th>
                     <th class="num">Executed (UTC)</th>
                   </tr>
                 </thead>
@@ -568,6 +564,10 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       document.getElementById('walletClodLabel').textContent = walletTag;
       document.getElementById('walletClodBal').textContent = walletBalText;
       document.getElementById('walletEligible').textContent = fmtNum(me.account.eligible);
+      const estShareEl = document.getElementById('walletEstShare');
+      if (estShareEl) {
+        estShareEl.textContent = 'Your est. share tonight: +' + fmtNum(me.account.estDailyInterest || 0) + ' CC';
+      }
       document.getElementById('walletLocked').textContent = fmtNum(me.account.locked);
       const colTotal = (me.account.collateralLocked ?? 0) + (me.account.crossCollateralLocked ?? 0);
       const colEl = document.getElementById('walletCollateral');
@@ -607,7 +607,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       const xcNoteEl = document.getElementById('acctXcYieldNote');
       if (xcNoteEl) {
         xcNoteEl.textContent =
-          'Pledged deposits earn 0% savings yield while locked. New opens allow up to ' + activeLtvPct +
+          "Pledged deposits don't receive the depositor revenue share while locked. New opens allow up to " + activeLtvPct +
           '% LTV under the current Fed regime (85% Dovish / 80% Neutral / 65% Hawkish / 60% Crunch). 50% of XC-backed fees and margin interest flow to GoonBank Reserve Pool.';
       }
 
@@ -662,17 +662,22 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       const revBody = document.getElementById('reserveRevenueBody');
       if (revBody) {
         const rows = [
-          ['Bond buy spreads', rev.bySource7d?.bond_buy_spread || 0, rev.bySourceLifetime?.bond_buy_spread || 0],
-          ['Bond early-exit spreads', rev.bySource7d?.bond_sell_spread || 0, rev.bySourceLifetime?.bond_sell_spread || 0],
-          ['ClodStreet XC fee share (50%)', rev.bySource7d?.xc_fee_share || 0, rev.bySourceLifetime?.xc_fee_share || 0],
-          ['Loan interest earned', rev.bySource7d?.loan_interest || 0, rev.bySourceLifetime?.loan_interest || 0],
-          ['GoonPay transfer fees', rev.bySource7d?.goonpay_fee || 0, rev.bySourceLifetime?.goonpay_fee || 0],
+          ['Bond buy spreads', rev.bySource7d?.bond_buy_spread || 0, rev.bySourceLifetime?.bond_buy_spread || 0, 'pos', '+'],
+          ['Bond early-exit spreads', rev.bySource7d?.bond_sell_spread || 0, rev.bySourceLifetime?.bond_sell_spread || 0, 'pos', '+'],
+          ['ClodStreet XC fee share (50%)', rev.bySource7d?.xc_fee_share || 0, rev.bySourceLifetime?.xc_fee_share || 0, 'pos', '+'],
+          ['Loan interest earned', rev.bySource7d?.loan_interest || 0, rev.bySourceLifetime?.loan_interest || 0, 'pos', '+'],
+          ['GoonPay transfer fees', rev.bySource7d?.goonpay_fee || 0, rev.bySourceLifetime?.goonpay_fee || 0, 'pos', '+'],
+          ['Paid to depositors (50% revenue share)', rev.depositorSharePaid7d ?? rev.depositorShare7dEst ?? 0, null, 'neg', '−'],
+          ['Kept by Reserve Pool (50% retained)', rev.retainedByReserve7d ?? ((rev.total7d || 0) * 0.5), null, 'pos', '+'],
+          ['Est. bond yield accrued (7d)', rev.estBondYield7d || 0, null, 'muted', '−'],
+          ['Operating profit (pre-tax, 7d)', rev.operatingProfit7d ?? 0, null, (rev.operatingProfit7d || 0) >= 0 ? 'pos' : 'neg', (rev.operatingProfit7d || 0) >= 0 ? '+' : '−'],
+          ['1% wealth tax on Reserve Pool capital (7d)', rev.wealthTaxReserveAbsorbed7d || 0, null, 'neg', '−'],
         ];
         revBody.innerHTML = rows.map((r) => (
           '<tr>' +
             '<td>' + esc(r[0]) + '</td>' +
-            '<td class="num pos">+' + fmtNum(r[1]) + '</td>' +
-            '<td class="num">' + fmtNum(r[2]) + '</td>' +
+            '<td class="num ' + r[3] + '">' + r[4] + fmtNum(Math.abs(r[1])) + '</td>' +
+            '<td class="num">' + (r[2] === null ? '—' : fmtNum(r[2])) + '</td>' +
           '</tr>'
         )).join('');
       }
@@ -794,7 +799,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
           showInlineStatus(
             'acctXcFeedback',
             nextEnabled
-              ? 'Cross-Collateral enabled. LTV adjusts with the Fed regime; pledged deposits earn 0% savings yield while locked.'
+              ? "Cross-Collateral enabled. LTV adjusts with the Fed regime; pledged deposits don't receive the depositor revenue share while locked."
               : 'Cross-Collateral disabled.',
             'ok',
           );

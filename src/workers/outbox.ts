@@ -11,8 +11,17 @@ import type { AuthCrypto } from '../web/auth.js';
 import type { PollerHandle, WorkerStatus } from './deposits.js';
 
 export function extractClodEntryId(entryField: unknown): string {
-  if (typeof entryField === 'object' && entryField !== null && 'id' in entryField) {
-    return String((entryField as { id: unknown }).id);
+  if (typeof entryField === 'object' && entryField !== null) {
+    const obj = entryField as { id?: unknown; entry?: unknown };
+    if (obj.id !== undefined && obj.id !== null) {
+      return String(obj.id);
+    }
+    if (obj.entry !== undefined && obj.entry !== null) {
+      return extractClodEntryId(obj.entry);
+    }
+  }
+  if (entryField === undefined || entryField === null || entryField === '') {
+    throw new Error('Clod transfer response missing entry id');
   }
   return String(entryField);
 }
@@ -37,7 +46,9 @@ export async function syncVaultSnapshotOnce(deps: {
 }): Promise<PersistedVaultSnapshot> {
   const { db, clod, config, accountUsername = null, now = new Date() } = deps;
   const wallets = await clod.getWallets();
-  const entries = await clod.getEntries().catch(() => null);
+  const entries = await clod
+    .getEntries({ limit: 2000, sinceMs: now.getTime() - 8 * 86_400_000, maxPages: 4 })
+    .catch(() => null);
 
   const ownersToSave: Array<{
     clodOwner: string;
@@ -50,9 +61,10 @@ export async function syncVaultSnapshotOnce(deps: {
     if (w.owner && w.name.toLowerCase() === 'wallet' && typeof w.balance === 'number') {
       personalWalletBal.set(w.owner, w.balance);
     }
-    if (w.owner && w.display) {
+    const label = w.username ?? w.display;
+    if (w.owner && label) {
       if (w.name.toLowerCase() === 'wallet' || !primaryDisplay.has(w.owner)) {
-        primaryDisplay.set(w.owner, w.display);
+        primaryDisplay.set(w.owner, label);
       }
     }
   }
@@ -72,14 +84,14 @@ export async function syncVaultSnapshotOnce(deps: {
     wallets.find(
       (w) =>
         (w.owner.toLowerCase() === ownerLower && w.name.toLowerCase() === nameLower) ||
-        (typeof w.display === 'string' && w.display.toLowerCase() === displayTarget),
+        (typeof (w.username ?? w.display) === 'string' && (w.username ?? w.display)!.toLowerCase() === displayTarget),
     ) ?? null;
 
   const resolvedUser = accountUsername ?? primaryDisplay.get(config.bankClodOwner) ?? null;
   const snapshot: PersistedVaultSnapshot = {
     vaultBalance: bankWallet ? bankWallet.balance : null,
     walletFound: Boolean(bankWallet),
-    walletDisplay: `${config.bankWalletName}@${resolvedUser ?? bankWallet?.display ?? config.bankClodOwner}`,
+    walletDisplay: `${config.bankWalletName}@${resolvedUser ?? bankWallet?.username ?? bankWallet?.display ?? config.bankClodOwner}`,
     accountUsername: resolvedUser,
     syncedAt: now.toISOString(),
   };
@@ -253,7 +265,7 @@ export async function drainActionQueueOnce(deps: {
           amount: action.amount,
           memo: `Withdraw ${tagMarker}`,
         });
-        const entryId = extractClodEntryId(transfer.entry);
+        const entryId = extractClodEntryId(transfer);
         if (action.withdrawalRequestId) {
           db.markWithdrawalCompleted(action.withdrawalRequestId, entryId);
         }
@@ -286,7 +298,7 @@ export async function drainActionQueueOnce(deps: {
           amount: action.amount,
           memo: `${action.actionType === 'repay' ? 'Repay' : 'Deposit'} ${tagMarker}`,
         });
-        const entryId = extractClodEntryId(transfer.entry);
+        const entryId = extractClodEntryId(transfer);
         db.ingestIncomingTransfer({
           clodOwner: action.clodOwner,
           clodEntryId: entryId,

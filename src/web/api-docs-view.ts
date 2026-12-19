@@ -32,17 +32,17 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
           </div>
           <div class="doc-cols" style="margin-bottom:14px;">
             <div class="doc-pane">
-              <h4>Per-User Bearer Token</h4>
+              <h4>Per-User Bearer Token (Clod Connect)</h4>
               <ul>
-                <li>Every authenticated <span class="mono">/api/v1/*</span> route requires <span class="mono">Authorization: Bearer &lt;clod_token&gt;</span> (from <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a>).</li>
-                <li>GoonBank verifies tokens against Clod <span class="mono">/me</span> (60s SHA-256 hash cache; raw tokens are never logged or stored).</li>
+                <li>Every authenticated <span class="mono">/api/v1/*</span> route requires <span class="mono">Authorization: Bearer &lt;clod_token&gt;</span> (issued via <a class="doc-link" href="https://clod.boratto.ca/connect" target="_blank" rel="noopener noreferrer">Clod Connect</a> or <a class="doc-link" href="https://clod.boratto.ca/profile" target="_blank" rel="noopener noreferrer">clod.boratto.ca/profile</a>).</li>
+                <li>GoonBank verifies tokens against Clod <span class="mono">GET /api/ledger/accounts</span> (checking <span class="mono">you.id</span>; 60s SHA-256 hash cache; raw tokens are never logged).</li>
                 <li><strong>Zero impersonation:</strong> all actions derive the caller strictly from the verified token owner. Any <span class="mono">discordId</span> or <span class="mono">owner</span> field in bodies/queries is ignored.</li>
               </ul>
             </div>
             <div class="doc-pane">
-              <h4>Discord /apps Bridge (v13 Standard)</h4>
+              <h4>Discord /apps Bridge</h4>
               <ul>
-                <li>The Clod bot&rsquo;s <span class="mono">/apps</span> bridge invokes <span class="mono">POST /api/v1/discord</span> with the caller&rsquo;s <span class="mono">Authorization: Bearer &lt;clod_token&gt;</span> header and returns <span class="mono">{ content, ephemeral, buttons }</span>.</li>
+                <li>The Clod bot&rsquo;s <span class="mono">/apps</span> bridge invokes <span class="mono">POST /api/v1/discord</span> with the caller&rsquo;s per-site <span class="mono">Authorization: Bearer</span> token (returns <span class="mono">401</span> if unconnected so Clod prompts them with a Connect link) and receives <span class="mono">{ content, ephemeral, buttons }</span>.</li>
                 <li>Optional defense-in-depth header: send <span class="mono">X-Discord-User-Id: &lt;interaction.user.id&gt;</span>. If it does not match the token owner, GoonBank returns <span class="mono">403</span>.</li>
                 <li>CORS is enabled on <span class="mono">/api/v1/*</span>; <span class="mono">POST</span>/<span class="mono">DELETE</span> routes do not require browser cookies or CSRF headers. Direct Bearer calls work identically against every REST endpoint below.</li>
               </ul>
@@ -88,7 +88,7 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
           <div class="section-head" style="margin-bottom:10px;">
             <div>
               <h2 class="section-title">Clod <span class="mono" style="font-size:16px;">/apps</span> Registration Schema</h2>
-              <p class="muted" style="font-size:12.5px;margin-top:2px;">Register structured slash subcommands with <span class="mono">PUT https://clod.boratto.ca/apps/commands/goonbank</span>.</p>
+              <p class="muted" style="font-size:12.5px;margin-top:2px;">Register structured slash subcommands with <span class="mono">POST https://clod.boratto.ca/api/apps</span>.</p>
             </div>
             <button type="button" class="btn ghost" data-copy-target="gbDiscordSchemaPre">Copy JSON</button>
           </div>
@@ -365,7 +365,7 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
             <span class="api-path">/api/v1/cross-collateral</span>
             <span class="api-auth-label">Bearer Clod Token</span>
           </div>
-          <p class="muted" style="font-size:13px;"><span class="mono">GET</span> returns opt-in status, max pledgeable, regime-adjusted LTV limit, pledged amount, and total seized. <span class="mono">POST</span> toggles opt-in via <span class="mono">{ "enabled": true | false }</span> (disabling requires 0 pledged). Pledged deposits earn 0% savings yield while locked.</p>
+          <p class="muted" style="font-size:13px;"><span class="mono">GET</span> returns opt-in status, max pledgeable, regime-adjusted LTV limit, pledged amount, and total seized. <span class="mono">POST</span> toggles opt-in via <span class="mono">{ "enabled": true | false }</span> (disabling requires 0 pledged). Pledged deposits don&rsquo;t receive the depositor revenue share while locked.</p>
         </section>
 
         <section class="card api-doc-card" data-api-cat="other">

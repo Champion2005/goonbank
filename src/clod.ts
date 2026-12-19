@@ -1,12 +1,14 @@
 export interface ClodWalletRef {
   owner: string;
   name: string;
+  username?: string | null;
   display?: string;
 }
 
 export interface ClodWallet {
   name: string;
   owner: string;
+  username?: string | null;
   display?: string;
   balance: number;
 }
@@ -36,9 +38,23 @@ export interface ClodMe {
 }
 
 export interface ClodTransferResponse {
-  entry: ClodEntry | string | number;
+  id?: string | number;
+  entry?: ClodEntry | string | number;
   from_balance: number;
   to_balance: number;
+}
+
+export interface ClodEntriesOptions {
+  limit?: number;
+  before?: string | number;
+  sinceMs?: number;
+  maxPages?: number;
+}
+
+export interface ClodConnectTokenResponse {
+  token: string;
+  id: string;
+  username: string;
 }
 
 export interface ClodCancelResponse {
@@ -113,15 +129,117 @@ export function normalizeWalletRef(ref: ClodWalletRef | string): ClodWalletRef {
   return {
     owner: ref.owner,
     name: ref.name,
-    display: ref.display,
+    username: ref.username ?? undefined,
+    display: ref.display ?? ref.username ?? undefined,
   };
+}
+
+function parseTransferTsMs(ts: string | number | undefined): number {
+  if (typeof ts === 'number') return ts < 1e12 ? ts * 1000 : ts;
+  if (typeof ts === 'string') {
+    const num = Number(ts);
+    if (Number.isFinite(num)) return num < 1e12 ? num * 1000 : num;
+    const parsed = Date.parse(ts);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+function extractRawTransferId(raw: { id?: unknown; entry?: unknown }): string | number | undefined {
+  if (raw.id !== undefined && raw.id !== null) {
+    return typeof raw.id === 'number' || typeof raw.id === 'string' ? raw.id : String(raw.id);
+  }
+  if (raw.entry !== undefined && raw.entry !== null) {
+    if (typeof raw.entry === 'object' && 'id' in raw.entry) {
+      const nested = (raw.entry as { id?: unknown }).id;
+      if (nested !== undefined && nested !== null) {
+        return typeof nested === 'number' || typeof nested === 'string' ? nested : String(nested);
+      }
+    }
+    return typeof raw.entry === 'number' || typeof raw.entry === 'string'
+      ? raw.entry
+      : String(raw.entry);
+  }
+  return undefined;
+}
+
+function normalizeTransferResponse(raw: {
+  id?: string | number;
+  entry?: ClodEntry | string | number;
+  from_balance: number;
+  to_balance: number;
+}): ClodTransferResponse {
+  const id = extractRawTransferId(raw);
+  return {
+    id,
+    entry: raw.entry ?? id,
+    from_balance: raw.from_balance,
+    to_balance: raw.to_balance,
+  };
+}
+
+export async function exchangeClodConnectCode(
+  baseUrl: string,
+  code: string,
+  timeoutMs = 10_000,
+): Promise<ClodConnectTokenResponse> {
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const endpoint = '/api/connect/token';
+  let response: Response;
+  try {
+    response = await fetch(`${cleanBase}${endpoint}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ code }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (error) {
+    const err = error as Error & { name?: string };
+    const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+    throw new ClodApiError(
+      `Clod API POST ${endpoint} failed: ${err?.message ?? String(error)}`,
+      { status: 0, endpoint, isNetworkError: true, isTimeout },
+    );
+  }
+  const rawText = await response.text();
+  let parsed: Record<string, unknown> | null = null;
+  if (rawText) {
+    try {
+      parsed = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      parsed = null;
+    }
+  }
+  if (!response.ok) {
+    const msg = parsed && 'error' in parsed ? String(parsed.error) : rawText.slice(0, 220) || response.statusText;
+    throw new ClodApiError(`Clod API POST ${endpoint} returned ${response.status}: ${msg}`, {
+      status: response.status,
+      endpoint,
+    });
+  }
+  const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
+  const id = parsed?.id !== undefined && parsed?.id !== null ? String(parsed.id).trim() : '';
+  const username =
+    typeof parsed?.username === 'string' && parsed.username.trim()
+      ? parsed.username.trim()
+      : id;
+  if (!token || !id) {
+    throw new ClodApiError('Clod API /api/connect/token returned incomplete credentials', {
+      status: 502,
+      endpoint,
+    });
+  }
+  return { token, id, username };
 }
 
 export interface ClodClientLike {
   getMe(): Promise<ClodMe>;
   getWallets(): Promise<ClodWallet[]>;
   getBankWallet(owner: string, walletName: string): Promise<ClodWallet | null>;
-  getEntries(): Promise<ClodEntry[]>;
+  getEntries(opts?: ClodEntriesOptions): Promise<ClodEntry[]>;
   getRequests(): Promise<ClodRequest[]>;
   payRequest(id: string | number): Promise<ClodTransferResponse>;
   cancelRequest(id: string | number): Promise<ClodCancelResponse>;
@@ -244,7 +362,11 @@ export class ClodClient implements ClodClientLike {
     }
   }
 
-  private async request<T>(method: 'GET' | 'POST', endpoint: string, body?: unknown): Promise<T> {
+  private async request<T>(
+    method: 'GET' | 'POST' | 'DELETE',
+    endpoint: string,
+    body?: unknown,
+  ): Promise<T> {
     const nowMs = Date.now();
     if (this.circuitState === 'open') {
       if (this.nextProbeAtMs !== null && nowMs < this.nextProbeAtMs) {
@@ -316,13 +438,46 @@ export class ClodClient implements ClodClientLike {
     return parsed as T;
   }
 
+  private async fetchAccountsResponse(): Promise<{
+    accounts?: ClodWallet[];
+    wallets?: ClodWallet[];
+    you?: { id?: string | number; username?: string | null; avatar?: string | null } | null;
+  }> {
+    return this.request('GET', '/api/ledger/accounts');
+  }
+
   public async getMe(): Promise<ClodMe> {
-    return this.request<ClodMe>('GET', '/me');
+    const data = await this.fetchAccountsResponse();
+    const you = data?.you;
+    const id = you?.id !== undefined && you?.id !== null ? String(you.id).trim() : '';
+    if (!id) {
+      throw new ClodApiError('Invalid or expired Clod API token', {
+        status: 401,
+        endpoint: '/api/ledger/accounts',
+      });
+    }
+    return {
+      id,
+      username:
+        typeof you?.username === 'string' && you.username.trim() ? you.username.trim() : id,
+      avatar: typeof you?.avatar === 'string' && you.avatar.trim() ? you.avatar.trim() : null,
+    };
   }
 
   public async getWallets(): Promise<ClodWallet[]> {
-    const data = await this.request<{ wallets: ClodWallet[] }>('GET', '/wallets');
-    return Array.isArray(data?.wallets) ? data.wallets : [];
+    const data = await this.fetchAccountsResponse();
+    const list = Array.isArray(data?.accounts)
+      ? data.accounts
+      : Array.isArray(data?.wallets)
+        ? data.wallets
+        : [];
+    return list.map((a) => ({
+      name: a.name,
+      owner: a.owner,
+      username: a.username ?? null,
+      display: a.username ?? a.display ?? undefined,
+      balance: Number(a.balance),
+    }));
   }
 
   public async getBankWallet(owner: string, walletName: string): Promise<ClodWallet | null> {
@@ -334,27 +489,91 @@ export class ClodClient implements ClodClientLike {
       wallets.find(
         (w) =>
           (w.owner.toLowerCase() === ownerLower && w.name.toLowerCase() === nameLower) ||
-          (typeof w.display === 'string' && w.display.toLowerCase() === displayTarget),
+          (typeof w.display === 'string' && w.display.toLowerCase() === displayTarget) ||
+          (typeof w.username === 'string' && w.username.toLowerCase() === ownerLower && w.name.toLowerCase() === nameLower),
       ) ?? null
     );
   }
 
-  public async getEntries(): Promise<ClodEntry[]> {
-    const data = await this.request<{ entries: ClodEntry[] }>('GET', '/entries');
-    return Array.isArray(data?.entries) ? data.entries : [];
+  public async getEntries(opts?: ClodEntriesOptions): Promise<ClodEntry[]> {
+    const limit = Math.max(1, Math.min(2000, Math.round(opts?.limit ?? (opts?.sinceMs ? 2000 : 500))));
+    const maxPages = Math.max(1, Math.min(20, Math.round(opts?.maxPages ?? (opts?.sinceMs ? 4 : 1))));
+    const sinceMs = opts?.sinceMs;
+
+    const seen = new Set<string>();
+    const collected: ClodEntry[] = [];
+    let before = opts?.before;
+
+    for (let page = 0; page < maxPages; page += 1) {
+      const qs = new URLSearchParams({ limit: String(limit) });
+      if (before !== undefined && before !== null && String(before).trim() !== '') {
+        qs.set('before', String(before));
+      }
+      const raw = await this.request<ClodEntry[] | { entries?: ClodEntry[] }>(
+        'GET',
+        `/api/ledger/transfers?${qs.toString()}`,
+      );
+      const batch = Array.isArray(raw)
+        ? raw
+        : Array.isArray(raw?.entries)
+          ? raw.entries
+          : [];
+      if (batch.length === 0) break;
+
+      let oldestEntry: ClodEntry | null = null;
+      let oldestTsMs = Number.POSITIVE_INFINITY;
+      for (const entry of batch) {
+        const key = String(entry.id);
+        if (!seen.has(key)) {
+          seen.add(key);
+          collected.push(entry);
+        }
+        const tsMs = parseTransferTsMs(entry.ts);
+        if (tsMs > 0 && tsMs < oldestTsMs) {
+          oldestTsMs = tsMs;
+          oldestEntry = entry;
+        }
+      }
+
+      if (sinceMs === undefined) break;
+      if (batch.length < limit) break;
+      if (oldestTsMs <= sinceMs) break;
+      const lastInBatch = oldestEntry ?? batch[batch.length - 1]!;
+      const nextBefore = lastInBatch.id;
+      if (nextBefore === undefined || nextBefore === null || String(nextBefore) === String(before)) {
+        break;
+      }
+      before = nextBefore;
+    }
+
+    return collected;
   }
 
   public async getRequests(): Promise<ClodRequest[]> {
-    const data = await this.request<{ requests: ClodRequest[] }>('GET', '/requests');
-    return Array.isArray(data?.requests) ? data.requests : [];
+    const raw = await this.request<ClodRequest[] | { requests?: ClodRequest[] }>(
+      'GET',
+      '/api/ledger/requests',
+    );
+    if (Array.isArray(raw)) return raw;
+    return Array.isArray(raw?.requests) ? raw.requests : [];
   }
 
   public async payRequest(id: string | number): Promise<ClodTransferResponse> {
-    return this.request<ClodTransferResponse>('POST', '/request/pay', { id });
+    const raw = await this.request<{
+      id?: string | number;
+      entry?: ClodEntry | string | number;
+      from_balance: number;
+      to_balance: number;
+    }>('POST', '/api/ledger/transfers', { request: id });
+    return normalizeTransferResponse(raw);
   }
 
   public async cancelRequest(id: string | number): Promise<ClodCancelResponse> {
-    return this.request<ClodCancelResponse>('POST', '/request/cancel', { id });
+    const raw = await this.request<{ cancelled?: boolean }>(
+      'DELETE',
+      `/api/ledger/requests/${encodeURIComponent(String(id))}`,
+    );
+    return { cancelled: Boolean(raw?.cancelled ?? true) };
   }
 
   public async send(params: {
@@ -363,6 +582,12 @@ export class ClodClient implements ClodClientLike {
     amount: number;
     memo?: string;
   }): Promise<ClodTransferResponse> {
-    return this.request<ClodTransferResponse>('POST', '/send', params);
+    const raw = await this.request<{
+      id?: string | number;
+      entry?: ClodEntry | string | number;
+      from_balance: number;
+      to_balance: number;
+    }>('POST', '/api/ledger/transfers', params);
+    return normalizeTransferResponse(raw);
   }
 }

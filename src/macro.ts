@@ -139,7 +139,7 @@ export function computeMacroSnapshot(params: ComputeMacroSnapshotParams): MacroT
     const nameLower = (w.name ?? '').trim().toLowerCase();
     const isBankWallet =
       (ownerLower === bankOwnerLower && nameLower === bankWalletLower) ||
-      (typeof w.display === 'string' && w.display.trim().toLowerCase() === bankDisplayTarget);
+      (typeof (w.username ?? w.display) === 'string' && (w.username ?? w.display)!.trim().toLowerCase() === bankDisplayTarget);
 
     if (isBankWallet) {
       rawBankVaultBalance += bal;

@@ -14,9 +14,9 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
 
         <div class="grid-3" style="margin-bottom:14px;">
           <div class="mini-stat">
-            <div class="k">Savings Rate</div>
-            <div class="v gold" id="fedCurrentRate" style="font-size:1.4rem;">1.00% / day</div>
-            <div class="muted" id="fedRealSavingsRate" style="font-size:11.5px;margin-top:4px;">After 1% wealth tax: 0.00% / day</div>
+            <div class="k">Depositor Share</div>
+            <div class="v gold" id="fedCurrentRate" style="font-size:1.4rem;">Est. 0.00% / day</div>
+            <div class="muted" id="fedRealSavingsRate" style="font-size:11.5px;margin-top:4px;">50% of today&rsquo;s revenue · capped at Policy Rate</div>
           </div>
           <div class="mini-stat">
             <div class="k">Policy Rate (Margin &amp; Loans)</div>
@@ -50,7 +50,6 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
           <div class="mini-stat">
             <div class="k">Reserve Adjustment</div>
             <div class="v" id="fedDriverCred">0 bps</div>
-            <div class="muted" id="fedSavingsMultMeta" style="font-size:11px;margin-top:3px;">Savings scale: 100%</div>
           </div>
         </div>
 
@@ -166,7 +165,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
           <div class="section-head" style="margin-bottom:6px;">
             <span class="mono muted" id="fedHistHoverInfo" style="font-size:11.5px;">Historical Daily Yields (12:00 AM EST)</span>
             <div class="fed-hist-legend">
-              <span><span style="color:#a4acb8;">●</span> Savings</span>
+              <span><span style="color:#a4acb8;">●</span> Depositor Share</span>
               <span><span style="color:#22c55e;">●</span> 1D</span>
               <span><span style="color:#38bdf8;">●</span> 3D</span>
               <span><span style="color:#f59e0b;">●</span> 7D</span>
@@ -181,7 +180,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
               <tr>
                 <th>Date (EST)</th>
                 <th class="num">Policy / d</th>
-                <th class="num">Savings / d</th>
+                <th class="num">Paid to Savers</th>
                 <th class="num">1D Bond</th>
                 <th class="num">3D Bond</th>
                 <th class="num">7D Bond</th>
@@ -622,12 +621,17 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       if (dateEl) dateEl.textContent = 'Policy Date: ' + cur.runDate + ' EST';
 
       const curRateEl = document.getElementById('fedCurrentRate');
-      if (curRateEl) curRateEl.textContent = fedFmtPct2(savingsBps) + ' / day';
+      if (curRateEl) curRateEl.textContent = 'Est. ' + fedFmtPct2(savingsBps) + ' / day';
 
       const realEl = document.getElementById('fedRealSavingsRate');
+      const ds = data.depositorShare || null;
       if (realEl) {
-        realEl.textContent = 'After 1% wealth tax: ' + (realPct >= 0 ? '+' : '−') + Math.abs(realPct).toFixed(2) + '% / day';
-        realEl.className = realPct < 0 ? 'neg' : 'muted';
+        if (ds) {
+          realEl.textContent = "50% of today's rev (¢" + fmtNum(ds.todayPool || 0) + ' pool) · ' + (ds.todayCappedByPolicy ? 'capped at Policy Rate' : 'not set by Fed');
+        } else {
+          realEl.textContent = '50% of daily bank revenue · capped at Policy Rate';
+        }
+        realEl.className = 'muted';
       }
 
       const projRateEl = document.getElementById('fedProjectedRate');
@@ -659,11 +663,6 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       setDriver('fedDriverHoard', cur.drivers?.vaultFlowHoardingAdjBps ?? cur.drivers?.hoardingAdjBps ?? 0);
       setDriver('fedDriverVel', cur.drivers?.activityMomentumAdjBps ?? cur.drivers?.velocityAdjBps ?? 0);
       setDriver('fedDriverCred', cur.drivers?.reserveScarcityAdjBps ?? cur.drivers?.creditReserveAdjBps ?? 0);
-      const multEl = document.getElementById('fedSavingsMultMeta');
-      if (multEl) {
-        const mult = typeof cur.drivers?.savingsReserveMultiplier === 'number' ? cur.drivers.savingsReserveMultiplier : 1;
-        multEl.textContent = 'Savings scale: ' + Math.round(mult * 100) + '%';
-      }
 
       const quotaEl = document.getElementById('fedBondQuotasRow');
       if (quotaEl && data.quotas) {

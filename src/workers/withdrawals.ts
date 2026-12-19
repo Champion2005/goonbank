@@ -147,7 +147,7 @@ export async function reconcilePendingWithdrawals(deps: {
       missingCounts?.delete(pending.clod_request_id);
       try {
         const payRes = await clod.payRequest(openMatch.id);
-        const entryId = extractClodEntryId(payRes.entry);
+        const entryId = extractClodEntryId(payRes);
         db.markWithdrawalCompleted(pending.clod_request_id, entryId);
         claimedEntryIds.add(entryId);
         reconciled += 1;
@@ -229,7 +229,7 @@ export async function reconcilePendingWithdrawals(deps: {
       missingCounts?.delete(`loan:${loan.clodRequestId}`);
       try {
         const payRes = await clod.payRequest(openMatch.id);
-        claimedEntryIds.add(extractClodEntryId(payRes.entry));
+        claimedEntryIds.add(extractClodEntryId(payRes));
         db.activatePendingLoan(loan.clodRequestId);
         reconciled += 1;
         logger.info(`[loans] Completed pending retry for loan #${loan.id} (${loan.clodOwner})`);
@@ -452,7 +452,7 @@ export async function pollWithdrawalsOnce(deps: {
 
     try {
       const payRes = await clod.payRequest(req.id);
-      const entryId = extractClodEntryId(payRes.entry);
+      const entryId = extractClodEntryId(payRes);
       db.markWithdrawalCompleted(reqIdStr, entryId);
       completed += 1;
       if (cachedVaultBalance !== null && cachedVaultBalance !== undefined) {

@@ -36,8 +36,8 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             </div>
             <div class="doc-step">
               <span class="doc-step-num">02</span>
-              <h3>Clod API Token (Optional)</h3>
-              <p>Save your token from <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a> in <a class="doc-link" href="/account/wallet" data-route="/account/wallet">My Account → Wallet</a> for one-click deposits, GoonPay™, wallet repayments, and seeds. Removable anytime.</p>
+              <h3>Connect Clod (Optional)</h3>
+              <p>Click <strong>Connect Clod</strong> in <a class="doc-link" href="/account/wallet" data-route="/account/wallet">My Account → Wallet</a> for one-click deposits, GoonPay™, wallet repayments, Reserve Pool staking, and <span class="mono">/goonbank</span> Discord commands. Disconnect anytime.</p>
             </div>
             <div class="doc-step">
               <span class="doc-step-num">03</span>
@@ -48,7 +48,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
           <div class="doc-details hidden">
             <div class="doc-details-head">Full Rules &amp; Edge Cases</div>
             <ul>
-              <li><strong>Strict Token Scope:</strong> Encrypted with AES-256-GCM and used only for actions you explicitly initiate: Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Seeds, and initial ownership verification (<span class="mono">GET /me</span>).</li>
+              <li><strong>Strict Token Scope:</strong> Obtained via Clod Connect, encrypted with AES-256-GCM, and used only for actions you explicitly initiate: Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Pool Staking, and ownership verification (<span class="mono">GET /api/ledger/accounts</span>).</li>
               <li><strong>GoonPay™ Routing &amp; Fee:</strong> Send from Clod Wallet or unlocked GoonBank Deposits, and deliver to Clod Wallet or existing GoonBank Deposits (flat <span class="mono">100,000 CC</span> fee retained in GoonBank&rsquo;s Reserve Pool; <strong>waived to ¢0</strong> on GoonBank-to-GoonBank transfers and on wallet-to-deposit transfers when you hold &gt;10,000,000 CC in GoonBank deposits; <strong>always charged</strong> on deliveries to a Clod wallet regardless of deposits).</li>
               <li><strong>GoonWorth™ Formula:</strong> <span class="mono">Clod Wallet + GoonBank Deposits + Bonds (MTM) + ClodStreet (excl. XC margin) − Active Loans</span>.</li>
               <li><strong>No Token Required:</strong> Withdrawals, borrowing, bond buys/redemptions, GoonWorth™, deposit-funded GoonPay™ transfers, and deposit loan repayments never require a stored Clod token.</li>
@@ -274,7 +274,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <div class="doc-pane">
               <h4>ClodStreet Margin &amp; Cross-Collateral</h4>
               <ul>
-                <li><strong>Opt-In Cross-Collateral (60%–85% regime LTV):</strong> Off by default. LTV adjusts for new opens (85% Dovish / 80% Neutral / 65% Hawkish / 60% Crunch). Pledged deposits earn <strong>0% savings yield</strong> while locked, and <strong>50%</strong> of XC-backed ClodStreet fees &amp; margin interest flow into GoonBank&rsquo;s Reserve Pool.</li>
+                <li><strong>Opt-In Cross-Collateral (60%–85% regime LTV):</strong> Off by default. LTV adjusts for new opens (85% Dovish / 80% Neutral / 65% Hawkish / 60% Crunch). Pledged deposits don&rsquo;t receive the depositor revenue share while locked, and <strong>50%</strong> of XC-backed ClodStreet fees &amp; margin interest flow into GoonBank&rsquo;s Reserve Pool.</li>
                 <li><strong>Margin &amp; Fees:</strong> Floating daily (<span class="mono">Fed + 1.00% / 0.60% / 0.25%</span> for Standard 2× / Prime 3× / Apex 5×), <span class="mono">0.50%</span> commission per side, 0% trade tax.</li>
               </ul>
             </div>

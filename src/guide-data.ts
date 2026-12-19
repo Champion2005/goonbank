@@ -120,17 +120,17 @@ export function buildGoonBankGuidePayload(params: {
   const allSections: GuideSection[] = [
     {
       id: 'quickstart',
-      title: 'Quick Start & Clod Token',
+      title: 'Quick Start & Clod Connect',
       summary:
-        'Sign in with Doom Core Discord, optionally save your Clod API token for one-click wallet actions, and manage everything in My Account.',
+        'Sign in with Doom Core Discord, optionally connect your Clod account via Clod Connect for one-click wallet actions and Discord commands, and manage everything in My Account.',
       facts: [
         { label: 'Vault Account', value: vaultDisplay },
         { label: 'Access', value: 'Doom Core Discord sign-in' },
-        { label: 'Token Storage', value: 'Optional, AES-256-GCM encrypted, removable anytime' },
+        { label: 'Clod Connect', value: 'Optional, one-click OAuth-style per-site connection, removable anytime' },
       ],
       rules: [
-        'Sign in with Discord (Doom Core server membership required) to manage Wallet, GoonWorth™, GoonPay™, Loans, Bonds, Cross-Collateral, Seeds, and Activity in My Account.',
-        'Saving your Clod API token in My Account -> Wallet is optional and strictly scoped to user-initiated Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Seeds, and initial ownership verification (GET /me).',
+        'Sign in with Discord (Doom Core server membership required) to manage Wallet, GoonWorth™, GoonPay™, Loans, Bonds, Cross-Collateral, Reserve Pool, and Activity in My Account.',
+        'Connecting your Clod account in My Account -> Wallet is optional and strictly scoped to user-initiated Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Pool Staking, /goonbank Discord commands, and ownership verification (GET /api/ledger/accounts).',
         'GoonPay™ lets users send ClodCoins from wallet@<you> or unlocked GoonBank deposits to another user’s Clod wallet or existing GoonBank deposits with favourites and one-click send (flat 100,000 CC fee retained in GoonBank’s Reserve Pool; waived to 0 on GoonBank-to-GoonBank transfers and on wallet-to-deposit transfers when you hold >10,000,000 CC in GoonBank deposits; always charged on deliveries to a Clod wallet regardless of deposits).',
         'GoonWorth™ tracks your live net worth across Clod Wallet, GoonBank Deposits, GoonBank Bonds (MTM), and ClodStreet equity (excluding cross-collateral to avoid double-counting) minus active GoonBank Loans.',
       ],
@@ -142,22 +142,19 @@ export function buildGoonBankGuidePayload(params: {
     },
     {
       id: 'savings',
-      title: 'Savings: Deposits, Withdrawals & Wealth Tax',
+      title: 'Savings: Revenue Share, Withdrawals & Wealth Tax',
       summary:
-        '100% liquid vault-backed deposits earn nightly savings interest paid directly to wallet@<user> after 24h, cutting Clod’s daily wealth tax in half (1% in GoonBank vs. 2% in personal wallets above ¢1,000,000 combined).',
+        '100% liquid vault-backed deposits split 50% of each day’s bank revenue (capped at Policy Rate) paid directly to wallet@<user> after 24h, cutting Clod’s daily wealth tax in half (1% in GoonBank vs. 2% in personal wallets above ¢1,000,000 combined).',
       facts: [
-        { label: 'Nightly Interest Payout', value: '12:00 AM ET directly to wallet@<user> (on-ledger)' },
-        { label: 'Interest Lockup', value: '24 hours (eligibility only; never blocks withdrawal)' },
-        {
-          label: 'Current Savings Rate',
-          value: `${fedPct.toFixed(2)}% / day (range ${(FED_MIN_BASE_RATE_BPS / 100).toFixed(2)}%–${(FED_MAX_BASE_RATE_BPS / 100).toFixed(2)}%)`,
-        },
+        { label: 'Nightly Payout', value: '12:00 AM ET directly to wallet@<user> (on-ledger)' },
+        { label: 'Revenue Share Pool', value: '50% of previous ET day bank revenue (capped at Policy Rate)' },
+        { label: 'Eligibility Lockup', value: '24 hours (eligibility only; never blocks withdrawal; excludes XC pledges)' },
         { label: 'Liquidity Backing', value: '100% of deposits & active bonds held liquid in vault' },
         { label: 'Wealth Tax Pass-Through', value: '1% in GoonBank vs. 2% in personal wallets above ¢1,000,000 combined (¢0 under ¢1M)' },
       ],
       rules: [
-        `Deposit via My Account -> Wallet or direct Clod transfer to ${vaultDisplay}. Deposits held 24h+ earn today's Federal Reserve daily rate nightly at 12:00 AM ET.`,
-        'Nightly savings interest is paid directly on-ledger to wallet@<user> (never internal compounding IOUs), including interest earned on Cross-Collateral pledged deposits.',
+        `Deposit via My Account -> Wallet or direct Clod transfer to ${vaultDisplay}. Eligible deposits (held 24h+, not pledged as ClodStreet Cross-Collateral) split 50% of the previous ET day's bank revenue nightly at 12:00 AM ET, capped at the Federal Reserve Policy Rate (${fedPct.toFixed(2)}%/d).`,
+        'Nightly revenue-share payouts are sent directly on-ledger to wallet@<user> (never internal compounding IOUs). Deposits pledged as ClodStreet Cross-Collateral do not receive the depositor revenue share while locked.',
         '100% of user deposits and active bond obligations stay backed by liquid vault coins (loans only draw from free vault reserves above liabilities), so unlocked withdrawals settle directly on-ledger without vault-short queues (72h max SLA).',
         'Clod’s daily wealth tax is 2% on personal wallets above ¢1,000,000, compared to only 1% on the GoonBank vault. When Clod collects its daily 1% vault wealth tax, GoonBank passes 1% strictly onto depositors whose combined balance (wallet@user + GoonBank deposits + active bonds) exceeds ¢1,000,000. Users under ¢1M combined pay ¢0.',
       ],
@@ -268,7 +265,7 @@ export function buildGoonBankGuidePayload(params: {
       id: 'integrations',
       title: 'ClodStreet Cross-Collateral & Read-Only APIs',
       summary:
-        'Opt-in Cross-Collateral (60%–85% regime LTV) for ClodStreet margin (0% savings yield while pledged; 50% XC fee share to GoonBank Reserve Pool) plus public read-only JSON APIs.',
+        'Opt-in Cross-Collateral (60%–85% regime LTV) for ClodStreet margin (no depositor revenue share while pledged; 50% XC fee share to GoonBank Reserve Pool) plus public read-only JSON APIs.',
       facts: [
         { label: 'Cross-Collateral LTV', value: '80% of unlocked GoonBank deposits (opt-in only)' },
         { label: 'ClodStreet Margin Rates', value: 'Standard Fed+1.00% (2x) · Prime Fed+0.60% (3x) · Apex Fed+0.25% (5x)' },

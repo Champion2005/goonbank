@@ -139,7 +139,7 @@ export const RESEARCH_PAGE_HTML = `    <!-- PAGE 3: RESEARCH -->
             </div>
           </div>
           <p class="research-footnote">
-            All macro signals are derived strictly from public Clod Ledger <code>/entries</code> &amp; <code>/wallets</code> telemetry alongside GoonBank reserve state. Indicators are observational only; borrowing rates remain fixed by each borrower&rsquo;s GoonScore tier.
+            All macro signals are derived strictly from public Clod Ledger <code>/api/ledger/transfers</code> &amp; <code>/api/ledger/accounts</code> telemetry alongside GoonBank reserve state. Indicators are observational only; borrowing rates remain fixed by each borrower&rsquo;s GoonScore tier.
           </p>
         </section>
       </div>

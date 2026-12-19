@@ -128,7 +128,7 @@ export async function settleMaturedBondsOnLedger(deps: {
               amount: fromUnits(preview.walletSendUnits),
               memo,
             });
-            entryId = extractClodEntryId(transfer.entry);
+            entryId = extractClodEntryId(transfer);
           } catch (error) {
             logger.warn(
               `[bonds] Deferred on-ledger maturity payout for Bond #${bond.id} (${bond.clodOwner}, amount=${fromUnits(preview.walletSendUnits)}): ${error instanceof Error ? error.message : String(error)}`,
@@ -253,13 +253,15 @@ export async function runDailyInterestOnce(deps: {
   // 3. Publish today's GoonBank Federal Reserve daily policy rate & bond curve.
   const fedDecision = db.ensureFedDecisionForDate({ runDate, now });
 
-  // Offline / unit-test path (no live Clod client): retain legacy internal deposit credit behavior.
+  // Offline / unit-test path (no live Clod client): distribute 50% of previous ET day's bank revenue capped at Policy Rate.
   if (!clod) {
-    const execution = db.executeDailyInterest(runDate, now, fedDecision.savingsDailyRateBps);
+    const execution = db.executeDailyRevenueShare(runDate, now, {
+      policyRateBps: fedDecision.policyDailyRateBps,
+    });
     const liabilities = db.getTotalLiabilities(now).total;
 
     if (!execution.executed) {
-      logger.info(`[interest] Savings interest run for ${runDate} already executed — skipping.`);
+      logger.info(`[interest] Depositor revenue share for ${runDate} already executed — skipping.`);
       return {
         executed: false,
         runDate,
@@ -277,7 +279,7 @@ export async function runDailyInterestOnce(deps: {
     }
 
     logger.info(
-      `[interest] Executed offline ${runDate} @ ${(execution.rateBps / 100).toFixed(2)}%/day (GoonBank Federal Reserve ${fedDecision.stance}): credited ${execution.totalPaid} savings interest across ${execution.accountsPaid} account(s). Total liabilities: ${liabilities}.`,
+      `[interest] Executed offline revenue share ${runDate} (${execution.prevEtDate} rev=${execution.prevDayRevenue}, pool=${execution.poolAmount}, eff=${(execution.rateBps / 100).toFixed(2)}%/d${execution.cappedByPolicy ? ' capped' : ''}): credited ${execution.totalPaid} across ${execution.accountsPaid} account(s). Total liabilities: ${liabilities}.`,
     );
 
     return {
@@ -296,17 +298,43 @@ export async function runDailyInterestOnce(deps: {
     };
   }
 
-  // Live Clod path: pay nightly savings interest DIRECTLY on-ledger to `wallet@<owner>`
-  // without creating any internal SQLite deposit IOUs, verifying vault liquidity first!
-  const plan = db.computeDailyInterestPayouts(runDate, now, fedDecision.savingsDailyRateBps);
+  // Live Clod path: pay nightly depositor revenue share (50% of previous ET day's bank revenue,
+  // capped at Policy Rate) DIRECTLY on-ledger to `wallet@<owner>`, verifying vault liquidity first!
+  const plan = db.computeDailyRevenueSharePayouts(runDate, now, {
+    policyRateBps: fedDecision.policyDailyRateBps,
+  });
   const liabilitiesSnap = db.getTotalLiabilities(now);
 
   if (plan.alreadyExecuted) {
-    logger.info(`[interest] Savings interest run for ${runDate} already executed — skipping.`);
+    logger.info(`[interest] Depositor revenue share for ${runDate} already executed — skipping.`);
     return {
       executed: false,
       runDate,
       rateBps: plan.rateBps,
+      totalPaid: 0,
+      accountsPaid: 0,
+      skippedUnbacked: 0,
+      failedPayouts: 0,
+      loansDefaulted: loanTick.loansDefaulted,
+      loansAccrued: loanTick.loansAccrued,
+      loanInterestAdded: loanTick.loanInterestAdded,
+      bondsMatured,
+      underfundedWarning: false,
+      totalLiabilities: liabilitiesSnap.total,
+      liveVaultBalance: null,
+    };
+  }
+
+  // Zero-revenue day (or zero eligible deposits): finalize run immediately so it doesn't re-trigger.
+  if (plan.payouts.length === 0) {
+    db.finalizeInterestRun({ runDate, totalPaid: 0, rateBps: 0, now });
+    logger.info(
+      `[interest] Finalized ${runDate} depositor revenue share with 0 payout (${plan.prevEtDate} rev=${plan.prevDayRevenue}, pool=${plan.poolAmount}).`,
+    );
+    return {
+      executed: true,
+      runDate,
+      rateBps: 0,
       totalPaid: 0,
       accountsPaid: 0,
       skippedUnbacked: 0,
@@ -457,7 +485,7 @@ export async function runDailyInterestOnce(deps: {
         amount: effectivePayoutAmount,
         memo,
       });
-      const entryId = extractClodEntryId(transfer.entry);
+      const entryId = extractClodEntryId(transfer);
       liveVaultUnits -= payoutUnits;
       remainingSurplusUnits -= payoutUnits;
       liveVaultBalance = fromUnits(liveVaultUnits);
