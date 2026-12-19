@@ -4118,8 +4118,125 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.equal(docsRes.status, 200);
         const html = await docsRes.text();
         assert.ok(html.includes('id="page-api-docs"'));
+        assert.ok(html.includes('PUT https://clod.boratto.ca/apps/commands/goonbank'));
+        assert.ok(html.includes('POST /api/v1/discord'));
+        assert.ok(html.includes('id="gbDiscordSchemaPre"'));
         const guideSlice = html.slice(html.indexOf('id="page-guide"'), html.indexOf('id="page-api-docs"'));
         assert.ok(guideSlice.includes('href="/api-docs"'));
+
+        // 12. POST /api/v1/discord auth guards, anti-spoofing, and all 16 subcommands + buttons
+        assert.equal(
+          (await fetch(`${base}/api/v1/discord`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status,
+          401,
+        );
+        assert.equal(
+          (
+            await fetch(`${base}/api/v1/discord`, {
+              method: 'POST',
+              headers: { Authorization: 'Bearer nope', 'Content-Type': 'application/json' },
+              body: '{}',
+            })
+          ).status,
+          401,
+        );
+        assert.equal(
+          (
+            await fetch(`${base}/api/v1/discord`, {
+              method: 'POST',
+              headers: { Authorization: 'Bearer tok-alice', 'X-Discord-User-Id': 'bob', 'Content-Type': 'application/json' },
+              body: '{}',
+            })
+          ).status,
+          403,
+        );
+
+        const callDiscord = async (
+          body: Record<string, unknown>,
+          headers: Record<string, string> = aliceHeaders,
+        ) => {
+          const r = await fetch(`${base}/api/v1/discord`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+          });
+          assert.equal(r.status, 200);
+          return (await r.json()) as {
+            content: string;
+            ephemeral: boolean;
+            buttons?: Array<{ id: string; label: string; style?: string }>;
+          };
+        };
+
+        const helpReply = await callDiscord({ user_id: 'bob', options: { args: 'help' } });
+        assert.equal(helpReply.ephemeral, true);
+        assert.ok(helpReply.content.includes('GoonBank Commands'));
+
+        const ratesReply = await callDiscord({ options: { _sub: 'rates' } });
+        assert.equal(ratesReply.ephemeral, false);
+        assert.ok(ratesReply.content.includes('GoonBank Live Rates'));
+
+        const depReply = await callDiscord({ user_id: 'bob', options: { _sub: 'deposit', amount: 20_000 } });
+        assert.ok(depReply.content.includes('Deposited'), depReply.content);
+        assert.ok(depReply.content.includes('20,000'), depReply.content);
+
+        const balReply = await callDiscord({ user_id: 'bob', options: { _sub: 'balance' } });
+        assert.ok(balReply.content.includes('Alice'), balReply.content);
+        assert.ok(!balReply.content.includes('Bob'), balReply.content);
+        assert.ok(balReply.buttons?.some((b) => b.id === 'refresh:balance'));
+
+        const wdrReply = await callDiscord({ options: { _sub: 'withdraw', amount: 1_000 } });
+        assert.ok(wdrReply.content.includes('Withdrew'), wdrReply.content);
+
+        const bondBuyReply = await callDiscord({ options: { _sub: 'bond-buy', term: 7, amount: 5_000 } });
+        assert.ok(bondBuyReply.content.includes('7d Bond #'), bondBuyReply.content);
+        const bondsReply = await callDiscord({ options: { _sub: 'bonds' } });
+        assert.ok(bondsReply.content.includes('Active Bonds'), bondsReply.content);
+        const sellBtn = bondsReply.buttons?.find((b) => b.id.startsWith('bond-sell:'));
+        assert.ok(sellBtn, 'expected bond-sell button');
+        const sellReply = await callDiscord({ type: 'button', id: sellBtn.id });
+        assert.ok(sellReply.content.includes('Redeemed Bond'), sellReply.content);
+
+        const borrowReply = await callDiscord({ options: { _sub: 'borrow', amount: 2_000 } });
+        assert.ok(borrowReply.content.includes('Disbursed Loan'), borrowReply.content);
+        const repayReply = await callDiscord({
+          options: { _sub: 'repay', source: 'deposits', full: true },
+        });
+        assert.ok(repayReply.content.includes('Repaid'), repayReply.content);
+        assert.ok(repayReply.content.includes('deposits'), repayReply.content);
+
+        const gpReply = await callDiscord({
+          options: {
+            _sub: 'goonpay',
+            recipient: '<@bob>',
+            amount: 500,
+            from: 'deposit',
+            to: 'wallet',
+            note: 'discord',
+          },
+        });
+        assert.ok(gpReply.content.includes('Sent'), gpReply.content);
+        assert.ok(gpReply.content.includes('deposit → wallet'), gpReply.content);
+
+        const nwReply = await callDiscord({ options: { _sub: 'networth', range: '7d' } });
+        assert.ok(nwReply.content.includes('GoonWorth'), nwReply.content);
+
+        const xcOnReply = await callDiscord({ options: { _sub: 'xc', mode: 'on' } });
+        assert.ok(xcOnReply.content.toLowerCase().includes('enabled'), xcOnReply.content);
+        const xcOffReply = await callDiscord({ options: { _sub: 'xc', mode: 'off' } });
+        assert.ok(xcOffReply.content.toLowerCase().includes('disabled'), xcOffReply.content);
+
+        const seedReply = await callDiscord({ options: { _sub: 'seed', amount: 1_000 } });
+        assert.ok(seedReply.content.includes('Seeded'), seedReply.content);
+
+        const actReply = await callDiscord({ options: { _sub: 'activity', type: 'all', page: 1 } });
+        assert.ok(actReply.content.includes('Recent Activity'), actReply.content);
+
+        const nonAdminHealth = await callDiscord({ options: { _sub: 'health' } });
+        assert.equal(nonAdminHealth.content, 'Admin access required.');
+
+        const adminHealth = await callDiscord({ options: { _sub: 'health' } }, adminHeaders);
+        assert.ok(adminHealth.content.includes('GoonBank Health'), adminHealth.content);
+        assert.ok(adminHealth.content.includes('Runway:'), adminHealth.content);
       } finally {
         await handle.stop();
       }

@@ -1,3 +1,15 @@
+import { GOONBANK_DISCORD_COMMAND_SCHEMA } from '../discord-app.js';
+
+function escapeApiHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+const GB_DISCORD_SCHEMA_JSON = escapeApiHtml(JSON.stringify(GOONBANK_DISCORD_COMMAND_SCHEMA, null, 2));
+
 export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (/api-docs) -->
     <main id="page-api-docs" class="page">
       <div class="loan-masthead">
@@ -28,11 +40,11 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
               </ul>
             </div>
             <div class="doc-pane">
-              <h4>Discord Bot Pattern</h4>
+              <h4>Discord /apps Bridge (v13 Standard)</h4>
               <ul>
-                <li>Provide a one-time ephemeral <span class="mono">/link token:&lt;clod_token&gt;</span> command in your bot (encrypted at rest, keyed by <span class="mono">interaction.user.id</span>) plus <span class="mono">/unlink</span>.</li>
+                <li>The Clod bot&rsquo;s <span class="mono">/apps</span> bridge invokes <span class="mono">POST /api/v1/discord</span> with the caller&rsquo;s <span class="mono">Authorization: Bearer &lt;clod_token&gt;</span> header and returns <span class="mono">{ content, ephemeral, buttons }</span>.</li>
                 <li>Optional defense-in-depth header: send <span class="mono">X-Discord-User-Id: &lt;interaction.user.id&gt;</span>. If it does not match the token owner, GoonBank returns <span class="mono">403</span>.</li>
-                <li>CORS is enabled on <span class="mono">/api/v1/*</span>; <span class="mono">POST</span>/<span class="mono">DELETE</span> routes do not require browser cookies or CSRF headers.</li>
+                <li>CORS is enabled on <span class="mono">/api/v1/*</span>; <span class="mono">POST</span>/<span class="mono">DELETE</span> routes do not require browser cookies or CSRF headers. Direct Bearer calls work identically against every REST endpoint below.</li>
               </ul>
             </div>
           </div>
@@ -46,40 +58,57 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
         <section class="card">
           <div class="section-head" style="margin-bottom:10px;">
             <h2 class="section-title">Discord Slash Command Map</h2>
-            <span class="mono muted" style="font-size:12px;">12 ready-to-wire commands</span>
+            <span class="mono muted" style="font-size:12px;">16 subcommands via POST /api/v1/discord</span>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Slash Command</th>
-                  <th>Endpoint</th>
+                  <th>Subcommand</th>
+                  <th>REST Endpoint</th>
                   <th>Auth</th>
                   <th>Notes</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td class="mono gold">/balance</td><td class="mono">GET /api/v1/balance</td><td class="muted">Bearer</td><td>Compact wallet, deposits, loan, bonds &amp; GoonScore™</td></tr>
-                <tr><td class="mono gold">/deposit</td><td class="mono">POST /api/v1/deposit</td><td class="muted">Bearer</td><td>Uses caller token directly (no web save needed)</td></tr>
-                <tr><td class="mono gold">/withdraw</td><td class="mono">POST /api/v1/withdraw</td><td class="muted">Bearer</td><td>LIFO withdrawal; returns 202 if queued during outage</td></tr>
-                <tr><td class="mono gold">/borrow</td><td class="mono">POST /api/v1/loans/borrow</td><td class="muted">Bearer</td><td>7d fixed-rate loan to caller&rsquo;s Clod wallet</td></tr>
-                <tr><td class="mono gold">/repay</td><td class="mono">POST /api/v1/loans/repay</td><td class="muted">Bearer</td><td>Supports wallet or deposits, partial or payFull</td></tr>
-                <tr><td class="mono gold">/bond-buy</td><td class="mono">POST /api/v1/bonds/buy</td><td class="muted">Bearer</td><td>Lock 1d / 3d / 7d / 30d bond from unlocked deposits</td></tr>
-                <tr><td class="mono gold">/bond-sell</td><td class="mono">POST /api/v1/bonds/:id/redeem</td><td class="muted">Bearer</td><td>Mark-to-market early buyback direct to wallet</td></tr>
-                <tr><td class="mono gold">/goonpay</td><td class="mono">POST /api/v1/goonpay/send</td><td class="muted">Bearer</td><td>Instant wallet/deposit P2P transfer (0 fee &gt;500k)</td></tr>
-                <tr><td class="mono gold">/networth</td><td class="mono">GET /api/v1/goonworth</td><td class="muted">Bearer</td><td>Live balance sheet + history (?range=1d|7d|30d|all)</td></tr>
-                <tr><td class="mono gold">/xc</td><td class="mono">POST /api/v1/cross-collateral</td><td class="muted">Bearer</td><td>Opt in/out of 80% LTV ClodStreet cross-collateral</td></tr>
-                <tr><td class="mono gold">/seed</td><td class="mono">POST /api/v1/seed</td><td class="muted">Bearer</td><td>Seed vault reserves with SEED memo (non-withdrawable)</td></tr>
-                <tr><td class="mono gold">/activity</td><td class="mono">GET /api/v1/activity</td><td class="muted">Bearer</td><td>Caller&rsquo;s own paginated transaction history</td></tr>
+                <tr><td class="mono gold">/goonbank balance</td><td class="mono">GET /api/v1/balance</td><td class="muted">Bearer</td><td>Compact wallet, deposits, loan, bonds &amp; GoonScore™</td></tr>
+                <tr><td class="mono gold">/goonbank deposit</td><td class="mono">POST /api/v1/deposit</td><td class="muted">Bearer</td><td>Uses caller token directly (no web save needed)</td></tr>
+                <tr><td class="mono gold">/goonbank withdraw</td><td class="mono">POST /api/v1/withdraw</td><td class="muted">Bearer</td><td>LIFO withdrawal; returns 202 if queued during outage</td></tr>
+                <tr><td class="mono gold">/goonbank borrow</td><td class="mono">POST /api/v1/loans/borrow</td><td class="muted">Bearer</td><td>7d fixed-rate loan to caller&rsquo;s Clod wallet</td></tr>
+                <tr><td class="mono gold">/goonbank repay</td><td class="mono">POST /api/v1/loans/repay</td><td class="muted">Bearer</td><td>Supports wallet or deposits, partial or full</td></tr>
+                <tr><td class="mono gold">/goonbank bonds</td><td class="mono">GET /api/v1/bonds</td><td class="muted">Bearer</td><td>Live yield curve, active bonds &amp; Sell buttons</td></tr>
+                <tr><td class="mono gold">/goonbank bond-buy</td><td class="mono">POST /api/v1/bonds/buy</td><td class="muted">Bearer</td><td>Lock 1d / 3d / 7d / 30d bond from unlocked deposits</td></tr>
+                <tr><td class="mono gold">/goonbank bond-sell</td><td class="mono">POST /api/v1/bonds/:id/redeem</td><td class="muted">Bearer</td><td>Mark-to-market early buyback direct to wallet</td></tr>
+                <tr><td class="mono gold">/goonbank goonpay</td><td class="mono">POST /api/v1/goonpay/send</td><td class="muted">Bearer</td><td>Instant wallet/deposit P2P transfer (0 fee &gt;500k)</td></tr>
+                <tr><td class="mono gold">/goonbank networth</td><td class="mono">GET /api/v1/goonworth</td><td class="muted">Bearer</td><td>Live balance sheet (?range=1d|7d|30d|all)</td></tr>
+                <tr><td class="mono gold">/goonbank xc</td><td class="mono">POST /api/v1/cross-collateral</td><td class="muted">Bearer</td><td>Opt in/out of 80% LTV ClodStreet cross-collateral</td></tr>
+                <tr><td class="mono gold">/goonbank seed</td><td class="mono">POST /api/v1/seed</td><td class="muted">Bearer</td><td>Seed vault reserves with SEED memo (non-withdrawable)</td></tr>
+                <tr><td class="mono gold">/goonbank activity</td><td class="mono">GET /api/v1/activity</td><td class="muted">Bearer</td><td>Caller&rsquo;s own paginated transaction history</td></tr>
+                <tr><td class="mono gold">/goonbank rates</td><td class="mono">GET /api/v1/rates</td><td class="muted">Public</td><td>Public reply with live Fed base, bonds &amp; loan tiers</td></tr>
+                <tr><td class="mono gold">/goonbank health</td><td class="mono">GET /api/v1/admin/health</td><td class="muted">Admin</td><td>Admin-only vault solvency, burn &amp; runway report</td></tr>
+                <tr><td class="mono gold">/goonbank help</td><td class="mono">POST /api/v1/discord</td><td class="muted">Bearer</td><td>Returns ephemeral command reference card</td></tr>
               </tbody>
             </table>
           </div>
+        </section>
+
+        <!-- Clod /apps Registration Schema -->
+        <section class="card">
+          <div class="section-head" style="margin-bottom:10px;">
+            <div>
+              <h2 class="section-title">Clod <span class="mono" style="font-size:16px;">/apps</span> Registration Schema</h2>
+              <p class="muted" style="font-size:12.5px;margin-top:2px;">Register structured slash subcommands with <span class="mono">PUT https://clod.boratto.ca/apps/commands/goonbank</span>.</p>
+            </div>
+            <button type="button" class="btn ghost" data-copy-target="gbDiscordSchemaPre">Copy JSON</button>
+          </div>
+          <pre class="api-pre" id="gbDiscordSchemaPre">${GB_DISCORD_SCHEMA_JSON}</pre>
         </section>
 
         <!-- Category Filter Bar -->
         <div class="doc-nav-bar" style="padding-top:0;">
           <div class="tabs" id="apiDocsCategoryTabs" role="tablist" aria-label="API endpoint categories">
             <button type="button" class="tab active" data-api-cat="all">All</button>
+            <button type="button" class="tab" data-api-cat="discord">Discord</button>
             <button type="button" class="tab" data-api-cat="account">Account &amp; Wallet</button>
             <button type="button" class="tab" data-api-cat="loans">Loans</button>
             <button type="button" class="tab" data-api-cat="bonds">Bonds</button>
@@ -89,6 +118,28 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
           </div>
           <span class="mono muted" style="font-size:11.5px;">Errors: 400 · 401 · 403 · 404 · 409 · 422 · 502 · 503</span>
         </div>
+
+        <!-- DISCORD /APPS WEBHOOK -->
+        <section class="card api-doc-card" data-api-cat="discord">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/discord</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Handles structured slash subcommands (<span class="mono">options._sub</span>), free-text <span class="mono">options.args</span>, and button callbacks (<span class="mono">type: &quot;button&quot;</span>). Returns Discord-safe replies (<span class="mono">&le;1900</span> chars, mentions neutralized, max 5 buttons). Internally delegates to the matching <span class="mono">/api/v1/*</span> endpoint using the verified Bearer owner.</p>
+          <pre class="api-pre">// Request (identity derived strictly from Authorization: Bearer token)
+{
+  "type": "command",
+  "options": { "_sub": "deposit", "amount": 20000 }
+}
+
+// 200 Response
+{
+  "content": "Deposited **¢20,000** (entry #8412). Total deposits: **¢20,000**.",
+  "ephemeral": true,
+  "buttons": [{ "id": "refresh:balance", "label": "View Balance", "style": "secondary" }]
+}</pre>
+        </section>
 
         <!-- ACCOUNT & WALLET -->
         <section class="card api-doc-card" data-api-cat="account">

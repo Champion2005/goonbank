@@ -279,7 +279,7 @@ export function buildGoonBankGuidePayload(params: {
       rules: [
         'Cross-Collateral is opt-in only (off by default) under My Account -> Cross-Collateral, allowing unlocked GoonBank deposits to back up to 80% LTV of ClodStreet margin.',
         'Pledged deposits keep earning nightly GoonBank savings interest paid directly to wallet@<user>, and settle realized ClodStreet losses, deferred commissions, and liquidations up to your pledged amount.',
-        `Full Bearer-token REST API documentation for Discord slash commands and My Account actions is at ${baseUrl}/api-docs (separate from ClodStreet API docs).`,
+        `Full Bearer-token REST API and Discord /apps webhook (POST /api/v1/discord) documentation for slash commands and My Account actions is at ${baseUrl}/api-docs (separate from ClodStreet API docs).`,
         `Public unauthenticated JSON APIs are available at ${baseUrl}/api/guide (supports ?topic=quickstart|savings|loans|goonscore|fedbonds|integrations), /api/v1/rates, /api/fed, and /api/research.`,
       ],
       edgeCases: [

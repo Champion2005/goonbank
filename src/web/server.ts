@@ -26,6 +26,7 @@ import {
   type ClodMe,
 } from '../clod.js';
 import { createClodBearerVerifier } from '../api-auth.js';
+import { handleGoonBankDiscordCommand } from '../discord-app.js';
 import type { ActivityFilterType, GoonBankDB } from '../db.js';
 import { fromUnits, toUnits } from '../money.js';
 import type { PollerHandle, WorkerStatus } from '../workers/deposits.js';
@@ -888,6 +889,50 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           isAdmin: apiUser.isAdmin,
           exp: Math.floor(Date.now() / 1000) + 60,
         };
+
+        if (url.pathname === '/api/v1/discord' && method === 'POST') {
+          let body: Record<string, unknown>;
+          try {
+            body = await readJsonBody(req);
+          } catch (err) {
+            sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid JSON body' });
+            return;
+          }
+          const addr = server.address();
+          if (!addr || typeof addr !== 'object') {
+            sendJson(res, 503, { error: 'Server address unavailable' });
+            return;
+          }
+          const loopbackHost = addr.address === '0.0.0.0' || addr.address === '::' || !addr.address
+            ? '127.0.0.1'
+            : addr.address.includes(':')
+              ? `[${addr.address}]`
+              : addr.address;
+          const callV1 = async (v1Req: {
+            method: 'GET' | 'POST' | 'DELETE';
+            path: string;
+            body?: Record<string, unknown>;
+          }): Promise<{ status: number; data: Record<string, unknown> }> => {
+            const subRes = await fetch(`http://${loopbackHost}:${addr.port}${v1Req.path}`, {
+              method: v1Req.method,
+              headers: {
+                Authorization: `Bearer ${apiUser.clodToken}`,
+                'X-Discord-User-Id': apiUser.discordId,
+                ...(v1Req.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+              },
+              body: v1Req.body !== undefined ? JSON.stringify(v1Req.body) : undefined,
+            });
+            const parsed = (await subRes.json().catch(() => ({}))) as Record<string, unknown>;
+            return { status: subRes.status, data: parsed };
+          };
+          const discordReply = await handleGoonBankDiscordCommand(
+            { callV1, publicOrigin: expectedOrigin },
+            apiUser,
+            body,
+          );
+          sendJson(res, 200, discordReply);
+          return;
+        }
 
         if (url.pathname === '/api/v1/me' && (method === 'GET' || isHead)) {
           const now = new Date();
