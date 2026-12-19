@@ -10,6 +10,7 @@ import {
 } from '../credit.js';
 import { BOND_EARLY_EXIT_SPREAD_BPS, BOND_MIN_PRINCIPAL } from '../bonds.js';
 import { buildGoonBankGuidePayload } from '../guide-data.js';
+import { computeBankHealth } from '../health.js';
 import {
   executeGoonPaySend,
   getGoonPayOverview,
@@ -815,8 +816,73 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
       }
 
       const session = readSessionFromRequest(req, authCrypto, config.discord.adminIds);
+      const canSeeAdmin = Boolean(session?.isAdmin || !oauthEnabled);
 
       // ---- Read-Only / Scoped GET APIs (100% Non-Blocking!) ----
+      if (url.pathname === '/api/admin/health' && (method === 'GET' || isHead)) {
+        if (oauthEnabled && !session) {
+          sendJson(res, 401, { error: 'Sign in with Discord first' }, isHead);
+          return;
+        }
+        if (!canSeeAdmin) {
+          sendJson(res, 403, { error: 'Admin access required' }, isHead);
+          return;
+        }
+        const now = new Date();
+        if (!clod) {
+          db.settleMaturedBonds(now);
+        }
+        const vaultState = getNonBlockingVaultState(now);
+        const fedDecision = db.ensureFedDecisionForDate({
+          now,
+          liveVaultBalance: vaultState.vaultBalance,
+          poolUtilizationCap: config.loans.poolUtilizationCap,
+        });
+        const bondMarket = db.getBondMarketSummary();
+        const liabilities = db.getTotalLiabilities(now);
+        const interestRuns = db.getInterestRuns(30);
+        const wealthTaxRuns = db.getWealthTaxRuns(14);
+        const counters = db.getSummaryCounters();
+        const loanPool = db.getLoanPoolMetrics(
+          vaultState.vaultBalance,
+          config.loans.poolUtilizationCap,
+        );
+        const health = computeBankHealth({
+          vaultBalance: vaultState.vaultBalance,
+          liabilities,
+          fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+          activeBondsDailyAccrual: db.getActiveBondsDailyAccrual(),
+          loanRevenue: db.getLoanRevenueStats(now),
+          wealthTaxStats: db.getWealthTaxStats(),
+          counters,
+          bondYieldPaidTotal: bondMarket.totalYieldPaid,
+          interestRuns,
+          now,
+        });
+        sendJson(
+          res,
+          200,
+          {
+            generatedAt: now.toISOString(),
+            clod: vaultState,
+            liabilities,
+            loanPool,
+            counters,
+            bondMarket,
+            health,
+            interestRuns,
+            wealthTaxRuns,
+            workers: {
+              deposits: getDepositWorker()?.getStatus() ?? PAUSED_WORKER,
+              withdrawals: getWithdrawalWorker()?.getStatus() ?? PAUSED_WORKER,
+              loanInterest: getInterestScheduler()?.getLoanTickerStatus() ?? PAUSED_WORKER,
+            },
+          },
+          isHead,
+        );
+        return;
+      }
+
       if (url.pathname === '/api/overview' && (method === 'GET' || isHead)) {
         const now = new Date();
         if (!clod) {
@@ -910,6 +976,21 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
         const estNextTotalInterest =
           Math.floor(liabilities.eligible * 100 * (fedDecision.baseDailyRateBps / 10_000)) / 100;
+        const wealthTaxRuns = canSeeAdmin ? db.getWealthTaxRuns(14) : [];
+        const adminHealth = canSeeAdmin
+          ? computeBankHealth({
+              vaultBalance: vaultState.vaultBalance,
+              liabilities,
+              fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+              activeBondsDailyAccrual: db.getActiveBondsDailyAccrual(),
+              loanRevenue: db.getLoanRevenueStats(now),
+              wealthTaxStats: db.getWealthTaxStats(),
+              counters,
+              bondYieldPaidTotal: bondMarket.totalYieldPaid,
+              interestRuns,
+              now,
+            })
+          : null;
 
         sendJson(
           res,
@@ -944,25 +1025,29 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 utilizationSurchargeBps,
               },
             },
-            clod: vaultState,
+            clod: canSeeAdmin ? vaultState : { ...vaultState, vaultBalance: null },
             fed: fedDecision,
-            bondMarket,
-            liabilities,
-            estNextTotalInterest,
-            loanPool,
-            counters,
+            bondMarket: canSeeAdmin ? bondMarket : null,
+            liabilities: canSeeAdmin ? liabilities : null,
+            estNextTotalInterest: canSeeAdmin ? estNextTotalInterest : null,
+            loanPool: canSeeAdmin ? loanPool : null,
+            counters: canSeeAdmin ? counters : null,
+            adminHealth,
             me,
             accounts,
             loans,
             queuedActions,
-            interestRuns,
+            interestRuns: canSeeAdmin ? interestRuns : [],
+            wealthTaxRuns,
             recentActivity,
             nextInterestRunIso: getInterestScheduler()?.getNextRunIso() ?? null,
-            workers: {
-              deposits: getDepositWorker()?.getStatus() ?? PAUSED_WORKER,
-              withdrawals: getWithdrawalWorker()?.getStatus() ?? PAUSED_WORKER,
-              loanInterest: getInterestScheduler()?.getLoanTickerStatus() ?? PAUSED_WORKER,
-            },
+            workers: canSeeAdmin
+              ? {
+                  deposits: getDepositWorker()?.getStatus() ?? PAUSED_WORKER,
+                  withdrawals: getWithdrawalWorker()?.getStatus() ?? PAUSED_WORKER,
+                  loanInterest: getInterestScheduler()?.getLoanTickerStatus() ?? PAUSED_WORKER,
+                }
+              : null,
           },
           isHead,
         );
@@ -1014,7 +1099,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               utilizationPct: loanPool.utilizationPct,
               utilizationSurchargeBps,
             },
-            loanPool,
+            loanPool: canSeeAdmin ? loanPool : null,
             loans: loansList,
           },
           isHead,
@@ -1143,18 +1228,20 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             generatedAt: now.toISOString(),
             clodConnected: vaultState.connected,
             macro,
-            bank: {
-              vaultBalance: vaultState.vaultBalance,
-              totalLiabilities: liabilities.total,
-              depositsTotal: liabilities.depositsTotal,
-              activeBondsPrincipal: liabilities.activeBondsPrincipal,
-              activeBondsFaceValue: liabilities.activeBondsFaceValue,
-              reserveRatioPct,
-              netReserve,
-              treasurySeededTotal: counters.treasurySeededTotal,
-              cumulativeInterestPaid: counters.cumulativeInterestPaid,
-              loanPool,
-            },
+            bank: canSeeAdmin
+              ? {
+                  vaultBalance: vaultState.vaultBalance,
+                  totalLiabilities: liabilities.total,
+                  depositsTotal: liabilities.depositsTotal,
+                  activeBondsPrincipal: liabilities.activeBondsPrincipal,
+                  activeBondsFaceValue: liabilities.activeBondsFaceValue,
+                  reserveRatioPct,
+                  netReserve,
+                  treasurySeededTotal: counters.treasurySeededTotal,
+                  cumulativeInterestPaid: counters.cumulativeInterestPaid,
+                  loanPool,
+                }
+              : null,
             credit,
           },
           isHead,

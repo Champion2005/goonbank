@@ -1696,6 +1696,126 @@ export const DASHBOARD_STYLES = `
       }
     }
 
+    /* Overview Landing Page */
+    .landing-hero {
+      position: relative;
+      padding: 36px 32px 32px;
+      margin-bottom: 18px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-gold);
+      background:
+        radial-gradient(circle at 15% 10%, rgba(212, 168, 67, 0.14), transparent 55%),
+        radial-gradient(circle at 88% 85%, rgba(56, 189, 248, 0.06), transparent 45%),
+        var(--bg-1);
+      overflow: hidden;
+    }
+    .landing-hero::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--gold), rgba(243, 239, 230, 0.75), var(--gold), transparent);
+      opacity: 0.8;
+    }
+    .landing-eyebrow {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--gold);
+      margin-bottom: 10px;
+    }
+    .landing-title {
+      font-family: var(--font-serif);
+      font-size: clamp(2.15rem, 4.4vw, 3.25rem);
+      font-weight: 400;
+      line-height: 1.06;
+      letter-spacing: -0.015em;
+      color: var(--text-0);
+      margin-bottom: 12px;
+      max-width: 760px;
+    }
+    .landing-title em {
+      font-style: italic;
+      color: var(--gold);
+    }
+    .landing-desc {
+      font-size: 14.5px;
+      color: var(--text-1);
+      max-width: 640px;
+      line-height: 1.6;
+      margin-bottom: 22px;
+    }
+    .landing-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .feature-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg-1);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+    .feature-card:hover {
+      border-color: var(--border-gold);
+      transform: translateY(-1px);
+    }
+    .feature-card-title {
+      font-family: var(--font-sans);
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-0);
+      margin-bottom: 6px;
+    }
+    .feature-card-desc {
+      font-size: 13px;
+      color: var(--text-1);
+      line-height: 1.55;
+    }
+    .feature-card-link {
+      align-self: flex-start;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--gold);
+      text-decoration: none;
+    }
+    .feature-card-link:hover {
+      text-decoration: underline;
+    }
+    .health-status-text {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+    .admin-workers-foot {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-2);
+    }
+    @media (max-width: 820px) {
+      .landing-hero {
+        padding: 26px 20px 22px;
+      }
+    }
+
     @media (max-width: 480px) {
       .rate-split {
         grid-template-columns: 1fr;

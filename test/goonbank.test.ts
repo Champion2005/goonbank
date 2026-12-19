@@ -15,7 +15,9 @@ import { computeFedDecision } from '../src/fed.js';
 import { evaluateBondMarkToMarket, getBondEarlyExitSpreadBps } from '../src/bonds.js';
 import { computeEffectiveUncollateralizedCap } from '../src/credit.js';
 import { renderDashboardHtml } from '../src/web/dashboard.js';
-import { AuthCrypto } from '../src/web/auth.js';
+import { AuthCrypto, createSessionCookieValue, SESSION_COOKIE_NAME } from '../src/web/auth.js';
+import { computeBankHealth } from '../src/health.js';
+import { startWebServer } from '../src/web/server.js';
 import {
   ClodApiError,
   type ClodClientLike,
@@ -3503,5 +3505,313 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(adminSelectMatch && adminSelectMatch[0].includes('value="wealth_tax"'));
     assert.ok(html.includes('id="econTotalSupplyLabel"'));
     assert.ok(!html.includes('Total Supply: 1,000,000,000'));
+  });
+
+  it('computes bank health, runway, and seed forecasts accurately across regimes', () => {
+    const now = new Date('2026-12-19T00:00:00.000Z');
+    const healthy = computeBankHealth({
+      vaultBalance: 1_200_000_000,
+      liabilities: {
+        total: 1_000_000_000,
+        depositsTotal: 1_000_000_000,
+        eligible: 900_000_000,
+        locked: 100_000_000,
+        activeBondsPrincipal: 0,
+        activeBondsFaceValue: 0,
+        activeAccounts: 4,
+      },
+      fedBaseDailyRateBps: 100, // 9,000,000 / day
+      activeBondsDailyAccrual: 0,
+      loanRevenue: {
+        totalInterestEarned: 7_000_000,
+        interestEarned7d: 7_000_000, // 1,000,000 / day
+        totalRepaid: 10_000_000,
+      },
+      wealthTaxStats: {
+        totalBankTax: 10_000_000,
+        totalPassedThrough: 8_000_000,
+        totalReserveAbsorbed: 2_000_000,
+        recentAvgReserveAbsorbed: 1_500_000,
+        totalRefunded: 0,
+      },
+      counters: {
+        treasurySeededTotal: 250_000_000,
+        cumulativeInterestPaid: 25_000_000,
+      },
+      bondYieldPaidTotal: 2_000_000,
+      interestRuns: [
+        { run_date: '2026-12-18', total_paid: 9_000_000, rate_bps: 100, executed_at: now.toISOString() },
+      ],
+      now,
+    });
+    assert.equal(healthy.netReserve, 200_000_000);
+    assert.equal(healthy.freeReserveAfterBondYield, 200_000_000);
+    assert.equal(healthy.reserveRatioPct, 120);
+    assert.equal(healthy.dailySavingsInterestBurn, 9_000_000);
+    assert.equal(healthy.estDailyWealthTaxBurn, 1_500_000);
+    assert.equal(healthy.wealthTaxBurnSource, 'observed_3d_avg');
+    assert.equal(healthy.grossDailyOutflow, 10_500_000);
+    assert.equal(healthy.avgDailyLoanRevenue7d, 1_000_000);
+    assert.equal(healthy.netDailyBurn, 9_500_000);
+    assert.equal(healthy.runwayDaysToZero, 21.1);
+    assert.equal(healthy.daysUntilNextSeed, 18.1);
+    assert.equal(healthy.seedNowRecommended, false);
+    assert.equal(healthy.suggestedSeed14d, 0);
+    assert.equal(healthy.suggestedSeed30d, Math.ceil(30 * 9_500_000 - 200_000_000));
+    assert.equal(healthy.status, 'healthy');
+
+    const warning = computeBankHealth({
+      vaultBalance: 1_050_000_000,
+      liabilities: {
+        total: 1_000_000_000,
+        depositsTotal: 1_000_000_000,
+        eligible: 1_000_000_000,
+        locked: 0,
+        activeBondsPrincipal: 0,
+        activeBondsFaceValue: 0,
+        activeAccounts: 4,
+      },
+      fedBaseDailyRateBps: 100,
+      activeBondsDailyAccrual: 0,
+      loanRevenue: { totalInterestEarned: 0, interestEarned7d: 0, totalRepaid: 0 },
+      wealthTaxStats: {
+        totalBankTax: 0,
+        totalPassedThrough: 0,
+        totalReserveAbsorbed: 0,
+        recentAvgReserveAbsorbed: null,
+        totalRefunded: 0,
+      },
+      counters: { treasurySeededTotal: 0, cumulativeInterestPaid: 0 },
+      bondYieldPaidTotal: 0,
+      interestRuns: [],
+      now,
+    });
+    assert.equal(warning.wealthTaxBurnSource, 'estimated_1pct_reserve');
+    assert.equal(warning.status, 'warning');
+    assert.equal(warning.seedNowRecommended, false);
+    assert.ok(warning.suggestedSeed14d > 0);
+
+    const critical = computeBankHealth({
+      vaultBalance: 1_010_000_000,
+      liabilities: {
+        total: 1_000_000_000,
+        depositsTotal: 990_000_000,
+        eligible: 990_000_000,
+        locked: 0,
+        activeBondsPrincipal: 10_000_000,
+        activeBondsFaceValue: 12_000_000,
+        activeAccounts: 2,
+      },
+      fedBaseDailyRateBps: 100,
+      activeBondsDailyAccrual: 200_000,
+      loanRevenue: { totalInterestEarned: 0, interestEarned7d: 0, totalRepaid: 0 },
+      wealthTaxStats: {
+        totalBankTax: 0,
+        totalPassedThrough: 0,
+        totalReserveAbsorbed: 0,
+        recentAvgReserveAbsorbed: 0,
+        totalRefunded: 0,
+      },
+      counters: { treasurySeededTotal: 0, cumulativeInterestPaid: 0 },
+      bondYieldPaidTotal: 0,
+      interestRuns: [],
+      now,
+    });
+    assert.equal(critical.freeReserveAfterBondYield, 8_000_000);
+    assert.equal(critical.status, 'critical');
+    assert.equal(critical.seedNowRecommended, true);
+
+    const selfSustaining = computeBankHealth({
+      vaultBalance: 1_100_000_000,
+      liabilities: {
+        total: 1_000_000_000,
+        depositsTotal: 1_000_000_000,
+        eligible: 100_000_000,
+        locked: 900_000_000,
+        activeBondsPrincipal: 0,
+        activeBondsFaceValue: 0,
+        activeAccounts: 2,
+      },
+      fedBaseDailyRateBps: 100, // 1M/day
+      activeBondsDailyAccrual: 0,
+      loanRevenue: { totalInterestEarned: 21_000_000, interestEarned7d: 21_000_000, totalRepaid: 0 }, // 3M/day
+      wealthTaxStats: {
+        totalBankTax: 0,
+        totalPassedThrough: 0,
+        totalReserveAbsorbed: 0,
+        recentAvgReserveAbsorbed: 0,
+        totalRefunded: 0,
+      },
+      counters: { treasurySeededTotal: 0, cumulativeInterestPaid: 0 },
+      bondYieldPaidTotal: 0,
+      interestRuns: [],
+      now,
+    });
+    assert.equal(selfSustaining.netDailyBurn, -2_000_000);
+    assert.equal(selfSustaining.runwayDaysToZero, null);
+    assert.equal(selfSustaining.daysUntilNextSeed, null);
+    assert.equal(selfSustaining.seedNowRecommended, false);
+    assert.equal(selfSustaining.status, 'healthy');
+  });
+
+  it('gates real bank financials behind admin auth and moves overview financials to #sub-admin', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const now = new Date();
+      db.saveVaultSnapshot({
+        vaultBalance: 1_500_000,
+        walletFound: true,
+        walletDisplay: 'goonbank@Champion',
+        accountUsername: 'Champion',
+        syncedAt: now.toISOString(),
+      });
+      db.ingestIncomingTransfer({
+        clodOwner: 'alice',
+        clodEntryId: 'dep-1',
+        amount: 500_000,
+        isRepaymentMemo: false,
+        createdAt: new Date(now.getTime() - 2 * 24 * 60 * 60 * 1000),
+      });
+      db.purchaseBond({
+        clodOwner: 'alice',
+        termDays: 7,
+        amount: 100_000,
+        order: 'LIFO',
+        liveVaultBalance: 1_500_000,
+        now,
+      });
+      db.applyWealthTaxPassThrough({
+        clodEntryId: 'wt-1',
+        bankTaxAmount: 10_000,
+        personalWalletBalances: new Map(),
+        createdAt: now,
+      });
+
+      assert.ok(db.getActiveBondsDailyAccrual() > 0);
+      assert.equal(db.getWealthTaxStats().totalBankTax, 10_000);
+      assert.equal(db.getWealthTaxStats().recentAvgReserveAbsorbed, 10_000);
+      assert.equal(db.getLoanRevenueStats(now).totalInterestEarned, 0);
+
+      const authCrypto = new AuthCrypto('test-secret-material-for-admin-gate');
+      const baseConfig = {
+        ...loadConfig({
+          PORT: '3000',
+          HOST: '127.0.0.1',
+          DB_PATH: ':memory:',
+          DISCORD_CLIENT_ID: '123456',
+          DISCORD_CLIENT_SECRET: 'secret',
+          DISCORD_REQUIRED_GUILD_ID: '999999',
+          DISCORD_REDIRECT_URI: 'http://127.0.0.1/auth/discord/callback',
+          DISCORD_ADMIN_IDS: 'admin-id',
+        }),
+        port: 0,
+      };
+      const mockClod: ClodClientLike = {
+        getMe: async () => ({ id: 'admin-id', username: 'Champion' }),
+        getWallets: async () => [],
+        getBankWallet: async () => ({ name: 'goonbank', owner: 'Champion', balance: 1_500_000 }),
+        getEntries: async () => [],
+        getRequests: async () => [],
+        payRequest: async () => {
+          throw new Error('unexpected');
+        },
+        cancelRequest: async () => {
+          throw new Error('unexpected');
+        },
+        send: async () => {
+          throw new Error('unexpected');
+        },
+      };
+      const handle = await startWebServer({
+        db,
+        clod: mockClod,
+        authCrypto,
+        config: baseConfig,
+        getDepositWorker: () => null,
+        getWithdrawalWorker: () => null,
+        getInterestScheduler: () => null,
+        getInitialClodAccount: () => 'Champion',
+        logger: { info: () => {}, warn: () => {}, error: () => {} },
+      });
+
+      try {
+        const addr = handle.server.address();
+        assert.ok(addr && typeof addr === 'object');
+        const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+        const userCookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(
+          createSessionCookieValue({ id: 'alice', username: 'Alice', avatar: null }, authCrypto),
+        )}`;
+        const adminCookie = `${SESSION_COOKIE_NAME}=${encodeURIComponent(
+          createSessionCookieValue({ id: 'admin-id', username: 'Admin', avatar: null }, authCrypto),
+        )}`;
+
+        // 1. Unauthenticated /api/overview hides internal bank numbers, keeps public fed rates
+        const pubOv = (await (await fetch(`${baseUrl}/api/overview`)).json()) as Record<string, any>;
+        assert.equal(pubOv.clod.vaultBalance, null);
+        assert.equal(pubOv.liabilities, null);
+        assert.equal(pubOv.loanPool, null);
+        assert.equal(pubOv.counters, null);
+        assert.equal(pubOv.adminHealth, null);
+        assert.equal(pubOv.bondMarket, null);
+        assert.deepEqual(pubOv.interestRuns, []);
+        assert.ok(typeof pubOv.fed.baseDailyRateBps === 'number');
+        assert.ok(Array.isArray(pubOv.config.loanTiers));
+
+        const pubRes = (await (await fetch(`${baseUrl}/api/research`)).json()) as Record<string, any>;
+        assert.equal(pubRes.bank, null);
+
+        assert.equal((await fetch(`${baseUrl}/api/admin/health`)).status, 401);
+
+        // 2. Non-admin session cannot access /api/admin/health or bank internals
+        assert.equal(
+          (await fetch(`${baseUrl}/api/admin/health`, { headers: { Cookie: userCookie } })).status,
+          403,
+        );
+        const userOv = (await (
+          await fetch(`${baseUrl}/api/overview`, { headers: { Cookie: userCookie } })
+        ).json()) as Record<string, any>;
+        assert.equal(userOv.clod.vaultBalance, null);
+        assert.equal(userOv.liabilities, null);
+        assert.equal(userOv.adminHealth, null);
+
+        // 3. Admin session sees full bank health & financials
+        const adminHealthRes = await fetch(`${baseUrl}/api/admin/health`, {
+          headers: { Cookie: adminCookie },
+        });
+        assert.equal(adminHealthRes.status, 200);
+        const adminHealthBody = (await adminHealthRes.json()) as Record<string, any>;
+        assert.equal(adminHealthBody.clod.vaultBalance, 1_500_000);
+        assert.ok(adminHealthBody.health && typeof adminHealthBody.health.status === 'string');
+        assert.ok(Array.isArray(adminHealthBody.wealthTaxRuns));
+        assert.equal(adminHealthBody.wealthTaxRuns.length, 1);
+
+        const adminOv = (await (
+          await fetch(`${baseUrl}/api/overview`, { headers: { Cookie: adminCookie } })
+        ).json()) as Record<string, any>;
+        assert.equal(adminOv.clod.vaultBalance, 1_500_000);
+        assert.ok(adminOv.liabilities !== null);
+        assert.ok(adminOv.adminHealth !== null);
+        assert.equal(adminOv.wealthTaxRuns.length, 1);
+
+        // 4. HTML layout invariants: landing page on overview, financials inside #sub-admin
+        const html = renderDashboardHtml();
+        const overviewSection = html.slice(html.indexOf('id="page-overview"'), html.indexOf('id="page-account"'));
+        const adminSection = html.slice(html.indexOf('id="sub-admin"'), html.indexOf('id="page-fed"'));
+        assert.ok(overviewSection.includes('landing-hero'));
+        assert.ok(overviewSection.includes('What GoonBank Does'));
+        assert.ok(!overviewSection.includes('id="kpiVault"'));
+        assert.ok(!overviewSection.includes('id="interestRunsBody"'));
+        assert.ok(adminSection.includes('id="kpiVault"'));
+        assert.ok(adminSection.includes('id="adminRunwayDays"'));
+        assert.ok(adminSection.includes('id="adminNextSeedWhen"'));
+        assert.ok(adminSection.includes('id="interestRunsBody"'));
+        assert.ok(adminSection.includes('id="wealthTaxRunsBody"'));
+      } finally {
+        await handle.stop();
+      }
+    } finally {
+      db.close();
+    }
   });
 });

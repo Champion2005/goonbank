@@ -169,7 +169,7 @@ ${BONDS_SUBPAGE_HTML}
               <span class="mono muted" id="seedWalletHint" style="font-size:12px;">Requires saved Clod token</span>
             </div>
 
-            <div class="grid-3" style="margin-bottom:14px;">
+            <div class="grid-3" id="seedStatsStrip" style="margin-bottom:14px;">
               <div class="mini-stat"><div class="k">Vault Balance</div><div class="v gold" id="seedVaultBal">—</div></div>
               <div class="mini-stat"><div class="k">Net Reserve</div><div class="v" id="seedNetRes">—</div></div>
               <div class="mini-stat"><div class="k">Total Seeded</div><div class="v" id="seedTotalSeeded">0</div></div>
@@ -188,6 +188,138 @@ ${ACTIVITY_SUBPAGE_HTML}
 
         <!-- SUBPAGE: ADMIN (/account/admin — admins only) -->
         <div id="sub-admin" class="account-subpage stack">
+          <section class="card highlight" id="adminHealthCard">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title">GoonBank Health &amp; Runway</h2>
+                <p class="muted" style="font-size:12px;margin-top:2px;">Live vault solvency, daily cashflow burn, runway estimate, and next seed forecast.</p>
+              </div>
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                <span class="mono muted" id="vaultName" style="font-size:12px;">goonbank@Champion</span>
+                <span id="adminHealthStatus" class="health-status-text muted">—</span>
+              </div>
+            </div>
+
+            <div class="grid-4" style="margin-bottom:12px;">
+              <div class="mini-stat">
+                <div class="k">Vault Balance</div>
+                <div class="v gold" id="kpiVault">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">Reserve ratio: <strong id="adminReserveRatio">—</strong></div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Net Reserve (Equity)</div>
+                <div class="v" id="kpiReserve">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">Free after bond yield: <strong id="adminFreeReserve">—</strong></div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Estimated Runway</div>
+                <div class="v gold" id="adminRunwayDays">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="adminDepletionDate">—</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Next Seed Forecast</div>
+                <div class="v" id="adminNextSeedWhen">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="adminSuggestedSeeds">—</div>
+              </div>
+            </div>
+
+            <div class="grid-4" style="margin-bottom:12px;">
+              <div class="mini-stat">
+                <div class="k">Daily Savings Burn</div>
+                <div class="v gold" id="adminBurnSavings">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="kpiInterestHeading">Federal Reserve rate</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Est. Bank Wealth Tax</div>
+                <div class="v neg" id="adminBurnTax">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="adminBurnTaxSource">—</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Daily Bond Accrual</div>
+                <div class="v" id="adminBurnBonds">0</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">Unpaid bond yield: <strong id="adminBondUnpaidYield">0</strong></div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Net Daily Burn</div>
+                <div class="v neg" id="adminNetDailyBurn">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">7d avg loan rev: <strong class="pos" id="adminLoanRevDaily">0</strong>/d</div>
+              </div>
+            </div>
+
+            <div class="grid-4" style="margin-bottom:0;">
+              <div class="mini-stat">
+                <div class="k">Customer Liabilities</div>
+                <div class="v" id="kpiDeposits">0</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;"><span id="kpiDepositorCount">0 accounts</span> · Elig <strong class="pos" id="kpiEligible">0</strong> · Lock <strong id="kpiLocked">0</strong></div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Loan Pool</div>
+                <div class="v" id="kpiLoansOut">0</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">Avail <strong class="gold" id="kpiLoansAvail">0</strong> · Act <strong id="kpiLoansActive">0</strong> · Def <strong id="kpiLoansDefault">0</strong> · <strong id="kpiLoansUtil">0%</strong></div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Treasury Seeded</div>
+                <div class="v" id="kpiSeeded">0</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;"><a href="/account/seed" data-route="/account/seed" style="color:var(--gold);text-decoration:none;">Seed Reserves →</a></div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Lifetime Interest Paid</div>
+                <div class="v gold" id="kpiTotalInterest">0</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">Bonds <strong id="adminBondsYieldPaid">0</strong> · Loan rev <strong class="pos" id="adminLoanRevTotal">0</strong> · Tax abs. <strong id="adminTaxAbsorbedTotal">0</strong></div>
+              </div>
+            </div>
+
+            <div class="admin-workers-foot" id="adminWorkersFoot">
+              <span>Workers: syncing...</span>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <h2 class="section-title">Daily Interest Runs</h2>
+              <span class="mono muted" id="adminInterestRunMeta" style="font-size:12px;">Next est: <strong class="gold" id="kpiNextPayout">+0</strong> · Last: <strong id="kpiLastRun">none</strong> · Active bonds: <strong class="gold" id="kpiActiveBonds">0</strong></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date (ET)</th>
+                    <th class="num">Federal Reserve Rate</th>
+                    <th class="num">Total Paid</th>
+                    <th class="num">Executed (UTC)</th>
+                  </tr>
+                </thead>
+                <tbody id="interestRunsBody">
+                  <tr><td colspan="4" class="empty">No interest runs yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="section-head">
+              <h2 class="section-title">Wealth Tax Runs</h2>
+              <span class="mono muted" id="adminWealthTaxRefundMeta" style="font-size:12px;">1 run/day cap · duplicates bank-absorbed</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Date (ET)</th>
+                    <th>Entry ID</th>
+                    <th class="num">Bank Tax</th>
+                    <th class="num">Passed Through</th>
+                    <th class="num">Reserve Absorbed</th>
+                    <th class="num">Depositors</th>
+                  </tr>
+                </thead>
+                <tbody id="wealthTaxRunsBody">
+                  <tr><td colspan="6" class="empty">No wealth tax runs yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
           <section class="card">
             <div class="section-head">
               <h2 class="section-title">All Depositors</h2>
@@ -390,19 +522,24 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
           '%/day) while backing ClodStreet trades. Realized losses and liquidations settle automatically from pledged funds.';
       }
 
-      // Seed Reserve subpage
+      // Seed Reserve subpage (hide bank-wide vault/reserve totals from non-admins)
+      document.getElementById('seedStatsStrip')?.classList.toggle('hidden', !showAdmin);
       const vb = d.clod?.vaultBalance;
-      document.getElementById('seedVaultBal').textContent = typeof vb === 'number' ? fmtNum(vb) : '—';
+      const seedVaultEl = document.getElementById('seedVaultBal');
+      if (seedVaultEl) seedVaultEl.textContent = typeof vb === 'number' ? fmtNum(vb) : '—';
       const netResEl = document.getElementById('seedNetRes');
-      if (typeof vb === 'number') {
-        const net = vb - d.liabilities.total;
-        netResEl.textContent = (net < 0 ? '−' : '') + fmtNum(Math.abs(net));
-        netResEl.className = 'v ' + (net < 0 ? 'neg' : '');
-      } else {
-        netResEl.textContent = '—';
-        netResEl.className = 'v';
+      if (netResEl) {
+        if (typeof vb === 'number' && d.liabilities && typeof d.liabilities.total === 'number') {
+          const net = vb - d.liabilities.total;
+          netResEl.textContent = (net < 0 ? '−' : '') + fmtNum(Math.abs(net));
+          netResEl.className = 'v ' + (net < 0 ? 'neg' : '');
+        } else {
+          netResEl.textContent = '—';
+          netResEl.className = 'v';
+        }
       }
-      document.getElementById('seedTotalSeeded').textContent = fmtNum(d.counters?.treasurySeededTotal ?? 0);
+      const seedTotalEl = document.getElementById('seedTotalSeeded');
+      if (seedTotalEl) seedTotalEl.textContent = fmtNum(d.counters?.treasurySeededTotal ?? 0);
       const seedHint = document.getElementById('seedWalletHint');
       if (seedHint) {
         seedHint.textContent = hasToken ? (walletTag + ': ' + walletBalText) : 'Save Clod token in Wallet first';

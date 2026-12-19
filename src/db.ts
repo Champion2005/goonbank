@@ -3927,6 +3927,90 @@ export class GoonBankDB {
     }));
   }
 
+  public getLoanRevenueStats(now: Date = new Date()): {
+    totalInterestEarned: number;
+    interestEarned7d: number;
+    totalRepaid: number;
+  } {
+    const cutoffIso = new Date(now.getTime() - 7 * DAY_MS).toISOString();
+    const row = this.sqlite
+      .prepare(
+        `SELECT
+           COALESCE(SUM(applied_interest), 0) AS total_interest,
+           COALESCE(SUM(CASE WHEN created_at >= ? THEN applied_interest ELSE 0 END), 0) AS interest_7d,
+           COALESCE(SUM(amount), 0) AS total_repaid
+         FROM loan_repayments`,
+      )
+      .get(cutoffIso) as { total_interest: number; interest_7d: number; total_repaid: number };
+    return {
+      totalInterestEarned: fromUnits(Number(row.total_interest ?? 0)),
+      interestEarned7d: fromUnits(Number(row.interest_7d ?? 0)),
+      totalRepaid: fromUnits(Number(row.total_repaid ?? 0)),
+    };
+  }
+
+  public getWealthTaxStats(): {
+    totalBankTax: number;
+    totalPassedThrough: number;
+    totalReserveAbsorbed: number;
+    recentAvgReserveAbsorbed: number | null;
+    totalRefunded: number;
+  } {
+    const totalsRow = this.sqlite
+      .prepare(
+        `SELECT
+           COALESCE(SUM(bank_tax_amount), 0) AS total_bank_tax,
+           COALESCE(SUM(passed_through_amount), 0) AS total_passed,
+           COALESCE(SUM(reserve_absorbed_amount), 0) AS total_absorbed
+         FROM wealth_tax_runs`,
+      )
+      .get() as { total_bank_tax: number; total_passed: number; total_absorbed: number };
+
+    const refundRow = this.sqlite
+      .prepare(`SELECT COALESCE(SUM(amount), 0) AS total_refunded FROM wealth_tax_refunds`)
+      .get() as { total_refunded: number };
+
+    // Use the earliest chronological entry per distinct run_date (avoids duplicate bank-absorbed entries skewing the 3d avg).
+    const runs = this.getWealthTaxRuns(30);
+    const earliestByDate = new Map<string, WealthTaxRunRow>();
+    for (let i = runs.length - 1; i >= 0; i -= 1) {
+      const r = runs[i]!;
+      if (!earliestByDate.has(r.run_date)) {
+        earliestByDate.set(r.run_date, r);
+      }
+    }
+    const latestThreeDates = Array.from(earliestByDate.keys())
+      .sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
+      .slice(0, 3);
+    let recentAvgReserveAbsorbed: number | null = null;
+    if (latestThreeDates.length > 0) {
+      const sumAbsorbed = latestThreeDates.reduce(
+        (sum, d) => sum + (earliestByDate.get(d)?.reserve_absorbed_amount ?? 0),
+        0,
+      );
+      recentAvgReserveAbsorbed = Math.round((sumAbsorbed / latestThreeDates.length) * 100) / 100;
+    }
+
+    return {
+      totalBankTax: fromUnits(Number(totalsRow.total_bank_tax ?? 0)),
+      totalPassedThrough: fromUnits(Number(totalsRow.total_passed ?? 0)),
+      totalReserveAbsorbed: fromUnits(Number(totalsRow.total_absorbed ?? 0)),
+      recentAvgReserveAbsorbed,
+      totalRefunded: fromUnits(Number(refundRow.total_refunded ?? 0)),
+    };
+  }
+
+  public getActiveBondsDailyAccrual(): number {
+    const rows = this.sqlite
+      .prepare(`SELECT principal, locked_daily_rate_bps FROM bonds WHERE status = 'active'`)
+      .all() as Array<{ principal: number; locked_daily_rate_bps: number }>;
+    let total = 0;
+    for (const r of rows) {
+      total += fromUnits(Number(r.principal ?? 0)) * (Number(r.locked_daily_rate_bps ?? 0) / 10_000);
+    }
+    return Math.round(total * 100) / 100;
+  }
+
   public executeDailyInterest(
     runDate: string,
     now: Date = new Date(),

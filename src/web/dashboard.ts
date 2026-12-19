@@ -49,91 +49,141 @@ ${DASHBOARD_STYLES}
     <div id="alertBox" class="alert"></div>
     <div id="actionToast" class="alert"></div>
 
-    <!-- PAGE 1: PUBLIC BANK OVERVIEW -->
+    <!-- PAGE 1: PUBLIC LANDING OVERVIEW -->
     <main id="page-overview" class="page">
+      <section class="landing-hero">
+        <span class="landing-eyebrow">Doom Core Central Bank · ClodCoin Infrastructure</span>
+        <h1 class="landing-title">Bank, Earn &amp; Borrow on <em>ClodCoins</em></h1>
+        <p class="landing-desc">100% liquid savings, fixed-rate bonds, credit-tiered loans, instant P2P transfers, and brokerage margin — powered by transparent daily Federal Reserve policy.</p>
+        <div class="landing-actions" id="landingCtaRow">
+          <a href="/auth/discord" class="btn discord" id="landingPrimaryCta">Sign in with Discord</a>
+          <a href="/fed" data-route="/fed" class="btn">Federal Reserve →</a>
+          <a href="/guide" data-route="/guide" class="btn ghost">Read Guide</a>
+          <a href="/account/admin" data-route="/account/admin" class="btn ghost hidden" id="landingAdminBtn">Bank Health →</a>
+        </div>
+      </section>
+
+      <div class="grid-3" style="margin-bottom:18px;">
+        <section class="card">
+          <div class="metric-label">
+            <span>Today&rsquo;s Savings Rate</span>
+            <a href="/fed" data-route="/fed" style="color:var(--gold);text-decoration:none;font-size:12px;">Policy →</a>
+          </div>
+          <div class="metric-val sm gold" id="landSavingsRate">1.00% / day</div>
+          <div class="metric-foot">
+            <span id="landSavingsMeta">Federal Reserve · paid nightly at 12:00 AM ET</span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="metric-label">
+            <span>30-Day Bond Yield</span>
+            <a href="/account/bonds" data-route="/account/bonds" style="color:var(--gold);text-decoration:none;font-size:12px;">Bonds →</a>
+          </div>
+          <div class="metric-val sm pos" id="landBond30Rate">1.55% / day</div>
+          <div class="metric-foot">
+            <span id="landBond30Meta">Fixed terms: 1d / 3d / 7d / 30d</span>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="metric-label">
+            <span>GoonScore™ Loan Rates</span>
+            <a href="/account/loans" data-route="/account/loans" style="color:var(--gold);text-decoration:none;font-size:12px;">Loans →</a>
+          </div>
+          <div class="metric-val sm" id="landLoanRange">6.00% – 18.00%</div>
+          <div class="metric-foot">
+            <span>7-day fixed · up to 20× deposit multiplier</span>
+          </div>
+        </section>
+      </div>
+
+      <section class="card" style="margin-bottom:18px;">
+        <div class="section-head" style="margin-bottom:14px;">
+          <h2 class="section-title">What GoonBank Does</h2>
+          <a href="/guide" data-route="/guide" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Full Rules &amp; Mechanics →</a>
+        </div>
+        <div class="grid-3" style="margin-bottom:0;">
+          <article class="feature-card">
+            <div>
+              <h3 class="feature-card-title">Daily Savings</h3>
+              <p class="feature-card-desc">100%-backed deposits that earn the nightly Federal Reserve rate paid directly to your wallet after a 24h lockup.</p>
+            </div>
+            <a href="/account/wallet" data-route="/account/wallet" class="feature-card-link">Open Wallet →</a>
+          </article>
+
+          <article class="feature-card">
+            <div>
+              <h3 class="feature-card-title">Fixed-Rate Bonds</h3>
+              <p class="feature-card-desc">Lock today&rsquo;s yield for 1, 3, 7, or 30 days. Hold to maturity for guaranteed payout and GoonScore™ credit, or sell early at mark-to-market.</p>
+            </div>
+            <a href="/account/bonds" data-route="/account/bonds" class="feature-card-link">Trade Bonds →</a>
+          </article>
+
+          <article class="feature-card">
+            <div>
+              <h3 class="feature-card-title">GoonScore™ Loans</h3>
+              <p class="feature-card-desc">Build credit from 300 to 900 to lower borrowing rates, unlock up to 20× deposit multipliers, and earn uncollateralized credit.</p>
+            </div>
+            <a href="/account/loans" data-route="/account/loans" class="feature-card-link">View Loans →</a>
+          </article>
+
+          <article class="feature-card">
+            <div>
+              <h3 class="feature-card-title">GoonPay™ Transfers</h3>
+              <p class="feature-card-desc">Instant transfers between Clod wallets and GoonBank deposits with saved favourites — waived to ¢0 fees above 500k CC in deposits.</p>
+            </div>
+            <a href="/account/goonpay" data-route="/account/goonpay" class="feature-card-link">Send with GoonPay™ →</a>
+          </article>
+
+          <article class="feature-card">
+            <div>
+              <h3 class="feature-card-title">GoonWorth™ Net Worth</h3>
+              <p class="feature-card-desc">Unified live balance sheet combining your Clod wallet, GoonBank deposits, bonds, ClodStreet equity, and active loans in one chart.</p>
+            </div>
+            <a href="/account/worth" data-route="/account/worth" class="feature-card-link">Track Net Worth →</a>
+          </article>
+
+          <article class="feature-card">
+            <div>
+              <h3 class="feature-card-title">Federal Reserve &amp; Macro</h3>
+              <p class="feature-card-desc">Automated daily monetary policy responding to treasury flows, velocity, and bank share, plus live economy supply breakdowns.</p>
+            </div>
+            <a href="/fed" data-route="/fed" class="feature-card-link">View Federal Reserve →</a>
+          </article>
+        </div>
+      </section>
+
       <section class="cs-promo" aria-label="ClodStreet, A GoonBank Service">
         <div class="cs-promo-copy">
           <span class="cs-promo-eyebrow">Live Brokerage · Powered by GoonScore™</span>
           <div class="cs-promo-title"><em>ClodStreet</em><span class="cs-promo-sub">, A GoonBank Service</span></div>
-          <p class="cs-promo-desc">Trade 23/5 US stocks &amp; 24/7 crypto on ClodCoins with up to 5× isolated leverage and instant GoonBank transfers.</p>
+          <p class="cs-promo-desc">Trade 16/5 US stocks &amp; 24/7 crypto on ClodCoins with up to 5× isolated leverage, opt-in 80% LTV cross-collateral, and instant GoonBank transfers.</p>
         </div>
         <a href="https://clodstreet.apatel.xyz" target="_blank" rel="noopener noreferrer" class="btn cs-promo-cta">Trade on ClodStreet ↗</a>
       </section>
 
-      <div class="grid-2">
-        <section class="card highlight">
-          <div class="metric-label">
-            <span>Vault Balance</span>
-            <span class="mono muted" id="vaultName">goonbank@Champion</span>
-          </div>
-          <div class="metric-val gold" id="kpiVault">—</div>
-          <div class="metric-foot">
-            <span>Net reserve: <strong id="kpiReserve">—</strong></span>
-            <span>Seeded: <strong id="kpiSeeded">0</strong></span>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="metric-label">
-            <span>Total Deposits</span>
-            <span class="mono muted" id="kpiDepositorCount">0 accounts</span>
-          </div>
-          <div class="metric-val" id="kpiDeposits">0</div>
-          <div class="metric-foot">
-            <span>Eligible (≥24h): <strong class="pos" id="kpiEligible">0</strong></span>
-            <span>Locked (&lt;24h): <strong id="kpiLocked">0</strong></span>
-          </div>
-        </section>
-      </div>
-
-      <div class="grid-2" style="margin-bottom:24px;">
-        <section class="card">
-          <div class="metric-label">
-            <span id="kpiInterestHeading">Next Interest Payment (1.00% / day · Federal Reserve)</span>
-            <a href="/fed" data-route="/fed" style="color:var(--gold);text-decoration:none;font-size:12px;">Federal Reserve →</a>
-          </div>
-          <div class="metric-val sm gold" id="kpiNextPayout">+0</div>
-          <div class="metric-foot">
-            <span>Paid to date: <strong id="kpiTotalInterest">0</strong></span>
-            <span>Active bonds: <strong class="gold" id="kpiActiveBonds">0</strong></span>
-            <span>Last run: <strong id="kpiLastRun">none</strong></span>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="metric-label">
-            <span>Loan Pool</span>
-            <a href="/account/loans" data-route="/account/loans" style="color:var(--gold);text-decoration:none;font-size:12px;">My Loans →</a>
-          </div>
-          <div class="metric-val sm" id="kpiLoansOut">0</div>
-          <div class="metric-foot">
-            <span>Available to lend: <strong class="gold" id="kpiLoansAvail">0</strong></span>
-            <span>Active: <strong id="kpiLoansActive">0</strong></span>
-            <span>Defaulted: <strong id="kpiLoansDefault">0</strong></span>
-            <span>Util: <strong id="kpiLoansUtil">0%</strong></span>
-          </div>
-        </section>
-      </div>
-
       <section class="card">
-        <div class="section-head">
-          <h2 class="section-title">Daily Interest Runs</h2>
-          <a href="/account" data-route="/account" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">My Account →</a>
+        <div class="section-head" style="margin-bottom:14px;">
+          <h2 class="section-title">How It Works</h2>
+          <a href="/guide" data-route="/guide" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Read Full Guide →</a>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Date (ET)</th>
-                <th class="num">Federal Reserve Rate</th>
-                <th class="num">Total Paid</th>
-                <th class="num">Executed (UTC)</th>
-              </tr>
-            </thead>
-            <tbody id="interestRunsBody">
-              <tr><td colspan="4" class="empty">No interest runs yet.</td></tr>
-            </tbody>
-          </table>
+        <div class="doc-steps">
+          <div class="doc-step">
+            <span class="doc-step-num">01</span>
+            <h3>Sign In with Discord</h3>
+            <p>Verify Doom Core membership to unlock your personal account, GoonScore™ profile, and cross-service ClodStreet access.</p>
+          </div>
+          <div class="doc-step">
+            <span class="doc-step-num">02</span>
+            <h3>Fund or Link Token</h3>
+            <p>Send ClodCoins directly to GoonBank or optionally save your AES-256-GCM encrypted Clod token for one-click deposits and GoonPay™.</p>
+          </div>
+          <div class="doc-step">
+            <span class="doc-step-num">03</span>
+            <h3>Earn, Borrow &amp; Track</h3>
+            <p>Collect nightly interest straight to your wallet, lock fixed-rate bonds, borrow on-demand, and watch everything in GoonWorth™.</p>
+          </div>
         </div>
       </section>
     </main>
@@ -839,7 +889,8 @@ ${GUIDE_PAGE_HTML}
       const selectedTierId = document.getElementById('calcTier').value || 'standard';
       const tier = tiers.find((t) => t.id === selectedTierId) || tiers.find((t) => t.id === 'standard') || tiers[0];
 
-      const availPool = state.data?.loanPool?.availableLoanPool ?? 1500000;
+      const hasPoolInfo = Boolean(state.data?.loanPool);
+      const availPool = hasPoolInfo ? state.data.loanPool.availableLoanPool : null;
       const amt = Math.max(0, Number(document.getElementById('calcAmount').value) || 0);
       const dep = Math.max(0, Number(document.getElementById('calcDeposits').value) || 0);
       const days = Math.min(10, Math.max(1, Number(document.getElementById('calcDays').value) || 7));
@@ -854,7 +905,7 @@ ${GUIDE_PAGE_HTML}
             totalPool > 0 ? Math.floor(totalPool * 0.15) : tier.uncollateralizedCap,
           ));
       const personalCap = Math.max(earnedCapForTier, dep * tier.collateralMultiplier);
-      const effectiveMax = Math.min(personalCap, availPool);
+      const effectiveMax = availPool !== null ? Math.min(personalCap, availPool) : personalCap;
       const collateralReq = amt <= earnedCapForTier
         ? 0
         : Math.ceil((amt / tier.collateralMultiplier) * 100) / 100;
@@ -884,7 +935,7 @@ ${GUIDE_PAGE_HTML}
       } else if (amt > personalCap) {
         elig.className = 'mono neg';
         elig.textContent = 'Exceeds ' + tier.name + ' cap (' + fmtNum(personalCap) + ')';
-      } else if (amt > availPool) {
+      } else if (availPool !== null && amt > availPool) {
         elig.className = 'mono neg';
         elig.textContent = 'Exceeds 75% pool cap (' + fmtNum(availPool) + ')';
       } else if (collateralReq > 0) {
@@ -1016,7 +1067,7 @@ ${GUIDE_CLIENT_SCRIPT}
         dot.className = 'dot warn';
         alertBox.textContent = 'Connected to Clod — waiting for ' + walletName + ' to receive its first transfer.';
         alertBox.classList.add('show');
-      } else if (d.clod.vaultBalance !== null && d.clod.vaultBalance < d.liabilities.total) {
+      } else if (d.clod.vaultBalance !== null && d.liabilities && d.clod.vaultBalance < d.liabilities.total) {
         dot.className = 'dot err';
         alertBox.textContent = 'Reserve warning: vault balance is below total user deposits.';
         alertBox.classList.add('show', 'danger');
@@ -1024,7 +1075,7 @@ ${GUIDE_CLIENT_SCRIPT}
         dot.className = 'dot live';
       }
 
-      if (d.clod.connected && d.clod.walletFound && !(d.clod.vaultBalance < d.liabilities.total)) {
+      if (d.clod.connected && d.clod.walletFound && !(d.clod.vaultBalance !== null && d.liabilities && d.clod.vaultBalance < d.liabilities.total)) {
         dot.className = 'dot live';
       }
 
@@ -1047,50 +1098,191 @@ ${GUIDE_CLIENT_SCRIPT}
         qBox.classList.add('hidden');
       }
 
-      // Public Bank Overview KPIs
-      document.getElementById('vaultName').textContent = walletName;
-      document.getElementById('kpiVault').textContent = d.clod.vaultBalance !== null ? fmtNum(d.clod.vaultBalance) : '—';
-      document.getElementById('kpiSeeded').textContent = fmtNum(d.counters.treasurySeededTotal);
-
-      const reserveEl = document.getElementById('kpiReserve');
-      if (d.clod.vaultBalance !== null) {
-        const net = d.clod.vaultBalance - d.liabilities.total;
-        reserveEl.textContent = (net < 0 ? '−' : '') + fmtNum(Math.abs(net));
-        reserveEl.className = net < 0 ? 'neg' : '';
-      } else {
-        reserveEl.textContent = '—';
-        reserveEl.className = '';
-      }
-
-      document.getElementById('kpiDeposits').textContent = fmtNum(d.liabilities.total);
-      document.getElementById('kpiDepositorCount').textContent =
-        d.liabilities.activeAccounts + (d.liabilities.activeAccounts === 1 ? ' account' : ' accounts');
-      document.getElementById('kpiEligible').textContent = fmtNum(d.liabilities.eligible);
-      document.getElementById('kpiLocked').textContent = fmtNum(d.liabilities.locked);
-
+      // Public Landing Overview live rate highlights
+      const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
       const fedRateBps = d.fed?.baseDailyRateBps ?? 100;
       const fedStance = d.fed?.stance ? (' · ' + d.fed.stance) : '';
-      const intHeadEl = document.getElementById('kpiInterestHeading');
-      if (intHeadEl) {
-        intHeadEl.textContent = 'Next Interest Payment (' + (fedRateBps / 100).toFixed(2) + '% / day · Federal Reserve' + fedStance + ')';
+      const landPrimaryCta = document.getElementById('landingPrimaryCta');
+      const isAuthed = Boolean(d.auth?.authenticated && d.auth?.user);
+      const canSeeAdmin = Boolean(d.auth?.user?.isAdmin || (d.auth && !d.auth.enabled));
+      if (landPrimaryCta) {
+        if (isAuthed || !d.auth?.enabled) {
+          landPrimaryCta.href = '/account';
+          landPrimaryCta.setAttribute('data-route', '/account');
+          landPrimaryCta.className = 'btn';
+          landPrimaryCta.textContent = 'Open My Account →';
+        } else {
+          landPrimaryCta.href = '/auth/discord';
+          landPrimaryCta.removeAttribute('data-route');
+          landPrimaryCta.className = 'btn discord';
+          landPrimaryCta.textContent = 'Sign in with Discord';
+        }
       }
-      document.getElementById('kpiNextPayout').textContent = '+' + fmtNum(d.estNextTotalInterest ?? 0);
-      document.getElementById('kpiTotalInterest').textContent = fmtNum(d.counters.cumulativeInterestPaid);
-      const activeBondsEl = document.getElementById('kpiActiveBonds');
-      if (activeBondsEl) activeBondsEl.textContent = fmtNum(d.bondMarket?.activePrincipal ?? 0);
-      document.getElementById('kpiLastRun').textContent = d.interestRuns[0] ? d.interestRuns[0].run_date : 'none';
+      document.getElementById('landingAdminBtn')?.classList.toggle('hidden', !canSeeAdmin);
 
-      // Loan Pool Metrics
-      const lp = d.loanPool;
+      setTxt('landSavingsRate', (fedRateBps / 100).toFixed(2) + '% / day');
+      setTxt('landSavingsMeta', 'Federal Reserve' + fedStance + ' · paid nightly at 12:00 AM ET');
+      const bond30Point = Array.isArray(d.fed?.curve) ? d.fed.curve.find((c) => c.termDays === 30) : null;
+      const bond30Bps = bond30Point?.dailyRateBps ?? d.fed?.bond30dRateBps ?? 155;
+      setTxt('landBond30Rate', (bond30Bps / 100).toFixed(2) + '% / day');
+      setTxt(
+        'landBond30Meta',
+        (bond30Point ? ('+' + fmtNum(bond30Point.totalReturnPct) + '% at maturity · ') : '') + '1d / 3d / 7d / 30d terms',
+      );
+      const pubTiers = getLoanTiers();
+      if (pubTiers.length > 0) {
+        const rates = pubTiers.map((t) => t.dailyRateBps).filter((r) => typeof r === 'number');
+        const minR = Math.min.apply(null, rates);
+        const maxR = Math.max.apply(null, rates);
+        setTxt('landLoanRange', (minR / 100).toFixed(2) + '% – ' + (maxR / 100).toFixed(2) + '%');
+      }
+
+      // Admin-only Bank Health & Operations KPIs
+      setTxt('vaultName', walletName);
+      if (d.liabilities && d.counters && d.loanPool) {
+        const vb = d.clod?.vaultBalance;
+        setTxt('kpiVault', typeof vb === 'number' ? fmtNum(vb) : '—');
+        setTxt('kpiSeeded', fmtNum(d.counters.treasurySeededTotal));
+
+        const reserveEl = document.getElementById('kpiReserve');
+        if (reserveEl) {
+          if (typeof vb === 'number') {
+            const net = vb - d.liabilities.total;
+            reserveEl.textContent = (net < 0 ? '−' : '') + fmtNum(Math.abs(net));
+            reserveEl.className = 'v ' + (net < 0 ? 'neg' : 'pos');
+          } else {
+            reserveEl.textContent = '—';
+            reserveEl.className = 'v';
+          }
+        }
+
+        setTxt('kpiDeposits', fmtNum(d.liabilities.total));
+        setTxt(
+          'kpiDepositorCount',
+          d.liabilities.activeAccounts + (d.liabilities.activeAccounts === 1 ? ' account' : ' accounts'),
+        );
+        setTxt('kpiEligible', fmtNum(d.liabilities.eligible));
+        setTxt('kpiLocked', fmtNum(d.liabilities.locked));
+        setTxt('kpiInterestHeading', (fedRateBps / 100).toFixed(2) + '% / d · Federal Reserve' + fedStance);
+        setTxt('kpiNextPayout', '+' + fmtNum(d.estNextTotalInterest ?? 0));
+        setTxt('kpiTotalInterest', fmtNum(d.counters.cumulativeInterestPaid));
+        setTxt('kpiActiveBonds', fmtNum(d.bondMarket?.activePrincipal ?? 0));
+        setTxt('kpiLastRun', d.interestRuns && d.interestRuns[0] ? d.interestRuns[0].run_date : 'none');
+
+        const lp = d.loanPool;
+        setTxt('kpiLoansOut', fmtNum(lp.totalOutstanding));
+        setTxt('kpiLoansAvail', fmtNum(lp.availableLoanPool));
+        setTxt('kpiLoansActive', String(lp.activeLoansCount));
+        setTxt('kpiLoansDefault', String(lp.defaultedLoansCount));
+        setTxt('kpiLoansUtil', lp.utilizationPct + '%');
+      }
+
+      const h = d.adminHealth;
+      if (h) {
+        const statusEl = document.getElementById('adminHealthStatus');
+        if (statusEl) {
+          const st = h.status || 'unknown';
+          const lbl = st === 'critical' ? 'CRITICAL' : st === 'warning' ? 'WATCH' : st === 'healthy' ? 'HEALTHY' : 'UNKNOWN';
+          const cls = st === 'critical' ? 'neg' : st === 'warning' ? 'gold' : st === 'healthy' ? 'pos' : 'muted';
+          statusEl.textContent = lbl + (h.seedNowRecommended ? ' · SEED NOW' : '');
+          statusEl.className = 'health-status-text ' + cls;
+        }
+        setTxt('adminReserveRatio', h.reserveRatioPct !== null ? (fmtNum(h.reserveRatioPct) + '%') : '—');
+        const freeEl = document.getElementById('adminFreeReserve');
+        if (freeEl) {
+          freeEl.textContent = h.freeReserveAfterBondYield !== null
+            ? ((h.freeReserveAfterBondYield < 0 ? '−' : '') + fmtNum(Math.abs(h.freeReserveAfterBondYield)))
+            : '—';
+          freeEl.className = h.freeReserveAfterBondYield !== null && h.freeReserveAfterBondYield < 0 ? 'neg' : '';
+        }
+
+        const runwayEl = document.getElementById('adminRunwayDays');
+        const depEl = document.getElementById('adminDepletionDate');
+        if (runwayEl) {
+          if (typeof h.runwayDaysToZero === 'number') {
+            runwayEl.textContent = fmtNum(h.runwayDaysToZero) + ' days';
+            runwayEl.className = 'v ' + (h.runwayDaysToZero < 3 ? 'neg' : h.runwayDaysToZero < 10 ? 'gold' : 'pos');
+          } else if (h.freeReserveAfterBondYield !== null && h.netDailyBurn <= 0) {
+            runwayEl.textContent = 'Self-sustaining';
+            runwayEl.className = 'v pos';
+          } else {
+            runwayEl.textContent = '—';
+            runwayEl.className = 'v muted';
+          }
+        }
+        if (depEl) {
+          depEl.textContent = h.estimatedDepletionDateIso
+            ? ('Hits 100% floor ~' + h.estimatedDepletionDateIso.slice(0, 10))
+            : (h.netDailyBurn <= 0 ? 'Revenue covers daily burn' : 'Waiting for vault balance');
+        }
+
+        const seedWhenEl = document.getElementById('adminNextSeedWhen');
+        const seedSugEl = document.getElementById('adminSuggestedSeeds');
+        if (seedWhenEl) {
+          if (h.seedNowRecommended) {
+            seedWhenEl.textContent = 'Seed now';
+            seedWhenEl.className = 'v neg';
+          } else if (typeof h.daysUntilNextSeed === 'number' && h.nextSeedDateIso) {
+            seedWhenEl.textContent = 'In ' + fmtNum(h.daysUntilNextSeed) + 'd (' + h.nextSeedDateIso.slice(5, 10) + ')';
+            seedWhenEl.className = 'v ' + (h.daysUntilNextSeed < 7 ? 'gold' : 'pos');
+          } else {
+            seedWhenEl.textContent = 'Not needed';
+            seedWhenEl.className = 'v pos';
+          }
+        }
+        if (seedSugEl) {
+          seedSugEl.textContent = h.netDailyBurn > 0
+            ? ('14d: +' + fmtNum(h.suggestedSeed14d) + ' · 30d: +' + fmtNum(h.suggestedSeed30d))
+            : 'Buffer above burn rate';
+        }
+
+        setTxt('adminBurnSavings', '−' + fmtNum(h.dailySavingsInterestBurn) + '/d');
+        setTxt('adminBurnTax', '−' + fmtNum(h.estDailyWealthTaxBurn) + '/d');
+        setTxt(
+          'adminBurnTaxSource',
+          h.wealthTaxBurnSource === 'observed_3d_avg' ? '3-day observed avg' : 'Est. 1% of net reserve',
+        );
+        setTxt('adminBurnBonds', h.dailyBondYieldAccrual > 0 ? ('−' + fmtNum(h.dailyBondYieldAccrual) + '/d') : '0/d');
+        setTxt('adminBondUnpaidYield', fmtNum(h.activeBondsUnpaidYield));
+        const netBurnEl = document.getElementById('adminNetDailyBurn');
+        if (netBurnEl) {
+          netBurnEl.textContent = (h.netDailyBurn > 0 ? '−' : '+') + fmtNum(Math.abs(h.netDailyBurn)) + '/d';
+          netBurnEl.className = 'v ' + (h.netDailyBurn > 0 ? 'neg' : 'pos');
+        }
+        setTxt('adminLoanRevDaily', '+' + fmtNum(h.avgDailyLoanRevenue7d));
+        setTxt('adminBondsYieldPaid', fmtNum(h.lifetime?.bondYieldPaidTotal ?? 0));
+        setTxt('adminLoanRevTotal', fmtNum(h.lifetime?.loanInterestEarnedTotal ?? 0));
+        setTxt('adminTaxAbsorbedTotal', fmtNum(h.lifetime?.wealthTaxBankAbsorbedTotal ?? 0));
+        const wtMetaEl = document.getElementById('adminWealthTaxRefundMeta');
+        if (wtMetaEl) {
+          wtMetaEl.textContent = '1 run/day cap · Refunds credited: ' + fmtNum(h.lifetime?.wealthTaxRefundedTotal ?? 0);
+        }
+      }
+
+      const workersEl = document.getElementById('adminWorkersFoot');
+      if (workersEl && d.workers) {
+        const fmtWorker = (label, w) => {
+          if (!w) return label + ': —';
+          const ok = w.running && !w.lastError;
+          return '<span>' + esc(label) + ': <strong class="' + (ok ? 'pos' : 'gold') + '">' + (w.running ? (w.lastError ? 'error' : 'ok') : 'paused') + '</strong>' + (w.lastSuccessAt ? (' (' + fmtUtc(w.lastSuccessAt) + ')') : '') + '</span>';
+        };
+        workersEl.innerHTML =
+          fmtWorker('Deposits', d.workers.deposits) +
+          fmtWorker('Withdrawals', d.workers.withdrawals) +
+          fmtWorker('Loan/Bond Ticker', d.workers.loanInterest);
+      }
+
+      // Loan Pool Summary inside My Account -> Loans (safe when loanPool is null for non-admins)
       const lt = d.config.loans;
-      document.getElementById('kpiLoansOut').textContent = fmtNum(lp.totalOutstanding);
-      document.getElementById('kpiLoansAvail').textContent = fmtNum(lp.availableLoanPool);
-      document.getElementById('kpiLoansActive').textContent = String(lp.activeLoansCount);
-      document.getElementById('kpiLoansDefault').textContent = String(lp.defaultedLoansCount);
-      const kpiUtilEl = document.getElementById('kpiLoansUtil');
-      if (kpiUtilEl) kpiUtilEl.textContent = lp.utilizationPct + '%';
       const poolSummaryEl = document.getElementById('loanPoolSummaryLabel');
-      if (poolSummaryEl) poolSummaryEl.textContent = 'Pool avail: ' + fmtNum(lp.availableLoanPool) + ' (' + lp.utilizationPct + '% util)';
+      if (poolSummaryEl) {
+        if (d.loanPool) {
+          poolSummaryEl.textContent = 'Pool avail: ' + fmtNum(d.loanPool.availableLoanPool) + ' (' + d.loanPool.utilizationPct + '% util)';
+        } else {
+          const uPct = d.config?.loanPricing?.utilizationPct ?? 0;
+          poolSummaryEl.textContent = 'Pool utilization: ' + uPct + '%';
+        }
+      }
 
       // GoonScore & Credit Tiers + Loan Rules cards
       const tiers = getLoanTiers();
@@ -1173,17 +1365,37 @@ ${GUIDE_CLIENT_SCRIPT}
       calcTierEl.value = state.calcTierEdited ? prevCalcTier : activeTierId;
 
       const runsBody = document.getElementById('interestRunsBody');
-      if (!d.interestRuns || d.interestRuns.length === 0) {
-        runsBody.innerHTML = '<tr><td colspan="4" class="empty">No interest runs yet.</td></tr>';
-      } else {
-        runsBody.innerHTML = d.interestRuns.map((r) => \`
-          <tr>
-            <td class="mono">\${esc(r.run_date)}</td>
-            <td class="num muted">\${((r.rate_bps ?? 100) / 100).toFixed(2)}%/d</td>
-            <td class="num gold">+\${fmtNum(r.total_paid)}</td>
-            <td class="num muted">\${fmtUtc(r.executed_at)}</td>
-          </tr>
-        \`).join('');
+      if (runsBody) {
+        if (!d.interestRuns || d.interestRuns.length === 0) {
+          runsBody.innerHTML = '<tr><td colspan="4" class="empty">No interest runs yet.</td></tr>';
+        } else {
+          runsBody.innerHTML = d.interestRuns.map((r) => \`
+            <tr>
+              <td class="mono">\${esc(r.run_date)}</td>
+              <td class="num muted">\${((r.rate_bps ?? 100) / 100).toFixed(2)}%/d</td>
+              <td class="num gold">+\${fmtNum(r.total_paid)}</td>
+              <td class="num muted">\${fmtUtc(r.executed_at)}</td>
+            </tr>
+          \`).join('');
+        }
+      }
+
+      const wtBody = document.getElementById('wealthTaxRunsBody');
+      if (wtBody) {
+        if (!d.wealthTaxRuns || d.wealthTaxRuns.length === 0) {
+          wtBody.innerHTML = '<tr><td colspan="6" class="empty">No wealth tax runs yet.</td></tr>';
+        } else {
+          wtBody.innerHTML = d.wealthTaxRuns.map((r) => \`
+            <tr>
+              <td class="mono">\${esc(r.run_date)}</td>
+              <td class="mono muted">#\${esc(r.clod_entry_id)}</td>
+              <td class="num neg">−\${fmtNum(r.bank_tax_amount)}</td>
+              <td class="num muted">\${fmtNum(r.passed_through_amount)}</td>
+              <td class="num \${r.reserve_absorbed_amount > 0 ? 'neg' : 'muted'}">−\${fmtNum(r.reserve_absorbed_amount)}</td>
+              <td class="num muted">\${Number(r.depositors_taxed || 0)}</td>
+            </tr>
+          \`).join('');
+        }
       }
 
       const docVaultEl = document.getElementById('docVault');
