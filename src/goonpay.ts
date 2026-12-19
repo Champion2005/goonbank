@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AppConfig, WithdrawalOrder } from './config.js';
 import {
+  ClodApiError,
   ClodClient,
   isTransientClodError,
   type ClodClientLike,
@@ -847,6 +848,14 @@ export async function executeGoonPaySend(params: {
     try {
       wallets = await userClod.getWallets();
     } catch (error) {
+      if (error instanceof ClodApiError && error.status === 401) {
+        if (!params.userClodToken) db.deleteEncryptedClodToken(trimmedSender);
+        return {
+          ok: false,
+          status: 401,
+          error: "Your Clod connection expired or was revoked. Click 'Connect Clod' in Wallet to reconnect.",
+        };
+      }
       const status = isTransientClodError(error) ? 503 : 502;
       return {
         ok: false,
@@ -924,6 +933,14 @@ export async function executeGoonPaySend(params: {
         });
       }
     } catch (error) {
+      if (error instanceof ClodApiError && error.status === 401) {
+        if (!params.userClodToken) db.deleteEncryptedClodToken(trimmedSender);
+        return {
+          ok: false,
+          status: 401,
+          error: "Your Clod connection expired or was revoked. Click 'Connect Clod' in Wallet to reconnect.",
+        };
+      }
       const status = isTransientClodError(error) ? 503 : 422;
       return {
         ok: false,

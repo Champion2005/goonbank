@@ -4308,7 +4308,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.ok(html.includes('POST https://clod.boratto.ca/api/apps'));
         assert.ok(html.includes('POST /api/v1/discord'));
         assert.ok(html.includes('id="gbDiscordSchemaPre"'));
-        assert.ok(html.includes('7 subcommands via POST /api/v1/discord'));
+        assert.ok(html.includes('/goonbank (shorthand /gb, 8 subcommands) + standalone /goonpay'));
         assert.ok(html.includes('GET</span>\n            <span class="api-path">/api/v1/reserve</span>'));
         assert.ok(html.includes('/api/v1/reserve/stake'));
         assert.ok(html.includes('/api/v1/reserve/redeem'));
@@ -4317,11 +4317,17 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         const guideSlice = html.slice(html.indexOf('id="page-guide"'), html.indexOf('id="page-api-docs"'));
         assert.ok(guideSlice.includes('href="/api-docs"'));
 
-        // Verify schema has exactly 7 consolidated commands and no seed command
+        // Verify schema has goonbank, gb shorthand (8 subcommands incl. help), and standalone goonpay
         assert.equal(GOONBANK_DISCORD_COMMAND_SCHEMA.name, 'goonbank');
-        assert.equal(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.length, 7);
+        assert.deepEqual(
+          GOONBANK_DISCORD_COMMAND_SCHEMA.commands.map((c) => c.name),
+          ['goonbank', 'gb', 'goonpay'],
+        );
+        assert.equal(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.length, 8);
+        assert.equal(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[1]!.options.length, 8);
         assert.ok(!GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.some((o) => o.name === 'seed'));
         assert.ok(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.some((o) => o.name === 'reserve'));
+        assert.ok(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.some((o) => o.name === 'help'));
 
         // 12. POST /api/v1/discord auth guards, anti-spoofing, and all 16 subcommands + buttons
         assert.equal(
@@ -4368,7 +4374,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
 
         const helpReply = await callDiscord({ user_id: 'bob', options: { _sub: 'info', view: 'help' } });
         assert.equal(helpReply.ephemeral, true);
-        assert.ok(helpReply.content.includes('GoonBank Commands (7)'), helpReply.content);
+        assert.ok(helpReply.content.includes('GoonBank Commands'), helpReply.content);
 
         const ratesReply = await callDiscord({ options: { _sub: 'info', view: 'rates' } });
         assert.equal(ratesReply.ephemeral, false);
@@ -4417,6 +4423,37 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         });
         assert.ok(gpReply.content.includes('Sent'), gpReply.content);
         assert.ok(gpReply.content.includes('deposit → wallet'), gpReply.content);
+
+        // Standalone /goonpay top-level command (seed bob deposit for bank-to-bank fee waiver)
+        db.insertDepositIfNew({
+          clodOwner: 'bob',
+          clodEntryId: 'bob-gp-seed',
+          amount: 100,
+          createdAt: new Date('2026-06-01T00:00:00.000Z'),
+        });
+        const gpTopReply = await callDiscord({
+          command: 'goonpay',
+          options: {
+            recipient: 'bob',
+            amount: 100,
+            from: 'deposit',
+            to: 'deposit',
+            note: 'standalone',
+          },
+        });
+        assert.ok(gpTopReply.content.includes('Sent'), gpTopReply.content);
+
+        // Shorthand /gb command + help (compact & verbose)
+        const gbBalReply = await callDiscord({ command: 'gb', options: { _sub: 'wallet', action: 'balance' } });
+        assert.ok(gbBalReply.content.includes('GoonBank'), gbBalReply.content);
+        const helpShort = await callDiscord({ command: 'gb', options: { _sub: 'help' } });
+        assert.ok(helpShort.content.includes('GoonBank Commands'), helpShort.content);
+        assert.ok(helpShort.content.includes('/account/wallet'), helpShort.content);
+        assert.ok(helpShort.content.length < 1900);
+        const helpVerbose = await callDiscord({ command: 'gb', options: { _sub: 'help', verbose: true } });
+        assert.ok(helpVerbose.content.includes('Full Command Guide'), helpVerbose.content);
+        assert.ok(helpVerbose.content.includes('/api-docs'), helpVerbose.content);
+        assert.ok(helpVerbose.content.length < 1900);
 
         const nwReply = await callDiscord({ options: { _sub: 'info', view: 'networth', range: '7d' } });
         assert.ok(nwReply.content.includes('GoonWorth'), nwReply.content);
@@ -4932,6 +4969,50 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
       const capped = db.executeDailyRevenueShare('2026-06-15', new Date('2026-06-15T04:00:00.000Z'), { policyRateBps: 100 });
       assert.equal(capped.cappedByPolicy, true);
       assert.equal(capped.totalPaid, 10); // 1% of 1,000, NOT 2,500
+
+      // 401 from userClod.send() clears stale token and asks user to reconnect
+      const db401 = new GoonBankDB(':memory:');
+      const web401 = await startWebServer({
+        db: db401,
+        clod: null,
+        authCrypto,
+        config: { ...cfg, port: 0 },
+        getDepositWorker: () => null,
+        getWithdrawalWorker: () => null,
+        getInterestScheduler: () => null,
+        getInitialClodAccount: () => null,
+        createUserClod: () =>
+          createMockClod({
+            async send() {
+              throw new ClodApiError('not logged in', { status: 401, endpoint: '/api/ledger/transfers' });
+            },
+          }),
+        logger: silentLogger,
+      });
+      try {
+        db401.saveEncryptedClodToken('111', authCrypto.encryptSecret('stale-tok'), 'alice');
+        const a401 = web401.server.address();
+        assert.ok(a401 && typeof a401 === 'object');
+        const depRes = await fetch(`http://127.0.0.1:${a401.port}/api/actions/deposit`, {
+          method: 'POST',
+          headers: {
+            Cookie: sessCookie,
+            Origin: `http://127.0.0.1:${a401.port}`,
+            'Sec-Fetch-Site': 'same-origin',
+            'X-Requested-With': 'goonbank',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ amount: 200 }),
+        });
+        assert.equal(depRes.status, 401);
+        const depJson = (await depRes.json()) as { error: string; clodReconnectRequired?: boolean };
+        assert.equal(depJson.clodReconnectRequired, true);
+        assert.ok(depJson.error.includes('Connect Clod'));
+        assert.equal(db401.getEncryptedClodToken('111'), null);
+      } finally {
+        await web401.stop();
+        db401.close();
+      }
     } finally {
       await web.stop();
       db.close();

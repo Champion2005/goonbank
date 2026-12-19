@@ -58,26 +58,27 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
         <section class="card">
           <div class="section-head" style="margin-bottom:10px;">
             <h2 class="section-title">Discord Slash Command Map</h2>
-            <span class="mono muted" style="font-size:12px;">7 subcommands via POST /api/v1/discord</span>
+            <span class="mono muted" style="font-size:12px;">/goonbank (shorthand /gb, 8 subcommands) + standalone /goonpay</span>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Subcommand</th>
+                  <th>Command</th>
                   <th>Actions / Options</th>
                   <th>REST Endpoint(s)</th>
                   <th>Auth</th>
                 </tr>
               </thead>
               <tbody>
-                <tr><td class="mono gold">/goonbank wallet</td><td class="muted">action: balance | deposit | withdraw · amount</td><td class="mono">/api/v1/balance, /deposit, /withdraw</td><td class="muted">Bearer</td></tr>
-                <tr><td class="mono gold">/goonbank loan</td><td class="muted">action: status | borrow | repay · amount, source, full</td><td class="mono">/api/v1/loans, /loans/borrow, /loans/repay</td><td class="muted">Bearer</td></tr>
-                <tr><td class="mono gold">/goonbank bond</td><td class="muted">action: list | buy | sell · term, amount, id</td><td class="mono">/api/v1/bonds, /bonds/buy, /bonds/:id/redeem</td><td class="muted">Bearer</td></tr>
-                <tr><td class="mono gold">/goonbank reserve</td><td class="muted">action: info | stake | redeem · amount, shares, source</td><td class="mono">/api/v1/reserve, /reserve/stake, /reserve/redeem</td><td class="muted">Bearer</td></tr>
-                <tr><td class="mono gold">/goonbank goonpay</td><td class="muted">recipient, amount, from, to, note</td><td class="mono">POST /api/v1/goonpay/send</td><td class="muted">Bearer</td></tr>
-                <tr><td class="mono gold">/goonbank xc</td><td class="muted">mode: status | on | off</td><td class="mono">GET/POST /api/v1/cross-collateral</td><td class="muted">Bearer</td></tr>
-                <tr><td class="mono gold">/goonbank info</td><td class="muted">view: rates | networth | activity | health | help</td><td class="mono">/rates, /goonworth, /activity, /admin/health</td><td class="muted">Mixed</td></tr>
+                <tr><td class="mono gold">/gb help</td><td class="muted">verbose?: boolean (usage + web UI links)</td><td class="mono">POST /api/v1/discord</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/gb wallet</td><td class="muted">action: balance | deposit | withdraw · amount</td><td class="mono">/api/v1/balance, /deposit, /withdraw</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/gb loan</td><td class="muted">action: status | borrow | repay · amount, source, full</td><td class="mono">/api/v1/loans, /loans/borrow, /loans/repay</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/gb bond</td><td class="muted">action: list | buy | sell · term, amount, id</td><td class="mono">/api/v1/bonds, /bonds/buy, /bonds/:id/redeem</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/gb reserve</td><td class="muted">action: info | stake | redeem · amount, shares, source</td><td class="mono">/api/v1/reserve, /reserve/stake, /reserve/redeem</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/goonpay</td><td class="muted">standalone (also /gb goonpay) · recipient, amount, from, to, note</td><td class="mono">POST /api/v1/goonpay/send</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/gb xc</td><td class="muted">mode: status | on | off</td><td class="mono">GET/POST /api/v1/cross-collateral</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/gb info</td><td class="muted">view: rates | networth | activity | health | help</td><td class="mono">/rates, /goonworth, /activity, /admin/health</td><td class="muted">Mixed</td></tr>
               </tbody>
             </table>
           </div>

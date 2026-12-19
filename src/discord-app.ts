@@ -23,14 +23,33 @@ export interface GoonBankDiscordDeps {
   publicOrigin: string;
 }
 
-export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
-  name: 'goonbank',
-  url: 'https://goonbank.apatel.xyz/api/v1/discord',
-  commands: [
-    {
-      name: 'goonbank',
-      description: 'GoonBank savings, loans, bonds, Reserve Pool, GoonPay & GoonWorth',
-      options: [
+const GOONPAY_OPTIONS = [
+  { type: 3, name: 'recipient', description: 'Discord ID or @mention', required: true },
+  { type: 10, name: 'amount', description: 'Amount to send', required: true },
+  {
+    type: 3,
+    name: 'from',
+    description: 'Sender source',
+    required: false,
+    choices: [
+      { name: 'wallet', value: 'wallet' },
+      { name: 'deposit', value: 'deposit' },
+    ],
+  },
+  {
+    type: 3,
+    name: 'to',
+    description: 'Recipient destination',
+    required: false,
+    choices: [
+      { name: 'wallet', value: 'wallet' },
+      { name: 'deposit', value: 'deposit' },
+    ],
+  },
+  { type: 3, name: 'note', description: 'Optional note (<=60 chars)', required: false },
+];
+
+const GOONBANK_SUBCOMMANDS = [
     {
       type: 1,
       name: 'wallet',
@@ -146,31 +165,7 @@ export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
       type: 1,
       name: 'goonpay',
       description: 'Instant P2P transfer via GoonPay™',
-      options: [
-        { type: 3, name: 'recipient', description: 'Discord ID or @mention', required: true },
-        { type: 10, name: 'amount', description: 'Amount to send', required: true },
-        {
-          type: 3,
-          name: 'from',
-          description: 'Sender source',
-          required: false,
-          choices: [
-            { name: 'wallet', value: 'wallet' },
-            { name: 'deposit', value: 'deposit' },
-          ],
-        },
-        {
-          type: 3,
-          name: 'to',
-          description: 'Recipient destination',
-          required: false,
-          choices: [
-            { name: 'wallet', value: 'wallet' },
-            { name: 'deposit', value: 'deposit' },
-          ],
-        },
-        { type: 3, name: 'note', description: 'Optional note (<=60 chars)', required: false },
-      ],
+      options: GOONPAY_OPTIONS,
     },
     {
       type: 1,
@@ -224,10 +219,83 @@ export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
         { type: 4, name: 'page', description: 'Page number (for activity)', required: false },
       ],
     },
-  ],
+    {
+      type: 1,
+      name: 'help',
+      description: 'How GoonBank commands work + web UI links',
+      options: [
+        {
+          type: 5,
+          name: 'verbose',
+          description: 'Show full syntax, options, and examples',
+          required: false,
+        },
+      ],
+    },
+];
+
+export const GOONBANK_DISCORD_COMMAND_SCHEMA = {
+  name: 'goonbank',
+  url: 'https://goonbank.apatel.xyz/api/v1/discord',
+  commands: [
+    {
+      name: 'goonbank',
+      description: 'GoonBank savings, loans, bonds, Reserve Pool, GoonPay & GoonWorth',
+      options: GOONBANK_SUBCOMMANDS,
+    },
+    {
+      name: 'gb',
+      description: 'Shorthand for /goonbank',
+      options: GOONBANK_SUBCOMMANDS,
+    },
+    {
+      name: 'goonpay',
+      description: 'Send ClodCoins via GoonPay™ (¢0 bank-to-bank, flat ¢100k to wallets)',
+      options: GOONPAY_OPTIONS,
     },
   ],
 };
+
+function renderGoonBankHelp(publicOrigin: string, verbose: boolean): string {
+  const base = publicOrigin.replace(/\/+$/, '');
+  if (!verbose) {
+    return [
+      '**GoonBank Commands** · use `/goonbank` or `/gb` (plus standalone `/goonpay`)',
+      '`/gb wallet` — balance, deposit, or withdraw ClodCoins',
+      '`/gb loan` — status, borrow, or repay (builds GoonScore™)',
+      '`/gb bond` — list curve, buy 1d/3d/7d/30d bonds, or sell early',
+      '`/gb reserve` — Reserve Pool share price, stake, or redeem',
+      '`/goonpay` — instant P2P transfer (¢0 bank-to-bank, flat ¢100k to wallets)',
+      '`/gb xc` — ClodStreet Cross-Collateral status, on, or off',
+      '`/gb info` — live rates, GoonWorth™, activity, or admin health',
+      '',
+      `**Web UI:** <${base}> · [Wallet](<${base}/account/wallet>) · [GoonPay™](<${base}/account/goonpay>) · [Loans](<${base}/account/loans>) · [Bonds](<${base}/account/bonds>) · [Reserve](<${base}/account/reserve>) · [Fed](<${base}/fed>) · [Guide](<${base}/guide>)`,
+      'Tip: run `/gb help verbose:true` for full syntax & examples.',
+    ].join('\n');
+  }
+  return [
+    '**GoonBank — Full Command Guide** (`/goonbank` = `/gb`, plus standalone `/goonpay`)',
+    '**Auth:** Run any command to get a one-click Clod Connect link, or connect once at your Wallet page. Every command is verified strictly via your Clod token.',
+    '',
+    '• **Wallet:** `/gb wallet [action:balance|deposit|withdraw] [amount]`',
+    '  Ex: `/gb wallet` · `/gb wallet action:deposit amount:50000`',
+    '• **Loans:** `/gb loan [action:status|borrow|repay] [amount] [source:wallet|deposits] [full:true]`',
+    '  Ex: `/gb loan action:borrow amount:25000` · `/gb loan action:repay full:true source:deposits`',
+    '• **Bonds:** `/gb bond [action:list|buy|sell] [term:1|3|7|30] [amount] [id]`',
+    '  Ex: `/gb bond action:buy term:7 amount:10000` · `/gb bond action:sell id:12`',
+    '• **Reserve Pool:** `/gb reserve [action:info|stake|redeem] [amount|shares] [source:deposit|wallet]`',
+    '  Ex: `/gb reserve action:stake amount:50000 source:deposit` (72h lock, 0.50% exit fee, 120% floor)',
+    '• **GoonPay™:** `/goonpay recipient:@user amount:10000 [from:wallet|deposit] [to:wallet|deposit] [note]`',
+    '  ¢0 bank-to-bank & >¢10M wallet-to-deposit; flat ¢100k fee on wallet deliveries.',
+    '• **Cross-Collateral:** `/gb xc [mode:status|on|off]` — regime LTV (60%–85%); pledged deposits skip revenue share.',
+    '• **Info:** `/gb info [view:rates|networth|activity|health] [range:1d|7d|30d|all] [type] [page]`',
+    '',
+    `**Web UI:** <${base}>`,
+    `Wallet: <${base}/account/wallet> · GoonPay™: <${base}/account/goonpay> · GoonWorth™: <${base}/account/worth>`,
+    `Loans: <${base}/account/loans> · Bonds: <${base}/account/bonds> · Reserve: <${base}/account/reserve>`,
+    `Fed: <${base}/fed> · Guide: <${base}/guide> · API Docs: <${base}/api-docs>`,
+  ].join('\n');
+}
 
 function sanitizeText(raw: string): string {
   const noPings = raw
@@ -292,6 +360,7 @@ export async function handleGoonBankDiscordCommand(
   const { callV1, publicOrigin } = deps;
   // Identity comes STRICTLY from the verified Authorization: Bearer <clod_token> — NEVER from body.user_id.
   const reqType = typeof body.type === 'string' ? body.type.trim().toLowerCase() : 'command';
+  const topCmd = typeof body.command === 'string' ? body.command.trim().toLowerCase() : '';
   const rawOptions = asObj(body.options);
 
   let cmd = '';
@@ -314,6 +383,9 @@ export async function handleGoonBankDiscordCommand(
     } else {
       return reply('Unknown button action.', true);
     }
+  } else if (topCmd === 'goonpay') {
+    cmd = 'goonpay';
+    opts = { ...rawOptions };
   } else if (typeof rawOptions._sub === 'string' && rawOptions._sub.trim()) {
     cmd = rawOptions._sub.trim().toLowerCase();
   } else if (typeof rawOptions.args === 'string' && rawOptions.args.trim()) {
@@ -438,6 +510,11 @@ export async function handleGoonBankDiscordCommand(
   } else if (cmd === 'networth' || cmd === 'nw' || cmd === 'worth') {
     opts = { ...opts, view: 'networth' };
     cmd = 'info';
+  }
+
+  // 0. Dedicated HELP command (compact by default, verbose:true for full syntax & examples)
+  if (cmd === 'help') {
+    return reply(renderGoonBankHelp(publicOrigin, Boolean(opts.verbose)), true);
   }
 
   // 1. WALLET (balance | deposit | withdraw)
@@ -739,7 +816,7 @@ export async function handleGoonBankDiscordCommand(
         [
           `**ClodStreet Cross-Collateral** — ${enabled ? '**Enabled**' : 'Disabled'}`,
           `Live Regime LTV: **${fmt(ltv, 0)}%** · Pledged: **¢${fmt(res.data.pledgedAmount ?? res.data.pledged)}** · Max Pledgeable: **¢${fmt(res.data.maxPledgeable)}**`,
-          'Note: Pledged deposits earn **0%** savings yield while locked.',
+          'Note: Pledged deposits don\'t receive the depositor revenue share while locked.',
         ].join('\n'),
         true,
       );
@@ -762,20 +839,7 @@ export async function handleGoonBankDiscordCommand(
   if (cmd === 'info') {
     const view = String(opts.view ?? 'rates').toLowerCase();
     if (view === 'help') {
-      return reply(
-        [
-          '**GoonBank Commands (7)**',
-          '`wallet [balance|deposit|withdraw] [amount]` — wallet & savings',
-          '`loan [status|borrow|repay] [amount|full] [wallet|deposits]` — loans & GoonScore™',
-          '`bond [list|buy|sell] [term|id] [amount]` — fixed-term bonds',
-          '`reserve [info|stake|redeem] [amount|shares] [deposit|wallet]` — Reserve Pool shares (100.00 base)',
-          '`goonpay <@user|id> <amount> [from] [to] [note]` — instant P2P transfer',
-          '`xc [status|on|off]` — ClodStreet Cross-Collateral (no revenue share while pledged)',
-          '`info [rates|networth|activity|health|help]` — rates, GoonWorth™, history & admin health',
-          `Docs: ${publicOrigin}/api-docs`,
-        ].join('\n'),
-        true,
-      );
+      return reply(renderGoonBankHelp(publicOrigin, Boolean(opts.verbose)), true);
     }
     if (view === 'rates') {
       const res = await callV1({ method: 'GET', path: '/api/v1/rates' });

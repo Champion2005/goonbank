@@ -763,6 +763,9 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
           await load();
         } catch (err) {
           showInlineStatus('depositFeedback', err.message, 'error');
+          if (/connect clod|reconnect/i.test(err.message || '')) {
+            await load();
+          }
         } finally {
           btn.disabled = !state.data?.me?.hasClodToken;
         }

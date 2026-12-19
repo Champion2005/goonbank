@@ -22,6 +22,7 @@ import {
 import { computeGoonWorth, normalizeGoonWorthRange } from '../goonworth.js';
 import type { MacroTelemetrySnapshot } from '../macro.js';
 import {
+  ClodApiError,
   ClodClient,
   exchangeClodConnectCode,
   isTransientClodError,
@@ -2078,6 +2079,13 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             sendJson(res, 200, { ok: true, source: 'wallet', entryId, amount: normalizedAmount, sharesMinted: mint.sharesMinted, sharePrice: mint.sharePrice });
             return;
           } catch (error) {
+            if (error instanceof ClodApiError && error.status === 401) {
+              sendJson(res, 401, {
+                error: "Your Clod token expired or was revoked. Reconnect your Clod account and try again.",
+                clodReconnectRequired: true,
+              });
+              return;
+            }
             const status = isTransientClodError(error) ? 503 : 422;
             sendJson(res, status, { error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}` });
             return;
@@ -3436,6 +3444,14 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             });
             return;
           } catch (error) {
+            if (error instanceof ClodApiError && error.status === 401) {
+              db.deleteEncryptedClodToken(session.discordId);
+              sendJson(res, 401, {
+                error: "Your Clod connection expired or was revoked. Click 'Connect Clod' to reconnect.",
+                clodReconnectRequired: true,
+              });
+              return;
+            }
             if (isTransientClodError(error)) {
               const queued = db.enqueueAction({
                 id: `act-${crypto.randomUUID()}`,
@@ -3523,6 +3539,14 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             sendJson(res, 200, { ok: true, source: 'wallet', entryId, amount: normalizedAmount, sharesMinted: mint.sharesMinted, sharePrice: mint.sharePrice });
             return;
           } catch (error) {
+            if (error instanceof ClodApiError && error.status === 401) {
+              db.deleteEncryptedClodToken(session.discordId);
+              sendJson(res, 401, {
+                error: "Your Clod connection expired or was revoked. Click 'Connect Clod' to reconnect.",
+                clodReconnectRequired: true,
+              });
+              return;
+            }
             const status = isTransientClodError(error) ? 503 : 422;
             sendJson(res, status, { error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}` });
             return;

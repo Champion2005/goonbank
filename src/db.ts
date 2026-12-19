@@ -875,6 +875,22 @@ export class GoonBankDB {
     initGoonPayTables(this.sqlite);
     initGoonWorthTables(this.sqlite);
 
+    // One-time purge of dead pre-Clod-Connect ledger tokens so existing users see "Connect Clod" immediately.
+    const purgedLegacyTokens = this.sqlite
+      .prepare(`SELECT value FROM meta WHERE key = 'purged_legacy_clod_tokens_v2'`)
+      .get() as { value: string } | undefined;
+    if (!purgedLegacyTokens) {
+      this.transaction(() => {
+        this.sqlite.exec('DELETE FROM user_clod_tokens');
+        this.sqlite
+          .prepare(
+            `INSERT INTO meta (key, value) VALUES ('purged_legacy_clod_tokens_v2', '1')
+             ON CONFLICT(key) DO UPDATE SET value = '1'`,
+          )
+          .run();
+      });
+    }
+
     // Schema v2 migration: convert any legacy v1 whole-Clod rows to fixed-point cent units (x100) once.
     const verRow = this.sqlite
       .prepare(`SELECT value FROM meta WHERE key = 'schema_version'`)
