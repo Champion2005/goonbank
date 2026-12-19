@@ -1169,7 +1169,8 @@ ${API_DOCS_CLIENT_SCRIPT}
         );
         setTxt('kpiEligible', fmtNum(d.liabilities.eligible));
         setTxt('kpiLocked', fmtNum(d.liabilities.locked));
-        setTxt('kpiInterestHeading', (fedRateBps / 100).toFixed(2) + '% / d · Federal Reserve' + fedStance);
+        const policyRateBps = d.fed?.policyDailyRateBps ?? fedRateBps;
+        setTxt('kpiInterestHeading', (fedRateBps / 100).toFixed(2) + '%/d savings · ' + (policyRateBps / 100).toFixed(2) + '%/d policy');
         setTxt('kpiNextPayout', '+' + fmtNum(d.estNextTotalInterest ?? 0));
         setTxt('kpiTotalInterest', fmtNum(d.counters.cumulativeInterestPaid));
         setTxt('kpiActiveBonds', fmtNum(d.bondMarket?.activePrincipal ?? 0));
@@ -1426,7 +1427,8 @@ ${API_DOCS_CLIENT_SCRIPT}
         const res = await fetch('/api/overview', { cache: 'no-store' });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         render(await res.json());
-      } catch {
+      } catch (err) {
+        console.error('[dashboard] load/render failed:', err);
         document.getElementById('statusDot').className = 'dot err';
       }
     }

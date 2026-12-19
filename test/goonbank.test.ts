@@ -1,5 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import ts from 'typescript';
 import { GoonBankDB } from '../src/db.js';
 import { DEFAULT_LOAN_CONFIG, loadConfig } from '../src/config.js';
 import { buildGoonBankGuidePayload } from '../src/guide-data.js';
@@ -4497,6 +4498,58 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
       assert.equal(bobUnlocked.user?.unlockedShares, bobUnlocked.user?.totalShares);
     } finally {
       db.close();
+    }
+  });
+
+  it('dashboard inline scripts have valid syntax, no undefined/redeclared identifiers, and valid static DOM IDs', () => {
+    const html = renderDashboardHtml();
+    const domIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]!));
+    const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
+    assert.ok(scripts.length >= 1, 'expected at least one inline <script> block');
+
+    const compilerOptions: ts.CompilerOptions = {
+      allowJs: true,
+      checkJs: true,
+      noEmit: true,
+      target: ts.ScriptTarget.ES2022,
+      lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+    };
+    const errorCodes = new Set([2304, 2552, 2300, 2451, 2393, 2588]);
+
+    for (let idx = 0; idx < scripts.length; idx++) {
+      const code = scripts[idx]!;
+      new Function(code);
+
+      const missingIds: string[] = [];
+      for (const m of code.matchAll(/document\.getElementById\(['"]([A-Za-z0-9_-]+)['"]\)/g)) {
+        const id = m[1]!;
+        if (!domIds.has(id) && !code.includes(`id="${id}"`) && !code.includes(`id='${id}'`)) {
+          missingIds.push(id);
+        }
+      }
+      assert.deepEqual(missingIds, [], `script ${idx} references missing DOM IDs: ${missingIds.join(', ')}`);
+
+      const fileName = `dashboard_inline_${idx}.js`;
+      const host = ts.createCompilerHost(compilerOptions);
+      const origGetSourceFile = host.getSourceFile.bind(host);
+      host.getSourceFile = (f, lang) => {
+        if (f === fileName) return ts.createSourceFile(f, code, lang);
+        return origGetSourceFile(f, lang);
+      };
+      host.fileExists = (f) => f === fileName || ts.sys.fileExists(f);
+      const program = ts.createProgram([fileName], compilerOptions, host);
+      const sourceFile = program.getSourceFile(fileName);
+      assert.ok(sourceFile);
+      const diags = ts
+        .getPreEmitDiagnostics(program, sourceFile)
+        .filter((d) => errorCodes.has(d.code))
+        .map((d) => {
+          const line = d.file && d.start !== undefined
+            ? d.file.getLineAndCharacterOfPosition(d.start).line + 1
+            : 0;
+          return `L${line} [TS${d.code}]: ${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`;
+        });
+      assert.deepEqual(diags, [], `script ${idx} has static JS errors:\n${diags.join('\n')}`);
     }
   });
 });
