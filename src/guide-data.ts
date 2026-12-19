@@ -273,12 +273,14 @@ export function buildGoonBankGuidePayload(params: {
         { label: 'Cross-Collateral LTV', value: '80% of unlocked GoonBank deposits (opt-in only)' },
         { label: 'ClodStreet Margin Rates', value: 'Standard Fed+1.00% (2x) · Prime Fed+0.60% (3x) · Apex Fed+0.25% (5x)' },
         { label: 'ClodStreet Commission', value: '0.50% per buy & sell (1.00% round-trip), 0% trade tax' },
-        { label: 'Public Read-Only APIs', value: 'GET /api/guide · /api/overview · /api/fed · /api/research' },
+        { label: 'Public Read-Only APIs', value: 'GET /api/guide · /api/v1/rates · /api/fed · /api/research' },
+        { label: 'GoonBank API Docs', value: `${baseUrl}/api-docs` },
       ],
       rules: [
         'Cross-Collateral is opt-in only (off by default) under My Account -> Cross-Collateral, allowing unlocked GoonBank deposits to back up to 80% LTV of ClodStreet margin.',
         'Pledged deposits keep earning nightly GoonBank savings interest paid directly to wallet@<user>, and settle realized ClodStreet losses, deferred commissions, and liquidations up to your pledged amount.',
-        `Public unauthenticated JSON APIs are available at ${baseUrl}/api/guide (supports ?topic=quickstart|savings|loans|goonscore|fedbonds|integrations), /api/overview, /api/fed, and /api/research.`,
+        `Full Bearer-token REST API documentation for Discord slash commands and My Account actions is at ${baseUrl}/api-docs (separate from ClodStreet API docs).`,
+        `Public unauthenticated JSON APIs are available at ${baseUrl}/api/guide (supports ?topic=quickstart|savings|loans|goonscore|fedbonds|integrations), /api/v1/rates, /api/fed, and /api/research.`,
       ],
       edgeCases: [
         'Pledged deposits are locked from withdrawal, bond buys, loan collateral, and loan deposit repayments while ClodStreet XC positions are open. Opting out requires closing all XC positions first.',

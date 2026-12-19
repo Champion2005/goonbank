@@ -18,6 +18,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
           </div>
           <div class="doc-nav-right">
             <span class="mono muted" id="guideRateBadge" style="font-size:12px;">Fed: 1.00%/d</span>
+            <a href="/api-docs" data-route="/api-docs" class="btn ghost">API Docs →</a>
             <button type="button" class="btn ghost doc-details-toggle" id="guideDetailsToggle" aria-expanded="false">Full Rules &amp; Edge Cases</button>
           </div>
         </div>
@@ -278,12 +279,13 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
               </ul>
             </div>
             <div class="doc-pane">
-              <h4>Public Read-Only JSON APIs</h4>
-              <p style="margin-bottom:8px;">No sign-in required. Live terms, formulas, and rates for bots:</p>
-              <div class="code-row">
-                <div class="code" id="docApiEndpoints">GET /api/guide · /api/overview · /api/fed · /api/research</div>
+              <h4>Discord Bot &amp; REST APIs</h4>
+              <p style="margin-bottom:8px;">Read-only guide JSON and full Bearer-token <span class="mono">/api/v1/*</span> API for Discord slash commands (separate from ClodStreet&rsquo;s API):</p>
+              <div class="code-row" style="margin-bottom:8px;">
+                <div class="code" id="docApiEndpoints">GET /api/guide · GET /api/v1/rates · /api/v1/*</div>
                 <button type="button" class="btn ghost" data-copy-target="docApiEndpoints">Copy</button>
               </div>
+              <a href="/api-docs" data-route="/api-docs" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Open GoonBank API Documentation →</a>
             </div>
           </div>
           <div class="doc-details hidden">

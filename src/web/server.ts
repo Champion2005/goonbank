@@ -23,7 +23,9 @@ import {
   isTransientClodError,
   type ClodCircuitState,
   type ClodClientLike,
+  type ClodMe,
 } from '../clod.js';
+import { createClodBearerVerifier } from '../api-auth.js';
 import type { ActivityFilterType, GoonBankDB } from '../db.js';
 import { fromUnits, toUnits } from '../money.js';
 import type { PollerHandle, WorkerStatus } from '../workers/deposits.js';
@@ -69,6 +71,8 @@ export interface WebServerDeps {
   getOutboxWorker?: () => PollerHandle | null;
   getInterestScheduler: () => InterestSchedulerHandle | null;
   getInitialClodAccount: () => string | null;
+  verifyClodToken?: (token: string) => Promise<ClodMe>;
+  createUserClod?: (token: string) => ClodClientLike;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }
 
@@ -224,6 +228,18 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
   const authCrypto = deps.authCrypto ?? createAuthCrypto(db, config.discord.sessionSecret);
   const oauthEnabled = isDiscordOAuthEnabled(config.discord);
   const expectedOrigin = new URL(config.discord.redirectUri).origin;
+  const bearerVerifier = createClodBearerVerifier({
+    clodApiBaseUrl: config.clodApiBaseUrl,
+    adminIds: config.discord.adminIds,
+    verifyToken: deps.verifyClodToken,
+  });
+  const makeUserClod =
+    deps.createUserClod ??
+    ((token: string): ClodClientLike =>
+      new ClodClient({
+        baseUrl: config.clodApiBaseUrl,
+        token,
+      }));
 
   /**
    * Non-blocking snapshot reader: reads persisted SQLite vault snapshot + live circuit health
@@ -790,6 +806,1170 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         }
 
         sendJson(res, 404, { error: 'Unknown internal bridge route' }, isHead);
+        return;
+      }
+
+      // ---- Public & Bearer-Token Discord Bot / User API (/api/v1/*) ----
+      if (url.pathname.startsWith('/api/v1/')) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Discord-User-Id');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+        if (method === 'OPTIONS') {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+
+        // Public v1 rates endpoint (no Bearer token required)
+        if (url.pathname === '/api/v1/rates' && (method === 'GET' || isHead)) {
+          const now = new Date();
+          const vaultState = getNonBlockingVaultState(now);
+          const fedDecision = db.ensureFedDecisionForDate({
+            now,
+            liveVaultBalance: vaultState.vaultBalance,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+          });
+          const projectedFed = db.computeProjectedFedDecision({
+            runDate: fedDecision.runDate,
+            liveVaultBalance: vaultState.vaultBalance,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+            now,
+          });
+          const loanPool = db.getLoanPoolMetrics(
+            vaultState.vaultBalance,
+            config.loans.poolUtilizationCap,
+          );
+          const rateContext: LoanRateContext = {
+            fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+            utilizationPct: loanPool.utilizationPct,
+          };
+          const utilizationSurchargeBps = computeLoanUtilizationSurchargeBps(loanPool.utilizationPct);
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: now.toISOString(),
+              fed: fedDecision,
+              projectedFed,
+              bondRules: {
+                minPrincipal: BOND_MIN_PRINCIPAL,
+                earlyExitSpreadBps: BOND_EARLY_EXIT_SPREAD_BPS,
+                earlyExitSpreadsBps: { '1d': 50, '3d': 50, '7d': 100, '30d': 200 },
+              },
+              loanTiers: getLoanTiers(config.loans, rateContext),
+              loanPricing: {
+                fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+                utilizationPct: loanPool.utilizationPct,
+                utilizationSurchargeBps,
+              },
+              goonPay: {
+                flatFee: 1000,
+                feeRatePct: 0.2,
+                feeWaiverThreshold: 500000,
+              },
+              nextInterestRunIso: getInterestScheduler()?.getNextRunIso() ?? null,
+            },
+            isHead,
+          );
+          return;
+        }
+
+        // All other /api/v1/* endpoints strictly authenticate via personal Clod Bearer token.
+        const authRes = await bearerVerifier.authenticate(req);
+        if (!authRes.ok) {
+          sendJson(res, authRes.status, { error: authRes.error }, isHead);
+          return;
+        }
+        const apiUser = authRes.user;
+        const apiSession: AuthSession = {
+          discordId: apiUser.discordId,
+          username: apiUser.username,
+          avatar: apiUser.avatar,
+          isAdmin: apiUser.isAdmin,
+          exp: Math.floor(Date.now() / 1000) + 60,
+        };
+
+        if (url.pathname === '/api/v1/me' && (method === 'GET' || isHead)) {
+          const now = new Date();
+          if (!clod) db.settleMaturedBonds(now);
+          const vaultState = getNonBlockingVaultState(now);
+          const fedDecision = db.ensureFedDecisionForDate({
+            now,
+            liveVaultBalance: vaultState.vaultBalance,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+          });
+          const loanPool = db.getLoanPoolMetrics(
+            vaultState.vaultBalance,
+            config.loans.poolUtilizationCap,
+          );
+          const rateContext: LoanRateContext = {
+            fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+            utilizationPct: loanPool.utilizationPct,
+          };
+          const ownerDisplayMap = db.getKnownOwnersMap();
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: now.toISOString(),
+              user: {
+                discordId: apiUser.discordId,
+                username: apiUser.username,
+                avatar: apiUser.avatar,
+                isAdmin: apiUser.isAdmin,
+              },
+              ...buildPersonalSnapshot(apiSession, vaultState, ownerDisplayMap, now, rateContext),
+              queuedActions: db.getQueuedActions(apiUser.discordId, 20),
+              fed: fedDecision,
+              nextInterestRunIso: getInterestScheduler()?.getNextRunIso() ?? null,
+            },
+            isHead,
+          );
+          return;
+        }
+
+        if (url.pathname === '/api/v1/balance' && (method === 'GET' || isHead)) {
+          const now = new Date();
+          if (!clod) db.settleMaturedBonds(now);
+          const vaultState = getNonBlockingVaultState(now);
+          const fedDecision = db.ensureFedDecisionForDate({
+            now,
+            liveVaultBalance: vaultState.vaultBalance,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+          });
+          const loanPool = db.getLoanPoolMetrics(
+            vaultState.vaultBalance,
+            config.loans.poolUtilizationCap,
+          );
+          const rateContext: LoanRateContext = {
+            fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+            utilizationPct: loanPool.utilizationPct,
+          };
+          const breakdown = db.getBalanceBreakdown(apiUser.discordId, now);
+          const goonScore = db.getGoonScore(apiUser.discordId, config.loans, now, rateContext);
+          const ownerDisplayMap = db.getKnownOwnersMap();
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: now.toISOString(),
+              discordId: apiUser.discordId,
+              displayName: ownerDisplayMap.get(apiUser.discordId) ?? apiUser.username,
+              clodWalletBalance: db.getKnownOwnerWalletBalance(apiUser.discordId),
+              deposits: {
+                total: breakdown.total,
+                eligible: breakdown.eligible,
+                locked: breakdown.locked,
+                collateralLocked: breakdown.collateralLocked,
+                crossCollateralLocked: breakdown.crossCollateralLocked,
+                withdrawable: breakdown.withdrawable,
+                estimatedDailyInterest: breakdown.estimatedDailyInterest,
+              },
+              activeLoan: {
+                owed: breakdown.activeLoanOwed,
+                status: breakdown.activeLoanStatus,
+              },
+              activeBonds: {
+                count: breakdown.activeBondsCount,
+                principal: breakdown.activeBondsPrincipal,
+              },
+              goonScore: {
+                score: goonScore.score,
+                tier: goonScore.tier.name,
+              },
+            },
+            isHead,
+          );
+          return;
+        }
+
+        if (url.pathname === '/api/v1/deposit' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const amount = Number(body.amount);
+          if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+            sendJson(res, 400, { error: 'Enter a valid deposit amount' });
+            return;
+          }
+          const normalizedAmount = toUnits(amount) / 100;
+          const actionNow = new Date();
+          const correlationTag = makeCorrelationTag();
+          const clodHealth = clod?.getHealth?.();
+          if (clodHealth && clodHealth.circuitState !== 'closed') {
+            const hasSaved = Boolean(db.getEncryptedClodToken(apiUser.discordId));
+            if (hasSaved) {
+              const queued = db.enqueueAction({
+                id: `act-${crypto.randomUUID()}`,
+                clodOwner: apiUser.discordId,
+                actionType: 'deposit',
+                amount: normalizedAmount,
+                correlationTag,
+                lastError: 'Clod API offline — queued for automatic execution on recovery',
+              });
+              sendJson(res, 202, {
+                ok: true,
+                queued: true,
+                action: queued,
+                message: 'Clod API is temporarily offline — your deposit is queued and will execute automatically when Clod recovers.',
+              });
+              return;
+            }
+            sendJson(res, 503, {
+              error: 'Clod API is temporarily offline — please retry shortly (or save your token in GoonBank Wallet to enable auto-queuing).',
+            });
+            return;
+          }
+
+          const userClod = makeUserClod(apiUser.clodToken);
+          try {
+            const transfer = await userClod.send({
+              from: { name: 'wallet', owner: apiUser.discordId },
+              to: { name: config.bankWalletName, owner: config.bankClodOwner },
+              amount: normalizedAmount,
+              memo: `Deposit [${correlationTag}]`,
+            });
+            const entryId = extractClodEntryId(transfer.entry);
+            const outcome = db.ingestIncomingTransfer({
+              clodOwner: apiUser.discordId,
+              clodEntryId: entryId,
+              amount: normalizedAmount,
+              isRepaymentMemo: false,
+              createdAt: actionNow,
+            });
+            triggerBackgroundRefresh();
+            const balance = db.getBalanceBreakdown(apiUser.discordId, actionNow);
+            logger.info(`[api-v1] Deposit user=${apiUser.discordId} amount=${normalizedAmount} entry=${entryId} action=${outcome.action}`);
+            sendJson(res, 200, { ok: true, queued: false, entryId, amount: normalizedAmount, outcome, balance });
+            return;
+          } catch (error) {
+            if (isTransientClodError(error)) {
+              const hasSaved = Boolean(db.getEncryptedClodToken(apiUser.discordId));
+              if (hasSaved) {
+                const queued = db.enqueueAction({
+                  id: `act-${crypto.randomUUID()}`,
+                  clodOwner: apiUser.discordId,
+                  actionType: 'deposit',
+                  amount: normalizedAmount,
+                  correlationTag,
+                  lastError: error instanceof Error ? error.message : String(error),
+                });
+                sendJson(res, 202, {
+                  ok: true,
+                  queued: true,
+                  action: queued,
+                  message: 'Clod API is temporarily unreachable — your deposit was queued and will execute automatically on recovery.',
+                });
+                return;
+              }
+              sendJson(res, 503, {
+                error: 'Clod API is temporarily unreachable — please retry shortly (or save your token in GoonBank Wallet to enable auto-queuing).',
+              });
+              return;
+            }
+            sendJson(res, 422, {
+              error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+        }
+
+        if (url.pathname === '/api/v1/withdraw' && method === 'POST') {
+          if (!clod) {
+            sendJson(res, 503, { error: 'Bank Clod API is not configured' });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const amount = Number(body.amount);
+          if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+            sendJson(res, 400, { error: 'Enter a valid withdrawal amount' });
+            return;
+          }
+          const normalizedAmount = toUnits(amount) / 100;
+          const reqId = `api-wdr-${crypto.randomUUID()}`;
+          const correlationTag = makeCorrelationTag();
+          const now = new Date();
+          const reservation = db.reserveWithdrawal({
+            clodRequestId: reqId,
+            clodOwner: apiUser.discordId,
+            amount: normalizedAmount,
+            order: config.withdrawalOrder,
+            createdAt: now,
+          });
+          if (reservation.action !== 'reserved') {
+            const msg =
+              reservation.action === 'rejected'
+                ? `${reservation.reason} (available: ${reservation.available})`
+                : 'Duplicate withdrawal request';
+            sendJson(res, 422, { error: msg });
+            return;
+          }
+
+          const clodHealth = clod.getHealth?.();
+          if (clodHealth && clodHealth.circuitState !== 'closed') {
+            const queued = db.enqueueAction({
+              id: `act-${crypto.randomUUID()}`,
+              clodOwner: apiUser.discordId,
+              actionType: 'withdraw',
+              amount: normalizedAmount,
+              correlationTag,
+              withdrawalRequestId: reqId,
+              lastError: 'Clod API offline — queued for automatic execution on recovery',
+            });
+            sendJson(res, 202, {
+              ok: true,
+              queued: true,
+              action: queued,
+              message: 'Clod API is temporarily offline — your withdrawal is queued and will send automatically when Clod recovers.',
+            });
+            return;
+          }
+
+          try {
+            const transfer = await clod.send({
+              from: { name: config.bankWalletName, owner: config.bankClodOwner },
+              to: { name: 'wallet', owner: apiUser.discordId },
+              amount: normalizedAmount,
+              memo: `Withdraw [${correlationTag}]`,
+            });
+            const entryId = extractClodEntryId(transfer.entry);
+            db.markWithdrawalCompleted(reqId, entryId);
+            triggerBackgroundRefresh();
+            const balance = db.getBalanceBreakdown(apiUser.discordId, now);
+            logger.info(`[api-v1] Withdraw user=${apiUser.discordId} amount=${normalizedAmount} entry=${entryId}`);
+            sendJson(res, 200, { ok: true, queued: false, entryId, amount: normalizedAmount, balance });
+            return;
+          } catch (error) {
+            if (isTransientClodError(error)) {
+              const queued = db.enqueueAction({
+                id: `act-${crypto.randomUUID()}`,
+                clodOwner: apiUser.discordId,
+                actionType: 'withdraw',
+                amount: normalizedAmount,
+                correlationTag,
+                withdrawalRequestId: reqId,
+                lastError: error instanceof Error ? error.message : String(error),
+              });
+              sendJson(res, 202, {
+                ok: true,
+                queued: true,
+                action: queued,
+                message: 'Clod API is temporarily unreachable — your withdrawal was queued safely and will execute automatically on recovery.',
+              });
+              return;
+            }
+            db.refundPendingWithdrawal(reqId, reservation.deductedLots);
+            sendJson(res, 422, {
+              error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+        }
+
+        if (url.pathname === '/api/v1/queue' && (method === 'GET' || isHead)) {
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: new Date().toISOString(),
+              items: db.getQueuedActions(apiUser.discordId, 25),
+            },
+            isHead,
+          );
+          return;
+        }
+
+        if (method === 'DELETE' && url.pathname.startsWith('/api/v1/queue/')) {
+          const actionId = decodeURIComponent(url.pathname.slice('/api/v1/queue/'.length)).trim();
+          const cancelled = db.cancelQueuedAction(actionId, apiUser.discordId, apiUser.isAdmin);
+          if (!cancelled.ok) {
+            sendJson(res, cancelled.status, { error: cancelled.error });
+            return;
+          }
+          logger.info(`[api-v1] Cancelled queued action id=${actionId} by=${apiUser.discordId}`);
+          sendJson(res, 200, { ok: true, id: actionId });
+          return;
+        }
+
+        if (url.pathname === '/api/v1/loans' && (method === 'GET' || isHead)) {
+          const now = new Date();
+          const vaultState = getNonBlockingVaultState(now);
+          const fedDecision = db.ensureFedDecisionForDate({
+            now,
+            liveVaultBalance: vaultState.vaultBalance,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+          });
+          const loanPool = db.getLoanPoolMetrics(
+            vaultState.vaultBalance,
+            config.loans.poolUtilizationCap,
+          );
+          const rateContext: LoanRateContext = {
+            fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+            utilizationPct: loanPool.utilizationPct,
+          };
+          const ownerDisplayMap = db.getKnownOwnersMap();
+          const snap = buildPersonalSnapshot(apiSession, vaultState, ownerDisplayMap, now, rateContext);
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: now.toISOString(),
+              goonScore: snap.account.goonScore,
+              limits: {
+                lifetimeRepaidLoanInterest: snap.account.lifetimeRepaidLoanInterest,
+                earnedUncollateralizedCap: snap.account.earnedUncollateralizedCap,
+                tierUncollateralizedCap: snap.account.tierUncollateralizedCap,
+                personalLoanCap: snap.account.personalLoanCap,
+                maxBorrowable: snap.account.maxBorrowable,
+              },
+              openLoan: snap.openLoan,
+              loans: snap.myLoans,
+              tiers: getLoanTiers(config.loans, rateContext),
+              loanPricing: {
+                fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+                utilizationPct: loanPool.utilizationPct,
+                utilizationSurchargeBps: computeLoanUtilizationSurchargeBps(loanPool.utilizationPct),
+              },
+            },
+            isHead,
+          );
+          return;
+        }
+
+        if (method === 'GET' && /^\/api\/v1\/loans\/\d+$/.test(url.pathname)) {
+          const loanId = Number(url.pathname.slice('/api/v1/loans/'.length));
+          const detail = db.getLoanDetail(loanId);
+          if (!detail) {
+            sendJson(res, 404, { error: 'Loan not found' }, isHead);
+            return;
+          }
+          if (!apiUser.isAdmin && detail.clodOwner !== apiUser.discordId) {
+            sendJson(res, 403, { error: 'Forbidden: you can only view your own loans' }, isHead);
+            return;
+          }
+          const ownerDisplayMap = db.getKnownOwnersMap();
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: new Date().toISOString(),
+              loan: {
+                ...detail,
+                displayName: ownerDisplayMap.get(detail.clodOwner) ?? detail.clodOwner,
+              },
+              borrowerBalance: db.getBalanceBreakdown(detail.clodOwner),
+            },
+            isHead,
+          );
+          return;
+        }
+
+        if (url.pathname === '/api/v1/loans/borrow' && method === 'POST') {
+          if (!clod) {
+            sendJson(res, 503, { error: 'Bank Clod API is not configured' });
+            return;
+          }
+          const health = clod.getHealth?.();
+          if (health && health.circuitState !== 'closed') {
+            sendJson(res, 503, {
+              error: 'New loans are temporarily paused while Clod API is offline. Please try again once Clod recovers.',
+            });
+            return;
+          }
+          const body = await readJsonBody(req);
+          const amount = Number(body.amount);
+          if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+            sendJson(res, 400, { error: 'Enter a valid loan amount' });
+            return;
+          }
+          const normalizedAmount = toUnits(amount) / 100;
+          const now = new Date();
+          if (!(clod.isOutageGraceActive?.(config.defaultOutageGraceMs, now) ?? false)) {
+            db.processOverdueLoans(now);
+          }
+
+          let liveVaultBalance: number | null = null;
+          try {
+            const snapshot = await syncVaultSnapshotOnce({
+              db,
+              clod,
+              config,
+              accountUsername: getInitialClodAccount(),
+            });
+            liveVaultBalance = snapshot.vaultBalance;
+          } catch {
+            sendJson(res, 503, {
+              error: 'New loans are temporarily paused while Clod API is unreachable. Please try again shortly.',
+            });
+            return;
+          }
+
+          const reqId = `api-loan-${crypto.randomUUID()}`;
+          const reservation = db.underwriteAndReserveLoan({
+            clodRequestId: reqId,
+            clodOwner: apiUser.discordId,
+            amount: normalizedAmount,
+            liveVaultBalance,
+            loanConfig: config.loans,
+            createdAt: now,
+            now,
+          });
+          if (reservation.action !== 'reserved') {
+            sendJson(res, 422, {
+              error: reservation.action === 'rejected' ? reservation.reason : 'Loan request skipped',
+            });
+            return;
+          }
+          try {
+            const transfer = await clod.send({
+              from: { name: config.bankWalletName, owner: config.bankClodOwner },
+              to: { name: 'wallet', owner: apiUser.discordId },
+              amount: normalizedAmount,
+              memo: `Loan #${reservation.loanId}`,
+            });
+            const entryId = extractClodEntryId(transfer.entry);
+            db.activatePendingLoan(reqId, now);
+            triggerBackgroundRefresh();
+            logger.info(`[api-v1] Loan disbursed loan=#${reservation.loanId} user=${apiUser.discordId} amount=${normalizedAmount} entry=${entryId}`);
+            sendJson(res, 200, {
+              ok: true,
+              entryId,
+              loan: db.getLoanDetail(reservation.loanId),
+              balance: db.getBalanceBreakdown(apiUser.discordId, now),
+            });
+            return;
+          } catch (error) {
+            if (!isTransientClodError(error)) {
+              db.rejectPendingLoan(
+                reqId,
+                error instanceof Error ? error.message : String(error),
+                now,
+              );
+            }
+            sendJson(res, 502, {
+              error: `Loan disbursement failed: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+        }
+
+        if (url.pathname === '/api/v1/loans/repay' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const payFull = body.payFull === true;
+          const repaySource = body.source === 'deposits' ? 'deposits' : 'wallet';
+          const actionNow = new Date();
+          const scoreBefore = db.getGoonScore(apiUser.discordId, config.loans, actionNow);
+
+          if (repaySource === 'deposits') {
+            const depOutcome = db.repayLoanFromDeposits({
+              clodOwner: apiUser.discordId,
+              amount: payFull ? undefined : Number(body.amount),
+              payFull,
+              order: config.withdrawalOrder,
+              loanConfig: config.loans,
+              now: actionNow,
+            });
+            if (!depOutcome.ok) {
+              sendJson(res, 422, { error: depOutcome.error });
+              return;
+            }
+            const scoreAfter = db.getGoonScore(apiUser.discordId, config.loans, actionNow);
+            logger.info(`[api-v1] Repay from deposits user=${apiUser.discordId} loan=#${depOutcome.loanId} applied=${depOutcome.applied} closed=${depOutcome.loanClosed}`);
+            sendJson(res, 200, {
+              ok: true,
+              queued: false,
+              source: 'deposits',
+              amount: depOutcome.applied,
+              outcome: depOutcome,
+              goonScoreChange: {
+                before: scoreBefore.score,
+                after: scoreAfter.score,
+                delta: scoreAfter.score - scoreBefore.score,
+                tierBefore: scoreBefore.tier.name,
+                tierAfter: scoreAfter.tier.name,
+                dailyCap: scoreAfter.dailyCap,
+              },
+              balance: db.getBalanceBreakdown(apiUser.discordId, actionNow),
+            });
+            return;
+          }
+
+          db.accrueContinuousLoanInterest(actionNow);
+          const openLoan = db.getOpenLoanByOwner(apiUser.discordId);
+          if (!openLoan || (openLoan.status !== 'active' && openLoan.status !== 'defaulted')) {
+            sendJson(res, 400, { error: 'You do not have an active or defaulted loan to repay' });
+            return;
+          }
+          let normalizedAmount: number;
+          if (payFull) {
+            normalizedAmount = openLoan.totalOwed;
+            if (toUnits(normalizedAmount) <= 0) {
+              sendJson(res, 400, { error: 'Your loan balance is already zero' });
+              return;
+            }
+          } else {
+            const amount = Number(body.amount);
+            if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+              sendJson(res, 400, { error: 'Enter a valid repayment amount' });
+              return;
+            }
+            normalizedAmount = toUnits(amount) / 100;
+          }
+
+          const correlationTag = makeCorrelationTag();
+          const clodHealth = clod?.getHealth?.();
+          if (clodHealth && clodHealth.circuitState !== 'closed') {
+            if (db.getEncryptedClodToken(apiUser.discordId)) {
+              const queued = db.enqueueAction({
+                id: `act-${crypto.randomUUID()}`,
+                clodOwner: apiUser.discordId,
+                actionType: 'repay',
+                amount: normalizedAmount,
+                correlationTag,
+                lastError: 'Clod API offline — queued for automatic execution on recovery',
+              });
+              sendJson(res, 202, {
+                ok: true,
+                queued: true,
+                source: 'wallet',
+                action: queued,
+                message: 'Clod API is temporarily offline — your repayment is queued and will execute automatically when Clod recovers.',
+              });
+              return;
+            }
+            sendJson(res, 503, {
+              error: 'Clod API is temporarily offline — please retry shortly (or use source="deposits").',
+            });
+            return;
+          }
+
+          const userClod = makeUserClod(apiUser.clodToken);
+          try {
+            const transfer = await userClod.send({
+              from: { name: 'wallet', owner: apiUser.discordId },
+              to: { name: config.bankWalletName, owner: config.bankClodOwner },
+              amount: normalizedAmount,
+              memo: `Repay [${correlationTag}]`,
+            });
+            const entryId = extractClodEntryId(transfer.entry);
+            const outcome = db.ingestIncomingTransfer({
+              clodOwner: apiUser.discordId,
+              clodEntryId: entryId,
+              amount: normalizedAmount,
+              isRepaymentMemo: true,
+              createdAt: actionNow,
+            });
+            triggerBackgroundRefresh();
+            const scoreAfter = db.getGoonScore(apiUser.discordId, config.loans, actionNow);
+            logger.info(`[api-v1] Repay from wallet user=${apiUser.discordId} amount=${normalizedAmount} entry=${entryId} action=${outcome.action}`);
+            sendJson(res, 200, {
+              ok: true,
+              queued: false,
+              source: 'wallet',
+              entryId,
+              amount: normalizedAmount,
+              outcome,
+              goonScoreChange: {
+                before: scoreBefore.score,
+                after: scoreAfter.score,
+                delta: scoreAfter.score - scoreBefore.score,
+                tierBefore: scoreBefore.tier.name,
+                tierAfter: scoreAfter.tier.name,
+                dailyCap: scoreAfter.dailyCap,
+              },
+              balance: db.getBalanceBreakdown(apiUser.discordId, actionNow),
+            });
+            return;
+          } catch (error) {
+            if (isTransientClodError(error)) {
+              if (db.getEncryptedClodToken(apiUser.discordId)) {
+                const queued = db.enqueueAction({
+                  id: `act-${crypto.randomUUID()}`,
+                  clodOwner: apiUser.discordId,
+                  actionType: 'repay',
+                  amount: normalizedAmount,
+                  correlationTag,
+                  lastError: error instanceof Error ? error.message : String(error),
+                });
+                sendJson(res, 202, {
+                  ok: true,
+                  queued: true,
+                  source: 'wallet',
+                  action: queued,
+                  message: 'Clod API is temporarily unreachable — your repayment was queued and will execute automatically on recovery.',
+                });
+                return;
+              }
+              sendJson(res, 503, {
+                error: 'Clod API is temporarily unreachable — please retry shortly (or use source="deposits").',
+              });
+              return;
+            }
+            sendJson(res, 422, {
+              error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+        }
+
+        if (url.pathname === '/api/v1/bonds' && (method === 'GET' || isHead)) {
+          const now = new Date();
+          if (!clod) db.settleMaturedBonds(now);
+          const vaultState = getNonBlockingVaultState(now);
+          const current = db.ensureFedDecisionForDate({
+            now,
+            liveVaultBalance: vaultState.vaultBalance,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+          });
+          const projected = db.computeProjectedFedDecision({
+            runDate: current.runDate,
+            liveVaultBalance: vaultState.vaultBalance,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+            now,
+          });
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: now.toISOString(),
+              current,
+              projected,
+              bondRules: {
+                minPrincipal: BOND_MIN_PRINCIPAL,
+                earlyExitSpreadBps: BOND_EARLY_EXIT_SPREAD_BPS,
+                earlyExitSpreadsBps: { '1d': 50, '3d': 50, '7d': 100, '30d': 200 },
+              },
+              myBonds: db.getBondsByOwner(apiUser.discordId, current, now),
+              balance: db.getBalanceBreakdown(apiUser.discordId, now),
+            },
+            isHead,
+          );
+          return;
+        }
+
+        if (url.pathname === '/api/v1/bonds/buy' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const termDays = Number(body.termDays);
+          const amount = Number(body.amount);
+          const now = new Date();
+          let liveVaultBalance: number | null | undefined = undefined;
+          if (clod) {
+            const health = clod.getHealth?.();
+            if (health && health.circuitState !== 'closed') {
+              sendJson(res, 503, {
+                ok: false,
+                error: 'GoonBank Bond purchases are temporarily paused while Clod API is offline. Please try again once Clod recovers.',
+              });
+              return;
+            }
+            await settleMaturedBondsOnLedger({ db, clod, config, now, logger }).catch(() => []);
+            try {
+              const snapshot = await syncVaultSnapshotOnce({
+                db,
+                clod,
+                config,
+                accountUsername: getInitialClodAccount(),
+                now,
+              });
+              liveVaultBalance = snapshot.vaultBalance;
+            } catch {
+              sendJson(res, 503, {
+                ok: false,
+                error: 'GoonBank Bond purchases are temporarily paused while Clod API is unreachable. Please try again shortly.',
+              });
+              return;
+            }
+          } else {
+            db.settleMaturedBonds(now);
+          }
+
+          const result = db.purchaseBond({
+            clodOwner: apiUser.discordId,
+            termDays,
+            amount,
+            order: config.withdrawalOrder,
+            liveVaultBalance,
+            now,
+          });
+          if (!result.ok) {
+            sendJson(res, 422, { ok: false, error: result.error });
+            return;
+          }
+          const balance = db.getBalanceBreakdown(apiUser.discordId, now);
+          logger.info(`[api-v1] Bought ${result.bond.termDays}d Bond #${result.bond.id} user=${apiUser.discordId} principal=${result.bond.principal}`);
+          sendJson(res, 200, { ok: true, bond: result.bond, curve: result.curve, balance });
+          return;
+        }
+
+        if (method === 'POST' && /^\/api\/v1\/bonds\/\d+\/redeem$/.test(url.pathname)) {
+          const bondId = Number(url.pathname.split('/')[4]);
+          const now = new Date();
+          if (!clod) {
+            const result = db.redeemBondEarly({
+              bondId,
+              clodOwner: apiUser.discordId,
+              now,
+            });
+            if (!result.ok) {
+              sendJson(res, 422, { ok: false, error: result.error });
+              return;
+            }
+            sendJson(res, 200, {
+              ok: true,
+              bond: result.bond,
+              valuation: result.valuation,
+              payout: result.payout,
+              balance: db.getBalanceBreakdown(apiUser.discordId, now),
+            });
+            return;
+          }
+
+          const health = clod.getHealth?.();
+          if (health && health.circuitState !== 'closed') {
+            sendJson(res, 503, {
+              ok: false,
+              error: 'Clod API is currently offline — bond redemptions are temporarily paused until Clod recovers.',
+            });
+            return;
+          }
+          if (redeemingBondIds.has(bondId)) {
+            sendJson(res, 409, { ok: false, error: 'This bond redemption is already in progress.' });
+            return;
+          }
+          redeemingBondIds.add(bondId);
+          try {
+            const preview = db.previewBondRedemption({
+              bondId,
+              clodOwner: apiUser.discordId,
+              now,
+            });
+            if (!preview.ok) {
+              sendJson(res, 422, { ok: false, error: preview.error });
+              return;
+            }
+            const memo =
+              preview.targetStatus === 'matured'
+                ? `Bond #${preview.bond.id} matured`
+                : `Bond #${preview.bond.id} redeemed`;
+            let entryId: string | null = null;
+            if (preview.walletSendUnits > 0) {
+              try {
+                const transfer = await clod.send({
+                  from: { name: config.bankWalletName, owner: config.bankClodOwner },
+                  to: { name: 'wallet', owner: apiUser.discordId },
+                  amount: fromUnits(preview.walletSendUnits),
+                  memo,
+                });
+                entryId = extractClodEntryId(transfer.entry);
+              } catch (error) {
+                const status = isTransientClodError(error) ? 503 : 502;
+                sendJson(res, status, {
+                  ok: false,
+                  error: `On-ledger bond payout failed: ${error instanceof Error ? error.message : String(error)}`,
+                });
+                return;
+              }
+            }
+            const fin = db.finalizeBondSettlement({
+              bondId: preview.bond.id,
+              status: preview.targetStatus,
+              payoutUnits: preview.payoutUnits,
+              settlementMarketRateBps: preview.marketRateBps,
+              settlementEntryId: entryId,
+              garnishUnits: preview.garnishUnits,
+              awardCreditPoints: preview.targetStatus === 'matured',
+              now,
+            });
+            if (!fin.ok) {
+              sendJson(res, 422, { ok: false, error: fin.error });
+              return;
+            }
+            triggerBackgroundRefresh();
+            const payout = fromUnits(preview.payoutUnits);
+            logger.info(`[api-v1] Redeemed Bond #${fin.bond.id} user=${apiUser.discordId} status=${fin.bond.status} payout=${payout} entry=${entryId ?? 'none'}`);
+            sendJson(res, 200, {
+              ok: true,
+              bond: fin.bond,
+              valuation: preview.valuation,
+              payout,
+              walletPayout: fromUnits(preview.walletSendUnits),
+              garnishedAmount: fin.garnishedAmount,
+              entryId,
+              balance: db.getBalanceBreakdown(apiUser.discordId, now),
+            });
+            return;
+          } finally {
+            redeemingBondIds.delete(bondId);
+          }
+        }
+
+        if (url.pathname === '/api/v1/goonpay' && (method === 'GET' || isHead)) {
+          const payload = await getGoonPayOverview({
+            db,
+            clod,
+            config,
+            discordId: apiUser.discordId,
+          });
+          sendJson(res, 200, payload, isHead);
+          return;
+        }
+
+        if (url.pathname === '/api/v1/goonpay/favorites' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const recipientId = typeof body.recipientId === 'string' ? body.recipientId.trim() : '';
+          const favorite = body.favorite !== false;
+          const result = setGoonPayFavorite({
+            sqlite: db.sqlite,
+            clodOwner: apiUser.discordId,
+            recipientId,
+            favorite,
+          });
+          if (!result.ok) {
+            sendJson(res, 400, { error: result.error });
+            return;
+          }
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (url.pathname === '/api/v1/goonpay/send' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const recipientId = typeof body.recipientId === 'string' ? body.recipientId.trim() : '';
+          const amount = typeof body.amount === 'number' ? body.amount : Number(body.amount);
+          const note = typeof body.note === 'string' ? body.note : undefined;
+          const rawFrom = typeof body.fromSource === 'string' ? body.fromSource.trim() : 'wallet';
+          const rawTo = typeof body.toSource === 'string' ? body.toSource.trim() : 'wallet';
+          if (rawFrom !== 'wallet' && rawFrom !== 'deposit') {
+            sendJson(res, 400, { error: 'Invalid fromSource' });
+            return;
+          }
+          if (rawTo !== 'wallet' && rawTo !== 'deposit') {
+            sendJson(res, 400, { error: 'Invalid toSource' });
+            return;
+          }
+          const result = await executeGoonPaySend({
+            db,
+            clod,
+            authCrypto,
+            config,
+            senderId: apiUser.discordId,
+            senderUsername: apiUser.username,
+            recipientId,
+            amount,
+            note,
+            fromSource: rawFrom,
+            toSource: rawTo,
+            userClodToken: apiUser.clodToken,
+            createUserClod: makeUserClod,
+            logger,
+          });
+          if (!result.ok) {
+            sendJson(res, result.status, { error: result.error });
+            return;
+          }
+          triggerBackgroundRefresh();
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (url.pathname === '/api/v1/goonworth' && (method === 'GET' || isHead)) {
+          const range = normalizeGoonWorthRange(url.searchParams.get('range'));
+          const payload = await computeGoonWorth({
+            db,
+            clodOwner: apiUser.discordId,
+            clod,
+            bridgeSecret: config.bridgeSecret,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+            range,
+          });
+          sendJson(res, 200, payload, isHead);
+          return;
+        }
+
+        if (url.pathname === '/api/v1/cross-collateral' && (method === 'GET' || isHead)) {
+          const now = new Date();
+          const balance = db.getBalanceBreakdown(apiUser.discordId, now);
+          const cc = db.getCrossCollateralState(apiUser.discordId);
+          const maxPledgeable =
+            balance.activeLoanStatus === 'defaulted'
+              ? 0
+              : Math.max(0, Math.round((balance.total - balance.collateralLocked) * 100) / 100);
+          const ltvLimit = Math.floor(maxPledgeable * 0.8 * 100) / 100;
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: now.toISOString(),
+              crossCollateral: { ...cc, maxPledgeable, ltvLimit },
+              balance,
+            },
+            isHead,
+          );
+          return;
+        }
+
+        if (url.pathname === '/api/v1/cross-collateral' && method === 'POST') {
+          const body = await readJsonBody(req);
+          if (typeof body.enabled !== 'boolean') {
+            sendJson(res, 400, { error: 'Missing boolean "enabled" flag' });
+            return;
+          }
+          const now = new Date();
+          const resOpt = db.setCrossCollateralOptIn(apiUser.discordId, body.enabled, now);
+          if (!resOpt.ok) {
+            sendJson(res, 422, { ok: false, error: resOpt.error });
+            return;
+          }
+          const balance = db.getBalanceBreakdown(apiUser.discordId, now);
+          const maxPledgeable =
+            balance.activeLoanStatus === 'defaulted'
+              ? 0
+              : Math.max(0, Math.round((balance.total - balance.collateralLocked) * 100) / 100);
+          const ltvLimit = Math.floor(maxPledgeable * 0.8 * 100) / 100;
+          logger.info(`[api-v1] Cross-collateral opt-in user=${apiUser.discordId} enabled=${body.enabled}`);
+          sendJson(res, 200, {
+            ok: true,
+            crossCollateral: { ...resOpt.state, maxPledgeable, ltvLimit },
+            balance,
+          });
+          return;
+        }
+
+        if (url.pathname === '/api/v1/seed' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const amount = Number(body.amount);
+          if (!Number.isFinite(amount) || toUnits(amount) <= 0) {
+            sendJson(res, 400, { error: 'Enter a valid seed amount' });
+            return;
+          }
+          const normalizedAmount = toUnits(amount) / 100;
+          const clodHealth = clod?.getHealth?.();
+          if (clodHealth && clodHealth.circuitState !== 'closed') {
+            sendJson(res, 503, {
+              error: 'Clod API is currently offline — try seeding reserves again once Clod recovers.',
+            });
+            return;
+          }
+          const actionNow = new Date();
+          const seedMemo = 'SEED';
+          const userClod = makeUserClod(apiUser.clodToken);
+          try {
+            const transfer = await userClod.send({
+              from: { name: 'wallet', owner: apiUser.discordId },
+              to: { name: config.bankWalletName, owner: config.bankClodOwner },
+              amount: normalizedAmount,
+              memo: seedMemo,
+            });
+            const entryId = extractClodEntryId(transfer.entry);
+            db.insertTreasurySeedIfNew({
+              clodOwner: apiUser.discordId,
+              clodEntryId: entryId,
+              amount: normalizedAmount,
+              memo: seedMemo,
+              createdAt: actionNow,
+            });
+            triggerBackgroundRefresh();
+            logger.info(`[api-v1] Reserve seed user=${apiUser.discordId} amount=${normalizedAmount} entry=${entryId}`);
+            sendJson(res, 200, { ok: true, entryId, amount: normalizedAmount });
+            return;
+          } catch (error) {
+            const status = isTransientClodError(error) ? 503 : 422;
+            sendJson(res, status, {
+              error: `Clod transfer failed: ${error instanceof Error ? error.message : String(error)}`,
+            });
+            return;
+          }
+        }
+
+        if (url.pathname === '/api/v1/activity' && (method === 'GET' || isHead)) {
+          const now = new Date();
+          const rawPage = Number(url.searchParams.get('page') ?? '1');
+          const perPage = normalizeActivityPerPage(url.searchParams.get('perPage'));
+          const rawType = (url.searchParams.get('type') ?? 'all').trim() as ActivityFilterType;
+          const type: ActivityFilterType = VALID_ACTIVITY_TYPES.has(rawType) ? rawType : 'all';
+          const result = db.getPaginatedActivity({
+            scopedOwner: apiUser.discordId,
+            type,
+            page: Number.isFinite(rawPage) ? rawPage : 1,
+            perPage,
+          });
+          const ownerDisplayMap = db.getKnownOwnersMap();
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: now.toISOString(),
+              page: result.page,
+              perPage: result.perPage,
+              total: result.total,
+              totalPages: result.totalPages,
+              items: result.items.map((item) => ({
+                ...item,
+                displayName: ownerDisplayMap.get(item.clodOwner) ?? item.clodOwner,
+              })),
+            },
+            isHead,
+          );
+          return;
+        }
+
+        if (url.pathname === '/api/v1/admin/health' && (method === 'GET' || isHead)) {
+          if (!apiUser.isAdmin) {
+            sendJson(res, 403, { error: 'Admin access required' }, isHead);
+            return;
+          }
+          const now = new Date();
+          if (!clod) db.settleMaturedBonds(now);
+          const vaultState = getNonBlockingVaultState(now);
+          const fedDecision = db.ensureFedDecisionForDate({
+            now,
+            liveVaultBalance: vaultState.vaultBalance,
+            poolUtilizationCap: config.loans.poolUtilizationCap,
+          });
+          const bondMarket = db.getBondMarketSummary();
+          const liabilities = db.getTotalLiabilities(now);
+          const interestRuns = db.getInterestRuns(30);
+          const wealthTaxRuns = db.getWealthTaxRuns(14);
+          const counters = db.getSummaryCounters();
+          const loanPool = db.getLoanPoolMetrics(
+            vaultState.vaultBalance,
+            config.loans.poolUtilizationCap,
+          );
+          const health = computeBankHealth({
+            vaultBalance: vaultState.vaultBalance,
+            liabilities,
+            fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+            activeBondsDailyAccrual: db.getActiveBondsDailyAccrual(),
+            loanRevenue: db.getLoanRevenueStats(now),
+            wealthTaxStats: db.getWealthTaxStats(),
+            counters,
+            bondYieldPaidTotal: bondMarket.totalYieldPaid,
+            interestRuns,
+            now,
+          });
+          sendJson(
+            res,
+            200,
+            {
+              generatedAt: now.toISOString(),
+              clod: vaultState,
+              liabilities,
+              loanPool,
+              counters,
+              bondMarket,
+              health,
+              interestRuns,
+              wealthTaxRuns,
+              workers: {
+                deposits: getDepositWorker()?.getStatus() ?? PAUSED_WORKER,
+                withdrawals: getWithdrawalWorker()?.getStatus() ?? PAUSED_WORKER,
+                loanInterest: getInterestScheduler()?.getLoanTickerStatus() ?? PAUSED_WORKER,
+              },
+            },
+            isHead,
+          );
+          return;
+        }
+
+        sendJson(res, 404, { error: 'Unknown API v1 endpoint' }, isHead);
         return;
       }
 
@@ -2318,7 +3498,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           url.pathname === '/bonds' ||
           url.pathname === '/research' ||
           url.pathname === '/activity' ||
-          url.pathname === '/guide')
+          url.pathname === '/guide' ||
+          url.pathname === '/api-docs')
       ) {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',

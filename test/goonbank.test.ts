@@ -3814,4 +3814,317 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       db.close();
     }
   });
+
+  it('serves authenticated GoonBank /api/v1/* endpoints via personal Clod Bearer tokens and documents them at /api-docs', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const now = new Date();
+      let entryCounter = 9000;
+      db.saveVaultSnapshot({
+        vaultBalance: 2_000_000,
+        walletFound: true,
+        walletDisplay: 'goonbank@Champion',
+        accountUsername: 'Champion',
+        syncedAt: now.toISOString(),
+      });
+      db.upsertKnownOwners(
+        [
+          { clodOwner: 'alice', displayName: 'Alice', walletBalance: 1_000_000 },
+          { clodOwner: 'bob', displayName: 'Bob', walletBalance: 500_000 },
+          { clodOwner: 'admin-id', displayName: 'Champion', walletBalance: 1_000_000 },
+        ],
+        now,
+      );
+
+      const mockBankClod: ClodClientLike = {
+        getMe: async () => ({ id: 'admin-id', username: 'Champion' }),
+        getWallets: async () => [
+          { name: 'goonbank', owner: 'admin-id', balance: 2_000_000, display: 'goonbank@Champion' },
+          { name: 'wallet', owner: 'alice', balance: 1_000_000, display: 'Alice' },
+          { name: 'wallet', owner: 'bob', balance: 500_000, display: 'Bob' },
+        ],
+        getBankWallet: async () => ({ name: 'goonbank', owner: 'admin-id', balance: 2_000_000 }),
+        getEntries: async () => [],
+        getRequests: async () => [],
+        payRequest: async () => {
+          throw new Error('unexpected');
+        },
+        cancelRequest: async () => {
+          throw new Error('unexpected');
+        },
+        send: async (params) => {
+          entryCounter += 1;
+          return {
+            entry: { id: entryCounter, ts: new Date().toISOString(), from: params.from ?? { name: 'goonbank', owner: 'admin-id' }, to: params.to, amount: params.amount, memo: params.memo },
+            from_balance: 1_500_000,
+            to_balance: params.amount,
+          };
+        },
+      };
+
+      const makeMockUserClod = (token: string): ClodClientLike => ({
+        getMe: async () => {
+          if (token === 'tok-alice') return { id: 'alice', username: 'Alice' };
+          if (token === 'tok-admin') return { id: 'admin-id', username: 'Champion' };
+          throw new ClodApiError('Unauthorized', { status: 401, endpoint: '/me' });
+        },
+        getWallets: async () => [
+          { name: 'wallet', owner: 'alice', balance: 1_000_000, display: 'Alice' },
+          { name: 'wallet', owner: 'bob', balance: 500_000, display: 'Bob' },
+          { name: 'goonbank', owner: 'admin-id', balance: 2_000_000, display: 'goonbank@Champion' },
+        ],
+        getBankWallet: async () => null,
+        getEntries: async () => [],
+        getRequests: async () => [],
+        payRequest: async () => {
+          throw new Error('unexpected');
+        },
+        cancelRequest: async () => {
+          throw new Error('unexpected');
+        },
+        send: async (params) => {
+          entryCounter += 1;
+          return {
+            entry: {
+              id: entryCounter,
+              ts: new Date().toISOString(),
+              from: params.from ?? { name: 'wallet', owner: token === 'tok-alice' ? 'alice' : 'admin-id' },
+              to: params.to,
+              amount: params.amount,
+              memo: params.memo,
+            },
+            from_balance: 500_000,
+            to_balance: 2_500_000,
+          };
+        },
+      });
+
+      const authCrypto = new AuthCrypto('test-secret-material-for-api-v1');
+      const config = {
+        ...loadConfig({
+          PORT: '3000',
+          HOST: '127.0.0.1',
+          DB_PATH: ':memory:',
+          BANK_CLOD_OWNER: 'admin-id',
+          DISCORD_CLIENT_ID: '123456',
+          DISCORD_CLIENT_SECRET: 'secret',
+          DISCORD_REQUIRED_GUILD_ID: '999999',
+          DISCORD_REDIRECT_URI: 'http://127.0.0.1/auth/discord/callback',
+          DISCORD_ADMIN_IDS: 'admin-id',
+        }),
+        port: 0,
+      };
+
+      const handle = await startWebServer({
+        db,
+        clod: mockBankClod,
+        authCrypto,
+        config,
+        getDepositWorker: () => null,
+        getWithdrawalWorker: () => null,
+        getInterestScheduler: () => null,
+        getInitialClodAccount: () => 'Champion',
+        verifyClodToken: async (token) => {
+          if (token === 'tok-alice') return { id: 'alice', username: 'Alice' };
+          if (token === 'tok-admin') return { id: 'admin-id', username: 'Champion' };
+          throw new ClodApiError('Invalid token', { status: 401, endpoint: '/me' });
+        },
+        createUserClod: makeMockUserClod,
+        logger: { info: () => {}, warn: () => {}, error: () => {} },
+      });
+
+      try {
+        const addr = handle.server.address();
+        assert.ok(addr && typeof addr === 'object');
+        const base = `http://127.0.0.1:${addr.port}`;
+        const aliceHeaders = {
+          Authorization: 'Bearer tok-alice',
+          'X-Discord-User-Id': 'alice',
+          'Content-Type': 'application/json',
+        };
+        const adminHeaders = {
+          Authorization: 'Bearer tok-admin',
+          'X-Discord-User-Id': 'admin-id',
+          'Content-Type': 'application/json',
+        };
+
+        // 1. Public rates endpoint works without auth
+        const ratesRes = await fetch(`${base}/api/v1/rates`);
+        assert.equal(ratesRes.status, 200);
+        const rates = (await ratesRes.json()) as Record<string, any>;
+        assert.ok(rates.fed && typeof rates.fed.baseDailyRateBps === 'number');
+        assert.ok(Array.isArray(rates.loanTiers) && rates.loanTiers.length === 4);
+        assert.ok(rates.bondRules && rates.goonPay);
+
+        // 2. Auth guards: missing token -> 401, invalid token -> 401, mismatched X-Discord-User-Id -> 403
+        assert.equal((await fetch(`${base}/api/v1/me`)).status, 401);
+        assert.equal(
+          (await fetch(`${base}/api/v1/me`, { headers: { Authorization: 'Bearer nope' } })).status,
+          401,
+        );
+        assert.equal(
+          (
+            await fetch(`${base}/api/v1/me`, {
+              headers: { Authorization: 'Bearer tok-alice', 'X-Discord-User-Id': 'bob' },
+            })
+          ).status,
+          403,
+        );
+
+        // 3. Deposit directly with Bearer token (even though Alice has no saved token in DB!)
+        const depRes = await fetch(`${base}/api/v1/deposit`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ amount: 250_000, discordId: 'bob' }), // discordId must be ignored
+        });
+        assert.equal(depRes.status, 200);
+        const dep = (await depRes.json()) as Record<string, any>;
+        assert.equal(dep.ok, true);
+        assert.equal(dep.balance.total, 250_000);
+        assert.equal(db.getBalanceBreakdown('bob').total, 0);
+
+        // 4. Balance & me
+        const balRes = await fetch(`${base}/api/v1/balance`, { headers: aliceHeaders });
+        assert.equal(balRes.status, 200);
+        const bal = (await balRes.json()) as Record<string, any>;
+        assert.equal(bal.discordId, 'alice');
+        assert.equal(bal.deposits.total, 250_000);
+
+        const meRes = await fetch(`${base}/api/v1/me`, { headers: aliceHeaders });
+        assert.equal(meRes.status, 200);
+        const me = (await meRes.json()) as Record<string, any>;
+        assert.equal(me.user.discordId, 'alice');
+
+        // 5. Withdraw
+        const wdrRes = await fetch(`${base}/api/v1/withdraw`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ amount: 50_000 }),
+        });
+        assert.equal(wdrRes.status, 200);
+        const wdr = (await wdrRes.json()) as Record<string, any>;
+        assert.equal(wdr.balance.total, 200_000);
+
+        // 6. Bonds buy, list, redeem
+        const buyBondRes = await fetch(`${base}/api/v1/bonds/buy`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ termDays: 7, amount: 10_000 }),
+        });
+        assert.equal(buyBondRes.status, 200);
+        const bought = (await buyBondRes.json()) as Record<string, any>;
+        assert.equal(bought.bond.principal, 10_000);
+
+        const bondsListRes = await fetch(`${base}/api/v1/bonds`, { headers: aliceHeaders });
+        assert.equal(bondsListRes.status, 200);
+        const bondsList = (await bondsListRes.json()) as Record<string, any>;
+        assert.equal(bondsList.myBonds.length, 1);
+
+        const redeemRes = await fetch(`${base}/api/v1/bonds/${bought.bond.id}/redeem`, {
+          method: 'POST',
+          headers: aliceHeaders,
+        });
+        assert.equal(redeemRes.status, 200);
+        const redeemed = (await redeemRes.json()) as Record<string, any>;
+        assert.equal(redeemed.ok, true);
+
+        // 7. Loans borrow, list, repay (deposits + wallet)
+        const borrowRes = await fetch(`${base}/api/v1/loans/borrow`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ amount: 10_000 }),
+        });
+        assert.equal(borrowRes.status, 200);
+        const borrowed = (await borrowRes.json()) as Record<string, any>;
+        assert.equal(borrowed.loan.status, 'active');
+
+        const loansRes = await fetch(`${base}/api/v1/loans`, { headers: aliceHeaders });
+        assert.equal(loansRes.status, 200);
+        const loansJson = (await loansRes.json()) as Record<string, any>;
+        assert.ok(loansJson.openLoan && loansJson.openLoan.id === borrowed.loan.id);
+
+        const repayDepRes = await fetch(`${base}/api/v1/loans/repay`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ source: 'deposits', amount: 1_000 }),
+        });
+        assert.equal(repayDepRes.status, 200);
+
+        const repayWalRes = await fetch(`${base}/api/v1/loans/repay`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ source: 'wallet', payFull: true }),
+        });
+        assert.equal(repayWalRes.status, 200);
+        const repaidWal = (await repayWalRes.json()) as Record<string, any>;
+        assert.equal(repaidWal.source, 'wallet');
+        assert.equal(repaidWal.outcome.loanClosed, true);
+
+        // 8. Cross-collateral GET/POST
+        const xcOn = await fetch(`${base}/api/v1/cross-collateral`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ enabled: true }),
+        });
+        assert.equal(xcOn.status, 200);
+        assert.equal(((await xcOn.json()) as any).crossCollateral.enabled, true);
+
+        const xcGet = await fetch(`${base}/api/v1/cross-collateral`, { headers: aliceHeaders });
+        assert.equal(xcGet.status, 200);
+        assert.equal(((await xcGet.json()) as any).crossCollateral.enabled, true);
+
+        // 9. GoonPay overview, favorite, send (directly using Bearer token!), GoonWorth, seed, activity
+        assert.equal((await fetch(`${base}/api/v1/goonpay`, { headers: aliceHeaders })).status, 200);
+        const favRes = await fetch(`${base}/api/v1/goonpay/favorites`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ recipientId: 'bob', favorite: true }),
+        });
+        assert.equal(favRes.status, 200);
+
+        const gpSendRes = await fetch(`${base}/api/v1/goonpay/send`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ recipientId: 'bob', amount: 5_000, fromSource: 'wallet', toSource: 'wallet', note: 'api test' }),
+        });
+        assert.equal(gpSendRes.status, 200);
+        assert.equal(((await gpSendRes.json()) as any).ok, true);
+
+        assert.equal((await fetch(`${base}/api/v1/goonworth?range=7d`, { headers: aliceHeaders })).status, 200);
+
+        const seedRes = await fetch(`${base}/api/v1/seed`, {
+          method: 'POST',
+          headers: aliceHeaders,
+          body: JSON.stringify({ amount: 12_345 }),
+        });
+        assert.equal(seedRes.status, 200);
+        assert.equal(((await seedRes.json()) as any).amount, 12_345);
+
+        const actRes = await fetch(`${base}/api/v1/activity?type=all&page=1&perPage=10`, {
+          headers: aliceHeaders,
+        });
+        assert.equal(actRes.status, 200);
+        assert.ok(((await actRes.json()) as any).total > 0);
+
+        // 10. Queue + Admin health gating
+        assert.equal((await fetch(`${base}/api/v1/queue`, { headers: aliceHeaders })).status, 200);
+        assert.equal((await fetch(`${base}/api/v1/admin/health`, { headers: aliceHeaders })).status, 403);
+        const adminHRes = await fetch(`${base}/api/v1/admin/health`, { headers: adminHeaders });
+        assert.equal(adminHRes.status, 200);
+        assert.ok(((await adminHRes.json()) as any).health);
+
+        // 11. /api-docs page serves HTML & linked from /guide
+        const docsRes = await fetch(`${base}/api-docs`);
+        assert.equal(docsRes.status, 200);
+        const html = await docsRes.text();
+        assert.ok(html.includes('id="page-api-docs"'));
+        const guideSlice = html.slice(html.indexOf('id="page-guide"'), html.indexOf('id="page-api-docs"'));
+        assert.ok(guideSlice.includes('href="/api-docs"'));
+      } finally {
+        await handle.stop();
+      }
+    } finally {
+      db.close();
+    }
+  });
 });

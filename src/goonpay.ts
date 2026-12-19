@@ -514,6 +514,7 @@ export async function executeGoonPaySend(params: {
   note?: string | null;
   fromSource?: GoonPayChannel;
   toSource?: GoonPayChannel;
+  userClodToken?: string;
   createUserClod?: (token: string) => ClodClientLike;
   now?: Date;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
@@ -559,23 +560,27 @@ export async function executeGoonPaySend(params: {
 
   let decryptedToken = '';
   if (needsToken) {
-    const storedToken = db.getEncryptedClodToken(trimmedSender);
-    if (!storedToken) {
-      return {
-        ok: false,
-        status: 400,
-        error: 'Save your personal Clod API token in My Account → Wallet first to send from your Clod wallet',
-      };
+    if (typeof params.userClodToken === 'string' && params.userClodToken.trim().length > 0) {
+      decryptedToken = params.userClodToken.trim();
+    } else {
+      const storedToken = db.getEncryptedClodToken(trimmedSender);
+      if (!storedToken) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'Save your personal Clod API token in My Account → Wallet first to send from your Clod wallet',
+        };
+      }
+      const dec = authCrypto.decryptSecret(storedToken.encryptedToken);
+      if (!dec) {
+        return {
+          ok: false,
+          status: 500,
+          error: 'Saved Clod token could not be decrypted — please re-save your token in Wallet',
+        };
+      }
+      decryptedToken = dec;
     }
-    const dec = authCrypto.decryptSecret(storedToken.encryptedToken);
-    if (!dec) {
-      return {
-        ok: false,
-        status: 500,
-        error: 'Saved Clod token could not be decrypted — please re-save your token in Wallet',
-      };
-    }
-    decryptedToken = dec;
   }
 
   if (needsClod) {

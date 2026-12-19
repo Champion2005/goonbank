@@ -1,6 +1,7 @@
 import { DASHBOARD_STYLES } from './styles.js';
 import { ACCOUNT_CLIENT_SCRIPT, ACCOUNT_PAGE_HTML } from './account-view.js';
 import { ACTIVITY_CLIENT_SCRIPT } from './activity-view.js';
+import { API_DOCS_CLIENT_SCRIPT, API_DOCS_PAGE_HTML } from './api-docs-view.js';
 import { BONDS_CLIENT_SCRIPT } from './bonds-view.js';
 import { FED_CLIENT_SCRIPT, FED_PAGE_HTML } from './fed-view.js';
 import { GOONPAY_CLIENT_SCRIPT } from './goonpay-view.js';
@@ -193,6 +194,8 @@ ${ACCOUNT_PAGE_HTML}
 ${FED_PAGE_HTML}
 
 ${GUIDE_PAGE_HTML}
+
+${API_DOCS_PAGE_HTML}
   </div>
 
   <!-- Loan / Borrower Detail Modal -->
@@ -245,6 +248,7 @@ ${GUIDE_PAGE_HTML}
       '/fed': { page: 'page-fed', nav: '/fed' },
       '/research': { page: 'page-fed', nav: '/fed' },
       '/guide': { page: 'page-guide', nav: '/guide' },
+      '/api-docs': { page: 'page-api-docs', nav: '/guide' },
     };
 
     const DEFAULT_LOAN_TIERS = [
@@ -986,6 +990,8 @@ ${GOONPAY_CLIENT_SCRIPT}
 ${GOONWORTH_CLIENT_SCRIPT}
 
 ${GUIDE_CLIENT_SCRIPT}
+
+${API_DOCS_CLIENT_SCRIPT}
 
     function renderAuthState(d) {
       const authArea = document.getElementById('authArea');

@@ -1,0 +1,356 @@
+export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (/api-docs) -->
+    <main id="page-api-docs" class="page">
+      <div class="loan-masthead">
+        <div>
+          <h1 class="loan-masthead-title">GoonBank <em>API</em></h1>
+          <p class="muted" style="font-size:13px;margin-top:4px;">Dedicated REST API for Discord slash commands &amp; user integrations · Separate from the ClodStreet API.</p>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="mono muted" id="apiDocsBaseUrl" style="font-size:12px;">https://goonbank.apatel.xyz</span>
+          <a href="/guide" data-route="/guide" class="btn ghost">← Back to Guide</a>
+        </div>
+      </div>
+
+      <div class="stack">
+        <!-- Auth & Security -->
+        <section class="card highlight">
+          <div class="section-head" style="margin-bottom:12px;">
+            <h2 class="section-title">Authentication &amp; Security</h2>
+            <a href="https://clodstreet.apatel.xyz/api-docs" target="_blank" rel="noopener noreferrer" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">ClodStreet API Docs ↗</a>
+          </div>
+          <div class="doc-cols" style="margin-bottom:14px;">
+            <div class="doc-pane">
+              <h4>Per-User Bearer Token</h4>
+              <ul>
+                <li>Every authenticated <span class="mono">/api/v1/*</span> route requires <span class="mono">Authorization: Bearer &lt;clod_token&gt;</span> (from <a class="doc-link" href="https://clod.boratto.ca/" target="_blank" rel="noopener noreferrer">clod.boratto.ca</a>).</li>
+                <li>GoonBank verifies tokens against Clod <span class="mono">/me</span> (60s SHA-256 hash cache; raw tokens are never logged or stored).</li>
+                <li><strong>Zero impersonation:</strong> all actions derive the caller strictly from the verified token owner. Any <span class="mono">discordId</span> or <span class="mono">owner</span> field in bodies/queries is ignored.</li>
+              </ul>
+            </div>
+            <div class="doc-pane">
+              <h4>Discord Bot Pattern</h4>
+              <ul>
+                <li>Provide a one-time ephemeral <span class="mono">/link token:&lt;clod_token&gt;</span> command in your bot (encrypted at rest, keyed by <span class="mono">interaction.user.id</span>) plus <span class="mono">/unlink</span>.</li>
+                <li>Optional defense-in-depth header: send <span class="mono">X-Discord-User-Id: &lt;interaction.user.id&gt;</span>. If it does not match the token owner, GoonBank returns <span class="mono">403</span>.</li>
+                <li>CORS is enabled on <span class="mono">/api/v1/*</span>; <span class="mono">POST</span>/<span class="mono">DELETE</span> routes do not require browser cookies or CSRF headers.</li>
+              </ul>
+            </div>
+          </div>
+          <div class="code-row">
+            <div class="code" id="apiQuickstartCurl">curl -H "Authorization: Bearer $CLOD_TOKEN" -H "X-Discord-User-Id: $DISCORD_ID" https://goonbank.apatel.xyz/api/v1/balance</div>
+            <button type="button" class="btn ghost" data-copy-target="apiQuickstartCurl">Copy</button>
+          </div>
+        </section>
+
+        <!-- Discord Slash Command Map -->
+        <section class="card">
+          <div class="section-head" style="margin-bottom:10px;">
+            <h2 class="section-title">Discord Slash Command Map</h2>
+            <span class="mono muted" style="font-size:12px;">12 ready-to-wire commands</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Slash Command</th>
+                  <th>Endpoint</th>
+                  <th>Auth</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="mono gold">/balance</td><td class="mono">GET /api/v1/balance</td><td class="muted">Bearer</td><td>Compact wallet, deposits, loan, bonds &amp; GoonScore™</td></tr>
+                <tr><td class="mono gold">/deposit</td><td class="mono">POST /api/v1/deposit</td><td class="muted">Bearer</td><td>Uses caller token directly (no web save needed)</td></tr>
+                <tr><td class="mono gold">/withdraw</td><td class="mono">POST /api/v1/withdraw</td><td class="muted">Bearer</td><td>LIFO withdrawal; returns 202 if queued during outage</td></tr>
+                <tr><td class="mono gold">/borrow</td><td class="mono">POST /api/v1/loans/borrow</td><td class="muted">Bearer</td><td>7d fixed-rate loan to caller&rsquo;s Clod wallet</td></tr>
+                <tr><td class="mono gold">/repay</td><td class="mono">POST /api/v1/loans/repay</td><td class="muted">Bearer</td><td>Supports wallet or deposits, partial or payFull</td></tr>
+                <tr><td class="mono gold">/bond-buy</td><td class="mono">POST /api/v1/bonds/buy</td><td class="muted">Bearer</td><td>Lock 1d / 3d / 7d / 30d bond from unlocked deposits</td></tr>
+                <tr><td class="mono gold">/bond-sell</td><td class="mono">POST /api/v1/bonds/:id/redeem</td><td class="muted">Bearer</td><td>Mark-to-market early buyback direct to wallet</td></tr>
+                <tr><td class="mono gold">/goonpay</td><td class="mono">POST /api/v1/goonpay/send</td><td class="muted">Bearer</td><td>Instant wallet/deposit P2P transfer (0 fee &gt;500k)</td></tr>
+                <tr><td class="mono gold">/networth</td><td class="mono">GET /api/v1/goonworth</td><td class="muted">Bearer</td><td>Live balance sheet + history (?range=1d|7d|30d|all)</td></tr>
+                <tr><td class="mono gold">/xc</td><td class="mono">POST /api/v1/cross-collateral</td><td class="muted">Bearer</td><td>Opt in/out of 80% LTV ClodStreet cross-collateral</td></tr>
+                <tr><td class="mono gold">/seed</td><td class="mono">POST /api/v1/seed</td><td class="muted">Bearer</td><td>Seed vault reserves with SEED memo (non-withdrawable)</td></tr>
+                <tr><td class="mono gold">/activity</td><td class="mono">GET /api/v1/activity</td><td class="muted">Bearer</td><td>Caller&rsquo;s own paginated transaction history</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Category Filter Bar -->
+        <div class="doc-nav-bar" style="padding-top:0;">
+          <div class="tabs" id="apiDocsCategoryTabs" role="tablist" aria-label="API endpoint categories">
+            <button type="button" class="tab active" data-api-cat="all">All</button>
+            <button type="button" class="tab" data-api-cat="account">Account &amp; Wallet</button>
+            <button type="button" class="tab" data-api-cat="loans">Loans</button>
+            <button type="button" class="tab" data-api-cat="bonds">Bonds</button>
+            <button type="button" class="tab" data-api-cat="goonpay">GoonPay™ &amp; Worth</button>
+            <button type="button" class="tab" data-api-cat="other">XC, Seed &amp; Activity</button>
+            <button type="button" class="tab" data-api-cat="public">Public &amp; Admin</button>
+          </div>
+          <span class="mono muted" style="font-size:11.5px;">Errors: 400 · 401 · 403 · 404 · 409 · 422 · 502 · 503</span>
+        </div>
+
+        <!-- ACCOUNT & WALLET -->
+        <section class="card api-doc-card" data-api-cat="account">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/me</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Full personal account snapshot: balance breakdown, GoonScore™, loan limits, open loan, loan history, cross-collateral state, queued actions, Federal Reserve decision, and next interest timestamp.</p>
+          <pre class="api-pre">{ "generatedAt": "...", "user": { "discordId": "...", "username": "...", "isAdmin": false }, "account": { "total": 500000, "withdrawable": 400000, "goonScore": { "score": 612, "tier": { "name": "Prime" } } }, "openLoan": null, "queuedActions": [] }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="account">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/balance</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Compact balance summary built for Discord <span class="mono">/balance</span> embeds.</p>
+          <pre class="api-pre">{
+  "discordId": "1234567890",
+  "displayName": "Alice",
+  "clodWalletBalance": 250000,
+  "deposits": { "total": 500000, "eligible": 450000, "locked": 50000, "collateralLocked": 0, "crossCollateralLocked": 0, "withdrawable": 500000, "estimatedDailyInterest": 4500 },
+  "activeLoan": { "owed": 0, "status": null },
+  "activeBonds": { "count": 1, "principal": 50000 },
+  "goonScore": { "score": 612, "tier": "Prime" }
+}</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="account">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/deposit</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Moves ClodCoins from the caller&rsquo;s personal <span class="mono">wallet</span> into GoonBank using the Bearer token directly. Returns <span class="mono">202</span> if queued during a Clod outage (requires a saved token in GoonBank Wallet), or <span class="mono">503</span> otherwise.</p>
+          <pre class="api-pre">// Request
+{ "amount": 25000 }
+
+// 200 Response
+{ "ok": true, "queued": false, "entryId": "8401", "amount": 25000, "outcome": { "action": "deposited", "amount": 25000 }, "balance": { "total": 525000, "withdrawable": 525000 } }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="account">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/withdraw</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">LIFO withdrawal of unlocked deposits directly to the caller&rsquo;s Clod <span class="mono">wallet</span>. Returns <span class="mono">202</span> if safely queued during a Clod API outage, or <span class="mono">422</span> if insufficient withdrawable balance.</p>
+          <pre class="api-pre">// Request
+{ "amount": 10000 }
+
+// 200 Response
+{ "ok": true, "queued": false, "entryId": "8402", "amount": 10000, "balance": { "total": 515000, "withdrawable": 515000 } }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="account">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/queue</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Lists the caller&rsquo;s queued outage actions (up to 25). Cancel a pending action with <span class="mono">DELETE /api/v1/queue/:id</span>.</p>
+          <pre class="api-pre">{ "generatedAt": "...", "items": [{ "id": "act-...", "actionType": "withdraw", "amount": 10000, "status": "queued" }] }</pre>
+        </section>
+
+        <!-- LOANS -->
+        <section class="card api-doc-card" data-api-cat="loans">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/loans</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Returns caller&rsquo;s GoonScore™, borrowing limits, active/defaulted open loan (with GoonScore™ payoff preview), loan history, tiers, and live pricing. Fetch a single loan via <span class="mono">GET /api/v1/loans/:id</span> (403 if not owner/admin).</p>
+          <pre class="api-pre">{ "goonScore": { "score": 612, "tier": { "name": "Prime" } }, "limits": { "earnedUncollateralizedCap": 25000, "personalLoanCap": 500000, "maxBorrowable": 500000 }, "openLoan": null, "loans": [] }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="loans">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/loans/borrow</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Underwrites and disburses a 7-day fixed-rate loan directly to the caller&rsquo;s Clod <span class="mono">wallet</span>. Rate locks as Federal Reserve base + tier credit spread + utilization surcharge (&gt;50% pool).</p>
+          <pre class="api-pre">// Request
+{ "amount": 50000 }
+
+// 200 Response
+{ "ok": true, "entryId": "8403", "loan": { "id": 146, "principal": 50000, "dailyRateBps": 1000, "status": "active" }, "balance": { "total": 515000, "collateralLocked": 5000 } }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="loans">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/loans/repay</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Repays the caller&rsquo;s open loan from <span class="mono">"wallet"</span> (uses Bearer token directly) or <span class="mono">"deposits"</span>. Set <span class="mono">payFull: true</span> to close to 0.00 in one call.</p>
+          <pre class="api-pre">// Request
+{ "source": "wallet", "payFull": true }
+// or: { "source": "deposits", "amount": 25000 }
+
+// 200 Response
+{ "ok": true, "queued": false, "source": "wallet", "entryId": "8404", "amount": 50120.5, "goonScoreChange": { "before": 612, "after": 662, "delta": 50 }, "balance": { "total": 515000 } }</pre>
+        </section>
+
+        <!-- BONDS -->
+        <section class="card api-doc-card" data-api-cat="bonds">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/bonds</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Returns today&rsquo;s locked bond curve, live projection, early-exit spread rules, caller&rsquo;s bonds with live Mark-to-Market valuation, and balance breakdown.</p>
+          <pre class="api-pre">{ "current": { "runDate": "2026-12-18", "curve": [{ "termDays": 7, "dailyRateBps": 130, "totalReturnPct": 9.46 }] }, "myBonds": [], "balance": { "withdrawable": 515000 } }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="bonds">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/bonds/buy</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Locks unlocked GoonBank deposits into a fixed-rate bond (<span class="mono">termDays</span>: <span class="mono">1</span>, <span class="mono">3</span>, <span class="mono">7</span>, or <span class="mono">30</span>; min principal <span class="mono">10 CC</span>). Maturity pays Face Value directly to <span class="mono">wallet</span>.</p>
+          <pre class="api-pre">// Request
+{ "termDays": 7, "amount": 25000 }
+
+// 200 Response
+{ "ok": true, "bond": { "id": 8, "termDays": 7, "principal": 25000, "lockedDailyRateBps": 130, "faceValue": 27365.43, "status": "active" }, "balance": { "withdrawable": 490000 } }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="bonds">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/bonds/:id/redeem</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Sells an active bond early at live Mark-to-Market PV minus term spread (0.50% 1d/3d · 1.00% 7d · 2.00% 30d), or settles a matured bond. Pays directly on-ledger to <span class="mono">wallet</span> (defaulted loans garnished first).</p>
+          <pre class="api-pre">// 200 Response
+{ "ok": true, "bond": { "id": 8, "status": "redeemed_early" }, "payout": 24875, "walletPayout": 24875, "garnishedAmount": 0, "entryId": "8405" }</pre>
+        </section>
+
+        <!-- GOONPAY & GOONWORTH -->
+        <section class="card api-doc-card" data-api-cat="goonpay">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/goonpay</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Returns caller&rsquo;s wallet/deposit balances, fee waiver status (&gt;500,000 CC in deposits = ¢0 fee), favourites, recipient directory, and recent GoonPay™ transfers.</p>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="goonpay">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/goonpay/send</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Sends ClodCoins between <span class="mono">"wallet"</span> or <span class="mono">"deposit"</span> sources and destinations. Uses the Bearer token directly when <span class="mono">fromSource</span> is <span class="mono">"wallet"</span>.</p>
+          <pre class="api-pre">// Request
+{ "recipientId": "347190138901626881", "amount": 5000, "fromSource": "wallet", "toSource": "deposit", "note": "lunch" }
+
+// 200 Response
+{ "ok": true, "amount": 5000, "fee": 0, "feeWaived": true, "totalDebited": 5000, "transferEntryId": "8406" }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="goonpay">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/goonpay/favorites</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Stars or unstars a GoonPay™ recipient.</p>
+          <pre class="api-pre">// Request
+{ "recipientId": "347190138901626881", "favorite": true }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="goonpay">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/goonworth?range=7d</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Live net worth combining Clod wallet + GoonBank deposits + active bonds (MTM) + ClodStreet equity (excluding XC margin) − active loans. <span class="mono">range</span> accepts <span class="mono">1d</span>, <span class="mono">7d</span>, <span class="mono">30d</span>, or <span class="mono">all</span>.</p>
+        </section>
+
+        <!-- XC, SEED & ACTIVITY -->
+        <section class="card api-doc-card" data-api-cat="other">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/cross-collateral</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;"><span class="mono">GET</span> returns opt-in status, max pledgeable, 80% LTV limit, pledged amount, and total seized. <span class="mono">POST</span> toggles opt-in via <span class="mono">{ "enabled": true | false }</span> (disabling requires 0 pledged).</p>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="other">
+          <div class="api-endpoint-head">
+            <span class="api-method post">POST</span>
+            <span class="api-path">/api/v1/seed</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Transfers ClodCoins from the caller&rsquo;s wallet to GoonBank vault reserves with memo <span class="mono">SEED</span>. Does <strong>not</strong> add to withdrawable deposits.</p>
+          <pre class="api-pre">// Request
+{ "amount": 100000 }
+
+// 200 Response
+{ "ok": true, "entryId": "8407", "amount": 100000 }</pre>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="other">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/activity?type=all&amp;page=1&amp;perPage=25</span>
+            <span class="api-auth-label">Bearer Clod Token</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Paginated transaction history strictly scoped to the caller. <span class="mono">type</span> supports <span class="mono">all</span>, <span class="mono">deposit</span>, <span class="mono">withdrawal</span>, <span class="mono">borrow</span>, <span class="mono">repayment</span>, <span class="mono">collateral_seizure</span>, <span class="mono">bond_buy</span>, <span class="mono">bond_mature</span>, <span class="mono">bond_redeem</span>, <span class="mono">cross_collateral_seizure</span>, <span class="mono">wealth_tax</span>, <span class="mono">interest</span>, <span class="mono">seed</span>. <span class="mono">perPage</span> accepts <span class="mono">10</span>, <span class="mono">25</span>, or <span class="mono">100</span>.</p>
+        </section>
+
+        <!-- PUBLIC & ADMIN -->
+        <section class="card api-doc-card" data-api-cat="public">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/rates</span>
+            <span class="api-auth-label">Public (No Auth)</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Returns live Federal Reserve decision &amp; bond curve, projected next decision, bond rules, loan tiers &amp; pricing, GoonPay™ fee rules, and next midnight ET interest timestamp.</p>
+        </section>
+
+        <section class="card api-doc-card" data-api-cat="public">
+          <div class="api-endpoint-head">
+            <span class="api-method get">GET</span>
+            <span class="api-path">/api/v1/admin/health</span>
+            <span class="api-auth-label">Admin Bearer Only</span>
+          </div>
+          <p class="muted" style="font-size:13px;">Strictly restricted to Discord IDs in <span class="mono">DISCORD_ADMIN_IDS</span> (<span class="mono">403</span> for non-admins). Returns live vault solvency, daily burn breakdown, runway days, next seed forecast, wealth tax runs, interest runs, and worker health.</p>
+        </section>
+      </div>
+    </main>`;
+
+export const API_DOCS_CLIENT_SCRIPT = `    (function bindApiDocs() {
+      const baseEl = document.getElementById('apiDocsBaseUrl');
+      const quickEl = document.getElementById('apiQuickstartCurl');
+      if (baseEl && window.location.origin) {
+        baseEl.textContent = window.location.origin;
+      }
+      if (quickEl && window.location.origin) {
+        quickEl.textContent = 'curl -H "Authorization: Bearer $CLOD_TOKEN" -H "X-Discord-User-Id: $DISCORD_ID" ' + window.location.origin + '/api/v1/balance';
+      }
+      document.getElementById('apiDocsCategoryTabs')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-api-cat]');
+        if (!btn) return;
+        const cat = btn.dataset.apiCat || 'all';
+        document.querySelectorAll('#apiDocsCategoryTabs .tab').forEach((t) => {
+          t.classList.toggle('active', t.dataset.apiCat === cat);
+        });
+        document.querySelectorAll('#page-api-docs .api-doc-card').forEach((card) => {
+          const show = cat === 'all' || card.dataset.apiCat === cat;
+          card.classList.toggle('hidden', !show);
+        });
+      });
+    })();`;
