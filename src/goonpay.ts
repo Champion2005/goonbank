@@ -12,11 +12,13 @@ import { formatClod, fromUnits, toUnits } from './money.js';
 import type { AuthCrypto } from './web/auth.js';
 import { extractClodEntryId } from './workers/outbox.js';
 
-export const GOONPAY_FLAT_FEE = 1_000;
-export const GOONPAY_FEE_RATE = 0.002; // 0.2%
-export const GOONPAY_FEE_RATE_PCT = 0.2;
-export const GOONPAY_FEE_WAIVER_THRESHOLD = 500_000; // strictly > 500,000 CC in GoonBank deposits
+export const GOONPAY_FLAT_FEE = 100_000;
+export const GOONPAY_FEE_RATE = 0; // 0%
+export const GOONPAY_FEE_RATE_PCT = 0;
+export const GOONPAY_FEE_WAIVER_THRESHOLD = 10_000_000; // strictly > 10,000,000 CC in GoonBank deposits (wallet -> deposit only)
 export const GOONPAY_MAX_NOTE_LENGTH = 60;
+
+export type GoonPayFeeWaiverReason = 'internal_deposit' | 'deposit_threshold' | null;
 
 export interface GoonPayFeeQuote {
   amount: number;
@@ -26,6 +28,7 @@ export interface GoonPayFeeQuote {
   total: number;
   totalUnits: number;
   feeWaived: boolean;
+  waiverReason: GoonPayFeeWaiverReason;
   feeWaiverThreshold: number;
   flatFee: number;
   feeRatePct: number;
@@ -155,20 +158,39 @@ export function initGoonPayTables(sqlite: DatabaseSync): void {
 }
 
 /**
- * Standard fee: 1,000 CC + 0.2% of amount, rounded cleanly to integer cents (2 decimals).
- * Waived (0 CC) if sender's total GoonBank deposits strictly exceed 500,000 CC.
+ * Flat fee: 100,000 CC.
+ * Waived (0 CC) if:
+ *  - deposit -> deposit (GoonBank account to GoonBank account), OR
+ *  - wallet -> deposit and sender's total GoonBank deposits strictly exceed 10,000,000 CC.
+ * Always charged (100,000 CC flat) when delivering to a Clod wallet, regardless of deposits.
  */
-export function computeGoonPayFee(amount: number, goonBankDeposits: number): GoonPayFeeQuote {
+export function computeGoonPayFee(
+  amount: number,
+  goonBankDeposits: number,
+  options?: { fromSource?: GoonPayChannel; toSource?: GoonPayChannel },
+): GoonPayFeeQuote {
+  const fromSource = options?.fromSource ?? 'wallet';
+  const toSource = options?.toSource ?? 'wallet';
   const amountUnits = toUnits(amount);
   const normalizedAmount = fromUnits(amountUnits);
-  const feeWaived =
-    Number.isFinite(goonBankDeposits) && goonBankDeposits > GOONPAY_FEE_WAIVER_THRESHOLD;
+
+  let feeWaived = false;
+  let waiverReason: GoonPayFeeWaiverReason = null;
+
+  if (toSource === 'wallet') {
+    feeWaived = false;
+    waiverReason = null;
+  } else if (fromSource === 'deposit') {
+    feeWaived = true;
+    waiverReason = 'internal_deposit';
+  } else if (Number.isFinite(goonBankDeposits) && goonBankDeposits > GOONPAY_FEE_WAIVER_THRESHOLD) {
+    feeWaived = true;
+    waiverReason = 'deposit_threshold';
+  }
 
   let feeUnits = 0;
   if (!feeWaived && amountUnits > 0) {
-    const flatFeeUnits = toUnits(GOONPAY_FLAT_FEE);
-    const pctFeeUnits = Math.round(amountUnits * GOONPAY_FEE_RATE);
-    feeUnits = flatFeeUnits + pctFeeUnits;
+    feeUnits = toUnits(GOONPAY_FLAT_FEE);
   }
 
   const totalUnits = amountUnits + feeUnits;
@@ -181,6 +203,7 @@ export function computeGoonPayFee(amount: number, goonBankDeposits: number): Goo
     total: fromUnits(totalUnits),
     totalUnits,
     feeWaived,
+    waiverReason,
     feeWaiverThreshold: GOONPAY_FEE_WAIVER_THRESHOLD,
     flatFee: GOONPAY_FLAT_FEE,
     feeRatePct: GOONPAY_FEE_RATE_PCT,
@@ -613,7 +636,7 @@ export async function executeGoonPaySend(params: {
   inFlightSenders.add(senderLockKey);
   try {
     const breakdown = db.getBalanceBreakdown(trimmedSender, now);
-    const quote = computeGoonPayFee(rawAmount, breakdown.total);
+    const quote = computeGoonPayFee(rawAmount, breakdown.total, { fromSource, toSource });
     const knownOwners = db.getKnownOwnersMap();
 
     // Enforce recipient deposit eligibility before moving any funds.

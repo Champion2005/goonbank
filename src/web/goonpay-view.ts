@@ -395,7 +395,7 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
                   <strong id="gpQuoteAmount">0 CC</strong>
                 </div>
                 <div class="gp-fee-row">
-                  <span id="gpFeeFormulaLabel">Fee (1,000 + 0.2%)</span>
+                  <span id="gpFeeFormulaLabel">Fee (100,000 flat)</span>
                   <strong id="gpQuoteFee">0 CC</strong>
                 </div>
                 <div class="gp-fee-row total">
@@ -486,12 +486,26 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
 
     let goonPayEventsBound = false;
 
-    function gpComputeQuote(amount, gp) {
-      const flat = typeof gp?.flatFee === 'number' ? gp.flatFee : 1000;
-      const ratePct = typeof gp?.feeRatePct === 'number' ? gp.feeRatePct : 0.2;
-      const threshold = typeof gp?.feeWaiverThreshold === 'number' ? gp.feeWaiverThreshold : 500000;
+    function gpComputeQuote(amount, gp, fromSource, toSource) {
+      const flat = typeof gp?.flatFee === 'number' ? gp.flatFee : 100000;
+      const ratePct = typeof gp?.feeRatePct === 'number' ? gp.feeRatePct : 0;
+      const threshold = typeof gp?.feeWaiverThreshold === 'number' ? gp.feeWaiverThreshold : 10000000;
       const deposits = typeof gp?.goonBankDeposits === 'number' ? gp.goonBankDeposits : 0;
-      const feeWaived = Boolean(gp?.feeWaived ?? (deposits > threshold));
+      const fromSrc = fromSource || state.goonpay.fromSource || 'wallet';
+      const toSrc = toSource || state.goonpay.toSource || 'wallet';
+
+      let feeWaived = false;
+      let waiverReason = null;
+      if (toSrc === 'wallet') {
+        feeWaived = false;
+        waiverReason = null;
+      } else if (fromSrc === 'deposit') {
+        feeWaived = true;
+        waiverReason = 'internal_deposit';
+      } else if (deposits > threshold) {
+        feeWaived = true;
+        waiverReason = 'deposit_threshold';
+      }
 
       const amtUnits = Number.isFinite(amount) && amount > 0 ? Math.round(amount * 100) : 0;
       let feeUnits = 0;
@@ -504,6 +518,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         fee: feeUnits / 100,
         total: totalUnits / 100,
         feeWaived,
+        waiverReason,
         flat,
         ratePct,
         threshold,
@@ -511,12 +526,12 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       };
     }
 
-    function gpMaxSendable(walletBalance, gp) {
+    function gpMaxSendable(walletBalance, gp, fromSource, toSource) {
       if (typeof walletBalance !== 'number' || !Number.isFinite(walletBalance) || walletBalance <= 0) {
         return 0;
       }
       const balUnits = Math.floor(walletBalance * 100);
-      const q = gpComputeQuote(1, gp);
+      const q = gpComputeQuote(1, gp, fromSource, toSource);
       if (q.feeWaived) return balUnits / 100;
 
       const flatUnits = Math.round(q.flat * 100);
@@ -579,9 +594,9 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       const gp = state.goonpay.data;
       const amtInput = document.getElementById('gpAmount');
       const rawAmt = Number(amtInput ? amtInput.value : 0);
-      const q = gpComputeQuote(rawAmt, gp);
       const fromSrc = state.goonpay.fromSource || 'wallet';
       const toSrc = state.goonpay.toSource || 'wallet';
+      const q = gpComputeQuote(rawAmt, gp, fromSrc, toSrc);
 
       const balEl = document.getElementById('gpWalletBalanceLabel');
       const srcBal = gpActiveSourceBalance(gp);
@@ -607,9 +622,15 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
 
       if (amtEl) amtEl.textContent = fmtNum(q.amount) + ' CC';
       if (feeLabelEl) {
-        feeLabelEl.textContent = q.feeWaived
-          ? 'Fee (waived · >500k deposits)'
-          : 'Fee (' + fmtNum(q.flat) + ' + ' + q.ratePct + '%)';
+        if (q.waiverReason === 'internal_deposit') {
+          feeLabelEl.textContent = 'Fee (waived · GoonBank to GoonBank)';
+        } else if (q.waiverReason === 'deposit_threshold') {
+          feeLabelEl.textContent = 'Fee (waived · >10M deposits)';
+        } else if (toSrc === 'wallet') {
+          feeLabelEl.textContent = 'Fee (' + fmtNum(q.flat) + ' flat · wallet delivery)';
+        } else {
+          feeLabelEl.textContent = 'Fee (' + fmtNum(q.flat) + ' flat)';
+        }
       }
       if (feeEl) {
         feeEl.textContent = q.feeWaived ? '0 CC' : (fmtNum(q.fee) + ' CC');
@@ -624,11 +645,16 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         if (!gp || q.feeWaived) {
           waiverEl.textContent = '';
           waiverEl.classList.add('hidden');
+        } else if (toSrc === 'wallet') {
+          waiverEl.textContent = state.goonpay.selectedHasDeposits
+            ? 'Wallet deliveries always charge ' + fmtNum(q.flat) + ' CC regardless of deposits. Deliver to GoonBank Deposit to pay 0 fees.'
+            : 'Deliveries to a Clod wallet always charge a flat ' + fmtNum(q.flat) + ' CC fee regardless of deposits.';
+          waiverEl.classList.remove('hidden');
         } else {
           const remaining = Math.max(0, Math.round((q.threshold - q.deposits) * 100) / 100);
           waiverEl.textContent =
-            'Hold >' + fmtNum(q.threshold) + ' CC in deposits for 0-fee transfers (' +
-            fmtNum(remaining) + ' CC away).';
+            'Hold >' + fmtNum(q.threshold) + ' CC in deposits for 0-fee wallet-to-deposit transfers (' +
+            fmtNum(remaining) + ' CC away), or send from GoonBank Deposits for 0 fees.';
           waiverEl.classList.remove('hidden');
         }
       }
@@ -929,7 +955,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
           const gp = state.goonpay.data;
           const bal = gpActiveSourceBalance(gp) ?? 0;
           const frac = Number(btn.dataset.gpqf) || 1;
-          const maxAmt = gpMaxSendable(bal, gp);
+          const maxAmt = gpMaxSendable(bal, gp, state.goonpay.fromSource, state.goonpay.toSource);
           const val = frac >= 1
             ? maxAmt
             : Math.min(maxAmt, Math.floor(bal * frac * 100) / 100);

@@ -2499,6 +2499,14 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(!html.includes('id="fedStanceTag"'));
     assert.ok(!html.includes('id="fedCurveTag"'));
     assert.ok(!html.includes('id="macroRegimeTag"'));
+    // Overview highlights 2% wallet vs. 1% bank wealth tax and flat 100,000 CC GoonPay fee without badges
+    assert.ok(overviewSection.includes('Half the Daily Wealth Tax'));
+    assert.ok(overviewSection.includes('−2.00% / day'));
+    assert.ok(overviewSection.includes('−1.00% / day + yield'));
+    assert.ok(overviewSection.includes('flat ¢100k fee for wallet deliveries'));
+    assert.ok(html.includes('Fee (100,000 flat)'));
+    assert.ok(!html.includes('1,000 + 0.2%'));
+    assert.ok(!html.includes('above 500k CC'));
     // Ensure .account-subpage cannot be overridden by .stack display:flex
     assert.ok(html.includes('.account-subpage { display: none !important; }'));
     assert.ok(html.includes('.account-subpage.active { display: flex !important;'));
@@ -2826,35 +2834,58 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     }
   });
 
-  it('supports GoonPay™ (1k + 0.2% fee into Champion deposits, >500k waiver, favorites) and GoonWorth™ live net worth without double-counting XC', async () => {
+  it('supports GoonPay™ (100,000 flat fee into Champion deposits, deposit->deposit & >10M wallet->deposit waivers, wallet delivery always charged, favorites) and GoonWorth™ live net worth without double-counting XC', async () => {
     const db = new GoonBankDB(':memory:');
     try {
       const cfg = loadConfig({ CLOD_API_TOKEN: 'test-token', BANK_CLOD_OWNER: 'Champion' });
       const authCrypto = new AuthCrypto(Buffer.alloc(32, 7));
 
-      // 1. GoonPay™ fee math & >500k deposit waiver
-      const fLow = computeGoonPayFee(10_000, 0);
-      assert.equal(fLow.feeWaived, false);
-      assert.equal(fLow.fee, 1_020); // 1,000 + 0.2% of 10,000
-      assert.equal(fLow.total, 11_020);
+      // 1. GoonPay™ route-aware flat 100,000 fee math & waiver matrix
+      const fW2WLow = computeGoonPayFee(10_000, 0, { fromSource: 'wallet', toSource: 'wallet' });
+      assert.equal(fW2WLow.feeWaived, false);
+      assert.equal(fW2WLow.waiverReason, null);
+      assert.equal(fW2WLow.fee, 100_000);
+      assert.equal(fW2WLow.total, 110_000);
 
-      const fExact500k = computeGoonPayFee(10_000, 500_000);
-      assert.equal(fExact500k.feeWaived, false); // strictly > 500k
-      const fWaived = computeGoonPayFee(10_000, 500_000.01);
-      assert.equal(fWaived.feeWaived, true);
-      assert.equal(fWaived.fee, 0);
+      // Wallet delivery ALWAYS charges 100,000 regardless of deposits (even 25M!)
+      const fW2WWhale = computeGoonPayFee(10_000, 25_000_000, { fromSource: 'wallet', toSource: 'wallet' });
+      assert.equal(fW2WWhale.feeWaived, false);
+      assert.equal(fW2WWhale.waiverReason, null);
+      assert.equal(fW2WWhale.fee, 100_000);
+
+      const fD2WWhale = computeGoonPayFee(10_000, 25_000_000, { fromSource: 'deposit', toSource: 'wallet' });
+      assert.equal(fD2WWhale.feeWaived, false);
+      assert.equal(fD2WWhale.waiverReason, null);
+      assert.equal(fD2WWhale.fee, 100_000);
+
+      // GoonBank -> GoonBank (deposit -> deposit) is ALWAYS waived even below 10M deposits
+      const fD2DSmall = computeGoonPayFee(10_000, 1_000, { fromSource: 'deposit', toSource: 'deposit' });
+      assert.equal(fD2DSmall.feeWaived, true);
+      assert.equal(fD2DSmall.waiverReason, 'internal_deposit');
+      assert.equal(fD2DSmall.fee, 0);
+
+      // wallet -> deposit requires strictly > 10,000,000 deposits for waiver
+      const fExact10M = computeGoonPayFee(10_000, 10_000_000, { fromSource: 'wallet', toSource: 'deposit' });
+      assert.equal(fExact10M.feeWaived, false);
+      assert.equal(fExact10M.waiverReason, null);
+      assert.equal(fExact10M.fee, 100_000);
+
+      const fAbove10M = computeGoonPayFee(10_000, 10_000_000.01, { fromSource: 'wallet', toSource: 'deposit' });
+      assert.equal(fAbove10M.feeWaived, true);
+      assert.equal(fAbove10M.waiverReason, 'deposit_threshold');
+      assert.equal(fAbove10M.fee, 0);
 
       // Favorites toggle
       assert.equal(setGoonPayFavorite({ sqlite: db.sqlite, clodOwner: 'alice', recipientId: 'bob', favorite: true }).ok, true);
 
-      // Independent send with 0 deposits -> sends 10,000 to bob + 1,020 fee into Champion's GoonBank deposits!
+      // Independent send with 0 deposits -> sends 10,000 to bob + 100,000 flat fee into Champion's GoonBank deposits!
       db.saveEncryptedClodToken('alice', authCrypto.encryptSecret('alice-clod-tok'), 'Alice');
       const sentCalls: Array<{ toWallet: string; toOwner: string; amount: number; memo?: string }> = [];
       let seq = 500;
       const mockClod = createMockClod({
         async getWallets() {
           return [
-            { owner: 'alice', name: 'wallet', balance: 50_000 },
+            { owner: 'alice', name: 'wallet', balance: 200_000 },
             { owner: 'bob', name: 'wallet', balance: 1_000 },
             { owner: 'Champion', name: 'goonbank', balance: 500_000 },
           ];
@@ -2880,16 +2911,16 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       });
       assert.equal(sendRes.ok, true);
       if (sendRes.ok) {
-        assert.equal(sendRes.fee, 1_020);
+        assert.equal(sendRes.fee, 100_000);
         assert.equal(sendRes.feeWaived, false);
         assert.equal(sentCalls.length, 2);
         assert.equal(sentCalls[0]!.toOwner, 'bob');
         assert.equal(sentCalls[0]!.amount, 10_000);
         assert.equal(sentCalls[1]!.toWallet, 'goonbank');
         assert.equal(sentCalls[1]!.toOwner, 'Champion');
-        assert.equal(sentCalls[1]!.amount, 1_020);
-        // Champion's GoonBank deposits were credited with the 1,020 fee!
-        assert.equal(db.getBalanceBreakdown('Champion').total, 1_020);
+        assert.equal(sentCalls[1]!.amount, 100_000);
+        // Champion's GoonBank deposits were credited with the 100,000 flat fee!
+        assert.equal(db.getBalanceBreakdown('Champion').total, 100_000);
       }
 
       // 2. GoonWorth™ live net worth = wallet + deposits + bonds(MTM) + clodStreet(excl XC) - loans
@@ -2921,11 +2952,11 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
             { status: 200, headers: { 'Content-Type': 'application/json' } },
           ),
       });
-      assert.equal(worth.wallet, 50_000);
+      assert.equal(worth.wallet, 200_000);
       assert.equal(worth.deposits, 100_000);
       assert.equal(worth.clodStreet, 30_000);
       assert.equal(worth.loans, 0);
-      assert.equal(worth.netWorth, 180_000);
+      assert.equal(worth.netWorth, 330_000);
       assert.equal(worth.clodStreetConnected, true);
       assert.ok(worth.history.length >= 1);
 
@@ -2983,9 +3014,9 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       const authCrypto = new AuthCrypto(Buffer.alloc(32, 9));
       const t0 = new Date('2026-07-10T12:00:00.000Z');
 
-      // Seed balances: alice has 600,000 in deposits (0-fee waiver active), bob has 10,000 in deposits, charlie has 0 deposits
-      db.insertDepositIfNew({ clodOwner: 'alice', clodEntryId: 'gp-dep-alice', amount: 600_000, createdAt: t0 });
-      db.insertDepositIfNew({ clodOwner: 'bob', clodEntryId: 'gp-dep-bob', amount: 10_000, createdAt: t0 });
+      // Seed balances: alice has 10,500,000 in deposits (>10M waiver for wallet->deposit), bob has 200,000 in deposits, charlie has 0 deposits
+      db.insertDepositIfNew({ clodOwner: 'alice', clodEntryId: 'gp-dep-alice', amount: 10_500_000, createdAt: t0 });
+      db.insertDepositIfNew({ clodOwner: 'bob', clodEntryId: 'gp-dep-bob', amount: 200_000, createdAt: t0 });
       db.upsertKnownOwners(
         [
           { clodOwner: 'alice', displayName: 'Alice', walletBalance: 50_000 },
@@ -3027,14 +3058,14 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       assert.equal(rejNoRecipDep.ok, false);
       assert.equal(rejNoRecipDep.status, 422);
 
-      // 2. deposit -> deposit (alice -> bob, 25,000 CC): works WITHOUT Clod token or Clod client!
+      // 2. deposit -> deposit (bob -> alice, 25,000 CC): waived even below 10M deposits, works WITHOUT Clod token or Clod client!
       const depToDep = await executeGoonPaySend({
         db,
         clod: null,
         authCrypto,
         config: cfg,
-        senderId: 'alice',
-        recipientId: 'bob',
+        senderId: 'bob',
+        recipientId: 'alice',
         amount: 25_000,
         note: 'book split',
         fromSource: 'deposit',
@@ -3048,11 +3079,12 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.equal(depToDep.toSource, 'deposit');
         assert.equal(depToDep.transferEntryId, null);
         assert.equal(depToDep.fee, 0);
-        assert.equal(db.getBalanceBreakdown('alice', t0).total, 575_000);
-        assert.equal(db.getBalanceBreakdown('bob', t0).total, 35_000);
+        assert.equal(depToDep.feeWaived, true);
+        assert.equal(db.getBalanceBreakdown('alice', t0).total, 10_525_000);
+        assert.equal(db.getBalanceBreakdown('bob', t0).total, 175_000);
       }
 
-      // 3. deposit -> wallet (bob -> charlie, 5,000 CC): bank vault pays charlie's wallet without bob having a Clod token; fee (1,010) goes to Champion!
+      // 3. deposit -> wallet (bob -> charlie, 5,000 CC): bank vault pays charlie's wallet without bob having a Clod token; flat 100,000 fee goes to Champion!
       const bankSends: Array<{ toOwner: string; toWallet: string; amount: number; memo?: string }> = [];
       let seq = 900;
       const bankClod = createMockClod({
@@ -3080,14 +3112,37 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       if (depToWallet.ok) {
         assert.equal(depToWallet.fromSource, 'deposit');
         assert.equal(depToWallet.toSource, 'wallet');
-        assert.equal(depToWallet.fee, 1_010); // 1,000 + 0.2% of 5,000
+        assert.equal(depToWallet.fee, 100_000);
+        assert.equal(depToWallet.feeWaived, false);
         assert.equal(bankSends.length, 1);
         assert.equal(bankSends[0]!.toOwner, 'charlie');
         assert.equal(bankSends[0]!.toWallet, 'wallet');
         assert.equal(bankSends[0]!.amount, 5_000);
-        // Bob had 35,000, sent 5,000 + 1,010 fee = 28,990 left
-        assert.equal(db.getBalanceBreakdown('bob', t0).total, 28_990);
-        assert.equal(db.getBalanceBreakdown('Champion', t0).total, 1_010);
+        // Bob had 175,000, sent 5,000 + 100,000 flat fee = 70,000 left
+        assert.equal(db.getBalanceBreakdown('bob', t0).total, 70_000);
+        assert.equal(db.getBalanceBreakdown('Champion', t0).total, 100_000);
+      }
+
+      // 3b. deposit -> wallet by >10M depositor (alice -> charlie) STILL charges 100,000 flat fee!
+      const aliceDepToWallet = await executeGoonPaySend({
+        db,
+        clod: bankClod,
+        authCrypto,
+        config: cfg,
+        senderId: 'alice',
+        senderUsername: 'Alice',
+        recipientId: 'charlie',
+        amount: 1_000,
+        fromSource: 'deposit',
+        toSource: 'wallet',
+        now: t0,
+        logger: silentLogger,
+      });
+      assert.equal(aliceDepToWallet.ok, true);
+      if (aliceDepToWallet.ok) {
+        assert.equal(aliceDepToWallet.feeWaived, false);
+        assert.equal(aliceDepToWallet.fee, 100_000);
+        assert.equal(db.getBalanceBreakdown('Champion', t0).total, 200_000);
       }
 
       // 4. deposit -> wallet refunds on non-transient Clod error
@@ -3101,7 +3156,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         clod: failClod,
         authCrypto,
         config: cfg,
-        senderId: 'bob',
+        senderId: 'alice',
         recipientId: 'charlie',
         amount: 1_000,
         fromSource: 'deposit',
@@ -3110,9 +3165,9 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         logger: silentLogger,
       });
       assert.equal(depToWalletFail.ok, false);
-      assert.equal(db.getBalanceBreakdown('bob', t0).total, 28_990); // Refunded!
+      assert.equal(db.getBalanceBreakdown('alice', t0).total, 10_424_000); // Refunded!
 
-      // 5. wallet -> deposit (alice -> bob, 2,000 CC): sends to goonbank@Champion with [for:bob], credits bob immediately, and poller does not double-credit!
+      // 5. wallet -> deposit (alice -> bob, 2,000 CC, >10M deposits -> waived!): sends to goonbank@Champion with [for:bob], credits bob immediately, and poller does not double-credit!
       db.saveEncryptedClodToken('alice', authCrypto.encryptSecret('alice-tok'), 'Alice');
       const userSends: Array<{ toOwner: string; toWallet: string; amount: number; memo?: string }> = [];
       const userClod = createMockClod({
@@ -3146,11 +3201,14 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       if (walletToDep.ok) {
         assert.equal(walletToDep.fromSource, 'wallet');
         assert.equal(walletToDep.toSource, 'deposit');
+        assert.equal(walletToDep.feeWaived, true);
+        assert.equal(walletToDep.fee, 0);
         assert.equal(walletToDep.transferEntryId, '1201');
+        assert.equal(userSends.length, 1);
         assert.equal(userSends[0]!.toOwner, 'Champion');
         assert.equal(userSends[0]!.toWallet, 'goonbank');
         assert.ok(userSends[0]!.memo?.includes('[for:bob]'));
-        assert.equal(db.getBalanceBreakdown('bob', t0).total, 30_990);
+        assert.equal(db.getBalanceBreakdown('bob', t0).total, 72_000);
       }
 
       // 6. Deposit poller routes GoonPay [for:bob] and GoonPay fee without double-crediting existing entries
@@ -3177,7 +3235,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
               id: 1203, // new unseen GoonPay fee routed to Champion
               from: 'wallet@charlie',
               to: 'goonbank@Champion',
-              amount: 1_005,
+              amount: 100_000,
               memo: 'GoonPay fee',
               ts: t0.toISOString(),
             },
@@ -3185,8 +3243,8 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         },
       });
       await pollDepositsOnce({ db, clod: pollerClod, config: cfg, now: t0, logger: silentLogger });
-      assert.equal(db.getBalanceBreakdown('bob', t0).total, 31_490); // 30,990 + 500 (1201 was not double-counted)
-      assert.equal(db.getBalanceBreakdown('Champion', t0).total, 2_015); // 1,010 + 1,005
+      assert.equal(db.getBalanceBreakdown('bob', t0).total, 72_500); // 72,000 + 500 (1201 was not double-counted)
+      assert.equal(db.getBalanceBreakdown('Champion', t0).total, 300_000); // 200,000 + 100,000
       assert.equal(db.getBalanceBreakdown('charlie', t0).total, 0);
     } finally {
       db.close();

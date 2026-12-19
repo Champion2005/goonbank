@@ -131,12 +131,12 @@ export function buildGoonBankGuidePayload(params: {
       rules: [
         'Sign in with Discord (Doom Core server membership required) to manage Wallet, GoonWorth™, GoonPay™, Loans, Bonds, Cross-Collateral, Seeds, and Activity in My Account.',
         'Saving your Clod API token in My Account -> Wallet is optional and strictly scoped to user-initiated Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Seeds, and initial ownership verification (GET /me).',
-        'GoonPay™ lets users send ClodCoins from wallet@<you> or unlocked GoonBank deposits to another user’s Clod wallet or existing GoonBank deposits with favourites and one-click send (1,000 CC + 0.2% fee paid into Champion’s deposits; fee waived to 0 if you hold >500,000 CC in GoonBank deposits).',
+        'GoonPay™ lets users send ClodCoins from wallet@<you> or unlocked GoonBank deposits to another user’s Clod wallet or existing GoonBank deposits with favourites and one-click send (flat 100,000 CC fee paid into Champion’s deposits; waived to 0 on GoonBank-to-GoonBank transfers and on wallet-to-deposit transfers when you hold >10,000,000 CC in GoonBank deposits; always charged on deliveries to a Clod wallet regardless of deposits).',
         'GoonWorth™ tracks your live net worth across Clod Wallet, GoonBank Deposits, GoonBank Bonds (MTM), and ClodStreet equity (excluding cross-collateral to avoid double-counting) minus active GoonBank Loans.',
       ],
       edgeCases: [
         'Withdrawals, borrowing, bond purchases/redemptions, GoonWorth™, deposit-funded GoonPay™ transfers, and deposit-funded loan repayments never require a stored Clod API token.',
-        'GoonPay™ is independent of GoonBank deposits — users with 0 GoonBank deposits can still send wallet-to-wallet transfers by paying the 1,000 CC + 0.2% fee (delivering to GoonBank deposits requires the recipient to already have GoonBank deposits).',
+        'GoonPay™ is independent of GoonBank deposits — users with 0 GoonBank deposits can still send wallet-to-wallet transfers by paying the flat 100,000 CC fee (delivering to GoonBank deposits requires the recipient to already have GoonBank deposits; wallet deliveries always charge the 100,000 CC fee regardless of deposits).',
         'GoonBank never initiates background transfers or pulls from your personal wallet without an explicit action submitted by you.',
       ],
     },
@@ -144,7 +144,7 @@ export function buildGoonBankGuidePayload(params: {
       id: 'savings',
       title: 'Savings: Deposits, Withdrawals & Wealth Tax',
       summary:
-        '100% liquid vault-backed deposits earn nightly savings interest paid directly to wallet@<user> after 24h, with a fair 1% wealth tax pass-through strictly above ¢1,000,000 combined balance.',
+        '100% liquid vault-backed deposits earn nightly savings interest paid directly to wallet@<user> after 24h, cutting Clod’s daily wealth tax in half (1% in GoonBank vs. 2% in personal wallets above ¢1,000,000 combined).',
       facts: [
         { label: 'Nightly Interest Payout', value: '12:00 AM ET directly to wallet@<user> (on-ledger)' },
         { label: 'Interest Lockup', value: '24 hours (eligibility only; never blocks withdrawal)' },
@@ -153,18 +153,18 @@ export function buildGoonBankGuidePayload(params: {
           value: `${fedPct.toFixed(2)}% / day (range ${(FED_MIN_BASE_RATE_BPS / 100).toFixed(2)}%–${(FED_MAX_BASE_RATE_BPS / 100).toFixed(2)}%)`,
         },
         { label: 'Liquidity Backing', value: '100% of deposits & active bonds held liquid in vault' },
-        { label: 'Wealth Tax Pass-Through', value: '1% strictly on GoonBank slice above ¢1,000,000 combined (¢0 under ¢1M)' },
+        { label: 'Wealth Tax Pass-Through', value: '1% in GoonBank vs. 2% in personal wallets above ¢1,000,000 combined (¢0 under ¢1M)' },
       ],
       rules: [
         `Deposit via My Account -> Wallet or direct Clod transfer to ${vaultDisplay}. Deposits held 24h+ earn today's Federal Reserve daily rate nightly at 12:00 AM ET.`,
         'Nightly savings interest is paid directly on-ledger to wallet@<user> (never internal compounding IOUs), including interest earned on Cross-Collateral pledged deposits.',
         '100% of user deposits and active bond obligations stay backed by liquid vault coins (loans only draw from free vault reserves above liabilities), so unlocked withdrawals settle directly on-ledger without vault-short queues (72h max SLA).',
-        'When Clod collects its daily 1% wealth tax (>¢1M wallet threshold) from the bank vault, GoonBank passes 1% strictly onto depositors whose combined balance (wallet@user + GoonBank deposits + active bonds) exceeds ¢1,000,000. Users under ¢1M combined pay ¢0.',
+        'Clod’s daily wealth tax is 2% on personal wallets above ¢1,000,000, compared to only 1% on the GoonBank vault. When Clod collects its daily 1% vault wealth tax, GoonBank passes 1% strictly onto depositors whose combined balance (wallet@user + GoonBank deposits + active bonds) exceeds ¢1,000,000. Users under ¢1M combined pay ¢0.',
       ],
       edgeCases: [
         `Withdrawal lot order is ${config.withdrawalOrder} (newest lots deducted first) so older 24h+ lots keep earning nightly wallet interest.`,
         'Nightly interest payouts are floored to whole cents; if free vault liquidity above deposit + bond liabilities is tighter than scheduled interest, payouts scale proportionally and equally across all savers rather than minting IOUs.',
-        'Wealth tax pass-through formula: combined = wallet@user + GoonBank deposits (including locked/XC) + active bonds; taxableGb = max(0, min(goonbankDeposits, combined - 1,000,000)); deducted = floor(taxableGb * 0.01 * 100) / 100 in LIFO order. Whales cannot shelter wealth above ¢1M.',
+        'Wealth tax pass-through formula: personal wallets face Clod’s 2% daily wealth tax above ¢1M, while GoonBank vault faces 1%. combined = wallet@user + GoonBank deposits (including locked/XC) + active bonds; taxableGb = max(0, min(goonbankDeposits, combined - 1,000,000)); deducted = floor(taxableGb * 0.01 * 100) / 100 in LIFO order. Whales cannot shelter wealth above ¢1M.',
         'Deposits cannot be withdrawn while locked as loan collateral, active GoonBank Bonds, ClodStreet cross-collateral, or frozen by a defaulted loan.',
         'Outage auto-queue applies strictly to transient Clod API network outages (never vault liquidity shortfalls), retrying queued UI actions automatically when Clod recovers.',
         'Reserve Pool Staking (My Account -> Reserve Pool, memo RESERVE_STAKE or legacy SEED) mints redeemable Reserve Shares backed by bond spreads, ClodStreet XC fee share, loan interest, and GoonPay fees (72h lockup, 0.50% exit fee, 120% reserve floor). Historical seeds are 100% grandfathered and unlocked.',

@@ -54,7 +54,7 @@ ${DASHBOARD_STYLES}
     <main id="page-overview" class="page">
       <section class="landing-hero">
         <h1 class="landing-title">Bank, Earn &amp; Borrow on <em>ClodCoins</em></h1>
-        <p class="landing-desc">Liquid savings, fixed-rate bonds, Reserve Pool shares, credit-tiered loans, and instant transfers powered by daily Federal Reserve policy.</p>
+        <p class="landing-desc">Cut your daily wealth tax in half — 1% inside GoonBank vs. 2% in personal Clod wallets — while earning nightly interest, locking fixed-rate bonds, staking Reserve Pool revenue shares, and sending free GoonBank-to-GoonBank transfers.</p>
         <div class="landing-actions" id="landingCtaRow">
           <a href="/auth/discord" class="btn discord" id="landingPrimaryCta">Sign in with Discord</a>
           <a href="/fed" data-route="/fed" class="btn">Federal Reserve →</a>
@@ -71,7 +71,7 @@ ${DASHBOARD_STYLES}
           </div>
           <div class="metric-val sm gold" id="landSavingsRate">1.00% / day</div>
           <div class="metric-foot">
-            <span id="landSavingsMeta">After 1% wealth tax: 0.00% / day</span>
+            <span id="landSavingsMeta">1% bank tax vs. 2% wallet tax · net +0.00% / day</span>
           </div>
         </section>
 
@@ -93,10 +93,28 @@ ${DASHBOARD_STYLES}
           </div>
           <div class="metric-val sm" id="landLoanRange">6.00% – 18.00%</div>
           <div class="metric-foot">
-            <span>7-day fixed · up to 20× deposit multiplier</span>
+            <span>Up to 20× deposit leverage · 7-day locked rate</span>
           </div>
         </section>
       </div>
+
+      <section class="card highlight" style="margin-bottom:18px;">
+        <div class="section-head" style="margin-bottom:10px;">
+          <h2 class="section-title">Half the Daily Wealth Tax</h2>
+          <a href="/account/wallet" data-route="/account/wallet" class="mono" style="color:var(--gold);text-decoration:none;font-size:12px;">Protect Your Balance →</a>
+        </div>
+        <p class="muted" style="font-size:13.5px;margin-bottom:14px;">Clod&rsquo;s daily wealth tax is 2% on personal wallets above ¢1M, but only 1% inside GoonBank. Moving idle ClodCoins into GoonBank saves 1.00% every single day before nightly savings interest even pays out.</p>
+        <div class="grid-2" style="margin-bottom:0;">
+          <div class="mini-stat">
+            <div class="k">Personal Clod Wallet (&gt;¢1M)</div>
+            <div class="v neg">−2.00% / day</div>
+          </div>
+          <div class="mini-stat">
+            <div class="k">GoonBank Deposits (&gt;¢1M)</div>
+            <div class="v pos">−1.00% / day + yield</div>
+          </div>
+        </div>
+      </section>
 
       <section class="card" style="margin-bottom:18px;">
         <div class="section-head" style="margin-bottom:14px;">
@@ -106,8 +124,8 @@ ${DASHBOARD_STYLES}
         <div class="grid-3" style="margin-bottom:0;">
           <article class="feature-card">
             <div>
-              <h3 class="feature-card-title">Daily Savings</h3>
-              <p class="feature-card-desc">100%-backed deposits that earn the nightly Federal Reserve rate paid directly to your wallet after a 24h lockup.</p>
+              <h3 class="feature-card-title">Daily Savings &amp; Lower Tax</h3>
+              <p class="feature-card-desc">Pay half Clod&rsquo;s wallet wealth tax (1% vs. 2% above ¢1M) while 100%-backed deposits earn the nightly Federal Reserve rate paid straight to your wallet after 24h.</p>
             </div>
             <a href="/account/wallet" data-route="/account/wallet" class="feature-card-link">Open Wallet →</a>
           </article>
@@ -115,7 +133,7 @@ ${DASHBOARD_STYLES}
           <article class="feature-card">
             <div>
               <h3 class="feature-card-title">Fixed-Rate Bonds</h3>
-              <p class="feature-card-desc">Lock today&rsquo;s yield for 1, 3, 7, or 30 days. Hold to maturity for guaranteed payout and GoonScore™ credit, or sell early at mark-to-market.</p>
+              <p class="feature-card-desc">Lock in today&rsquo;s highest yields for 1, 3, 7, or 30 days to out-earn wealth tax, build GoonScore™ credit at maturity, or exit early anytime at live mark-to-market.</p>
             </div>
             <a href="/account/bonds" data-route="/account/bonds" class="feature-card-link">Trade Bonds →</a>
           </article>
@@ -123,7 +141,7 @@ ${DASHBOARD_STYLES}
           <article class="feature-card">
             <div>
               <h3 class="feature-card-title">GoonScore™ Loans</h3>
-              <p class="feature-card-desc">Build credit from 300 to 900 to lower borrowing rates, unlock up to 20× deposit multipliers, and earn uncollateralized credit.</p>
+              <p class="feature-card-desc">Turn deposits into up to 20× borrowing power at locked 7-day rates. Raise your score from 300 to 900 to cut interest rates and unlock uncollateralized credit.</p>
             </div>
             <a href="/account/loans" data-route="/account/loans" class="feature-card-link">View Loans →</a>
           </article>
@@ -131,7 +149,7 @@ ${DASHBOARD_STYLES}
           <article class="feature-card">
             <div>
               <h3 class="feature-card-title">GoonPay™ Transfers</h3>
-              <p class="feature-card-desc">Instant transfers between Clod wallets and GoonBank deposits with saved favourites — waived to ¢0 fees above 500k CC in deposits.</p>
+              <p class="feature-card-desc">Instant transfers with saved favourites. Pay ¢0 on all GoonBank-to-GoonBank transfers and ¢0 wallet-to-deposit above ¢10M deposits (flat ¢100k fee for wallet deliveries).</p>
             </div>
             <a href="/account/goonpay" data-route="/account/goonpay" class="feature-card-link">Send with GoonPay™ →</a>
           </article>
@@ -139,7 +157,7 @@ ${DASHBOARD_STYLES}
           <article class="feature-card">
             <div>
               <h3 class="feature-card-title">GoonWorth™ Net Worth</h3>
-              <p class="feature-card-desc">Unified live balance sheet combining your Clod wallet, GoonBank deposits, bonds, ClodStreet equity, and active loans in one chart.</p>
+              <p class="feature-card-desc">See your full Clod economy balance sheet in one live chart — wallet, GoonBank savings, bonds at mark-to-market, ClodStreet equity, and loans with zero double-counting.</p>
             </div>
             <a href="/account/worth" data-route="/account/worth" class="feature-card-link">Track Net Worth →</a>
           </article>
@@ -147,7 +165,7 @@ ${DASHBOARD_STYLES}
           <article class="feature-card">
             <div>
               <h3 class="feature-card-title">Reserve Pool</h3>
-              <p class="feature-card-desc">Stake CC into GoonBank&rsquo;s reserve buffer to earn a share of bond spreads, ClodStreet XC fees, loan interest, and GoonPay fees.</p>
+              <p class="feature-card-desc">Own a share of the bank&rsquo;s revenue. Stake CC into GoonBank&rsquo;s reserve buffer to earn from bond spreads, ClodStreet XC fees, loan interest, and GoonPay™ fees.</p>
             </div>
             <a href="/account/reserve" data-route="/account/reserve" class="feature-card-link">Open Reserve Pool →</a>
           </article>
@@ -1127,7 +1145,7 @@ ${API_DOCS_CLIENT_SCRIPT}
       document.getElementById('landingAdminBtn')?.classList.toggle('hidden', !canSeeAdmin);
 
       setTxt('landSavingsRate', (fedRateBps / 100).toFixed(2) + '% / day');
-      setTxt('landSavingsMeta', 'After 1% wealth tax: ' + fedRealSign + fedRealPct + '% / day');
+      setTxt('landSavingsMeta', '1% bank tax vs. 2% wallet tax · net ' + fedRealSign + fedRealPct + '% / day');
       const bond30Point = Array.isArray(d.fed?.curve) ? d.fed.curve.find((c) => c.termDays === 30) : null;
       const bond30Bps = bond30Point?.dailyRateBps ?? d.fed?.bond30dRateBps ?? 155;
       setTxt('landBond30Rate', (bond30Bps / 100).toFixed(2) + '% / day');

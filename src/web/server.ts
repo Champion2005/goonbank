@@ -14,6 +14,9 @@ import { computeBankHealth } from '../health.js';
 import {
   executeGoonPaySend,
   getGoonPayOverview,
+  GOONPAY_FEE_RATE_PCT,
+  GOONPAY_FEE_WAIVER_THRESHOLD,
+  GOONPAY_FLAT_FEE,
   setGoonPayFavorite,
 } from '../goonpay.js';
 import { computeGoonWorth, normalizeGoonWorthRange } from '../goonworth.js';
@@ -872,9 +875,11 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
                 utilizationSurchargeBps,
               },
               goonPay: {
-                flatFee: 1000,
-                feeRatePct: 0.2,
-                feeWaiverThreshold: 500000,
+                flatFee: GOONPAY_FLAT_FEE,
+                feeRatePct: GOONPAY_FEE_RATE_PCT,
+                feeWaiverThreshold: GOONPAY_FEE_WAIVER_THRESHOLD,
+                internalDepositWaived: true,
+                walletDeliveryAlwaysCharged: true,
               },
               nextInterestRunIso: getInterestScheduler()?.getNextRunIso() ?? null,
             },

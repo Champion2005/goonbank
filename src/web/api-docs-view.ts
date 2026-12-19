@@ -79,7 +79,7 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
                 <tr><td class="mono gold">/goonbank bonds</td><td class="mono">GET /api/v1/bonds</td><td class="muted">Bearer</td><td>Live yield curve, active bonds &amp; Sell buttons</td></tr>
                 <tr><td class="mono gold">/goonbank bond-buy</td><td class="mono">POST /api/v1/bonds/buy</td><td class="muted">Bearer</td><td>Lock 1d / 3d / 7d / 30d bond from unlocked deposits</td></tr>
                 <tr><td class="mono gold">/goonbank bond-sell</td><td class="mono">POST /api/v1/bonds/:id/redeem</td><td class="muted">Bearer</td><td>Mark-to-market early buyback direct to wallet</td></tr>
-                <tr><td class="mono gold">/goonbank goonpay</td><td class="mono">POST /api/v1/goonpay/send</td><td class="muted">Bearer</td><td>Instant wallet/deposit P2P transfer (0 fee &gt;500k)</td></tr>
+                <tr><td class="mono gold">/goonbank goonpay</td><td class="mono">POST /api/v1/goonpay/send</td><td class="muted">Bearer</td><td>Instant wallet/deposit P2P transfer (¢100k flat; ¢0 bank-to-bank or wallet→dep &gt;10M)</td></tr>
                 <tr><td class="mono gold">/goonbank networth</td><td class="mono">GET /api/v1/goonworth</td><td class="muted">Bearer</td><td>Live balance sheet (?range=1d|7d|30d|all)</td></tr>
                 <tr><td class="mono gold">/goonbank xc</td><td class="mono">POST /api/v1/cross-collateral</td><td class="muted">Bearer</td><td>Opt in/out of 80% LTV ClodStreet cross-collateral</td></tr>
                 <tr><td class="mono gold">/goonbank seed</td><td class="mono">POST /api/v1/seed</td><td class="muted">Bearer</td><td>Seed vault reserves with SEED memo (non-withdrawable)</td></tr>
@@ -291,7 +291,7 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
             <span class="api-path">/api/v1/goonpay</span>
             <span class="api-auth-label">Bearer Clod Token</span>
           </div>
-          <p class="muted" style="font-size:13px;">Returns caller&rsquo;s wallet/deposit balances, fee waiver status (&gt;500,000 CC in deposits = ¢0 fee), favourites, recipient directory, and recent GoonPay™ transfers.</p>
+          <p class="muted" style="font-size:13px;">Returns caller&rsquo;s wallet/deposit balances, fee waiver status (flat 100,000 CC fee; ¢0 on GoonBank-to-GoonBank transfers or wallet-to-deposit transfers with &gt;10,000,000 CC deposits; always charged on deliveries to a Clod wallet), favourites, recipient directory, and recent GoonPay™ transfers.</p>
         </section>
 
         <section class="card api-doc-card" data-api-cat="goonpay">

@@ -49,7 +49,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <div class="doc-details-head">Full Rules &amp; Edge Cases</div>
             <ul>
               <li><strong>Strict Token Scope:</strong> Encrypted with AES-256-GCM and used only for actions you explicitly initiate: Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Seeds, and initial ownership verification (<span class="mono">GET /me</span>).</li>
-              <li><strong>GoonPay™ Routing &amp; Fee:</strong> Send from Clod Wallet or unlocked GoonBank Deposits, and deliver to Clod Wallet or existing GoonBank Deposits (<span class="mono">1,000 CC + 0.2%</span> fee paid into Champion&rsquo;s deposits; <strong>waived to ¢0</strong> when you hold &gt;500,000 CC in GoonBank deposits).</li>
+              <li><strong>GoonPay™ Routing &amp; Fee:</strong> Send from Clod Wallet or unlocked GoonBank Deposits, and deliver to Clod Wallet or existing GoonBank Deposits (flat <span class="mono">100,000 CC</span> fee paid into Champion&rsquo;s deposits; <strong>waived to ¢0</strong> on GoonBank-to-GoonBank transfers and on wallet-to-deposit transfers when you hold &gt;10,000,000 CC in GoonBank deposits; <strong>always charged</strong> on deliveries to a Clod wallet regardless of deposits).</li>
               <li><strong>GoonWorth™ Formula:</strong> <span class="mono">Clod Wallet + GoonBank Deposits + Bonds (MTM) + ClodStreet (excl. XC margin) − Active Loans</span>.</li>
               <li><strong>No Token Required:</strong> Withdrawals, borrowing, bond buys/redemptions, GoonWorth™, deposit-funded GoonPay™ transfers, and deposit loan repayments never require a stored Clod token.</li>
             </ul>
@@ -81,14 +81,14 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
               <h4>Deposits &amp; Nightly Interest</h4>
               <ul>
                 <li>Deposit via <a class="doc-link" href="/account/wallet" data-route="/account/wallet">My Account → Wallet</a> or direct Clod transfer to <span class="mono" id="docVault">goonbank@Champion</span>.</li>
-                <li>Deposits held <strong>24h+</strong> earn today&rsquo;s Federal Reserve rate nightly at <strong>12:00 AM ET</strong>, paid <strong>directly to <span class="mono">wallet@&lt;user&gt;</span></strong> on-ledger (including Cross-Collateral pledged deposits).</li>
+                <li>Deposits held <strong>24h+</strong> earn today&rsquo;s Federal Reserve rate nightly at <strong>12:00 AM ET</strong>, paid <strong>directly to <span class="mono">wallet@&lt;user&gt;</span></strong> on-ledger (excluding Cross-Collateral pledged deposits, which earn 0% while pledged).</li>
               </ul>
             </div>
             <div class="doc-pane">
               <h4>100% Liquidity &amp; 1% Wealth Tax</h4>
               <ul>
                 <li><strong>100% Liquid Backing:</strong> Deposits and active bonds are never lent out, so unlocked withdrawals settle directly on-ledger without vault-short queues (72h max SLA).</li>
-                <li><strong>1% Wealth Tax Pass-Through:</strong> Passed strictly onto users whose combined balance exceeds <strong>¢1,000,000</strong>. Savers under ¢1M pay <strong>¢0</strong>.</li>
+                <li><strong>1% Wealth Tax Pass-Through:</strong> Clod&rsquo;s daily wealth tax is <strong>2%</strong> on personal wallets above ¢1M vs. only <strong>1%</strong> on GoonBank. Passed strictly onto users whose combined balance exceeds <strong>¢1,000,000</strong>; savers under ¢1M pay <strong>¢0</strong>.</li>
               </ul>
             </div>
           </div>
@@ -97,7 +97,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <ul>
               <li><strong>Direct Wallet Payouts &amp; Pro-Rata Scaling:</strong> Nightly interest transfers directly to <span class="mono">wallet@&lt;user&gt;</span> (floored to whole cents; never internal compounding IOUs). If free vault surplus is ever tighter than scheduled interest, payouts scale proportionally and equally across all savers. The 24h lockup applies only to interest eligibility, never to withdrawals.</li>
               <li><strong>LIFO Order &amp; Locks:</strong> Withdrawals deduct newest lots first (<span class="mono">LIFO</span>) so older 24h+ lots keep earning. Funds locked as loan collateral, active bonds, ClodStreet cross-collateral, or frozen by a defaulted loan cannot be withdrawn.</li>
-              <li><strong>Wealth Tax Formula:</strong> When Clod collects its daily 1% wealth tax (&gt;¢1M wallet threshold) from the vault, GoonBank computes <span class="mono">combined = wallet@user + GoonBank deposits + active bonds</span> and deducts <span class="mono">floor(max(0, min(deposits, combined − 1,000,000)) × 1%)</span> in LIFO order — zero shelter for whales.</li>
+              <li><strong>Wealth Tax Formula:</strong> Clod&rsquo;s daily wealth tax is <strong>2%</strong> on personal wallets (&gt;¢1M) vs. <strong>1%</strong> on the GoonBank vault. When Clod collects the 1% vault wealth tax, GoonBank computes <span class="mono">combined = wallet@user + GoonBank deposits + active bonds</span> and deducts <span class="mono">floor(max(0, min(deposits, combined − 1,000,000)) × 1%)</span> in LIFO order — zero shelter for whales.</li>
               <li><strong>Outage Queue &amp; Reserve Pool:</strong> Auto-queuing applies strictly to transient Clod API network outages. Sending with memo <span class="mono">RESERVE_STAKE</span> (or legacy <span class="mono">SEED</span>) stakes into the redeemable <strong>Reserve Pool</strong> and mints shares instead of a savings deposit — never start regular deposit memos with <span class="mono">RESERVE_STAKE</span> or <span class="mono">SEED</span>.</li>
             </ul>
           </div>
