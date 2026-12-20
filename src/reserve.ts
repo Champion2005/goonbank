@@ -2,15 +2,31 @@ import { fromUnits, toUnits } from './money.js';
 
 export const RESERVE_LOCKUP_MS = 72 * 60 * 60 * 1000; // 72-hour lockup per stake lot
 export const RESERVE_REDEMPTION_FEE_BPS = 50; // 0.50% exit fee retained in pool
-export const RESERVE_MIN_REDEMPTION_RATIO = 1.2; // Post-redemption reserve ratio floor
 export const RESERVE_MIN_STAKE = 10; // 10 CC minimum stake
 export const RESERVE_BASE_SHARE_PRICE = 100; // 100.00 CC per share after 100:1 reverse split
 export const RESERVE_SHARE_SPLIT_RATIO = 100;
+
+// Managed Reserve Share Supply & Solvency Redemption Floor
+export const RESERVE_TARGET_MIN_EQUITY = 60_000_000; // ¢60M base floor
+export const RESERVE_TARGET_LIABILITIES_PCT = 0.25; // 25% of totalCommittedLiabilities
+export const RESERVE_TARGET_MACRO_PCT = 0.08; // 8% of macro circulating supply
+export const RESERVE_REDEMPTION_FLOOR_MIN = 30_000_000; // ¢30M minimum equity floor
+export const RESERVE_REDEMPTION_FLOOR_LIABILITIES_PCT = 0.05; // 5% of totalCommittedLiabilities
+
+// ClodStreet Auto-Treasury Band & Guardrails
+export const CS_TREASURY_FLOOR_MIN = 15_000_000;
+export const CS_TREASURY_TARGET_MIN = 30_000_000;
+export const CS_TREASURY_CEILING_MIN = 50_000_000;
+export const CS_TREASURY_MIN_TRANSFER = 10_000;
+export const CS_TREASURY_EMERGENCY_BUFFER = 5_000_000;
+export const CS_TREASURY_MIN_GB_COVERAGE = 1.05;
+export const CS_TREASURY_MAX_RESERVE_SHARE_PCT = 0.4;
 
 export type ReserveShareSource = 'grandfathered' | 'wallet' | 'deposit';
 export type BankRevenueSource =
   | 'bond_buy_spread'
   | 'bond_sell_spread'
+  | 'clodstreet_revenue_share'
   | 'xc_fee_share'
   | 'loan_interest'
   | 'goonpay_fee';
@@ -18,6 +34,7 @@ export type BankRevenueSource =
 export interface ReservePoolSnapshot {
   vaultBalance: number | null;
   performingLoansPrincipal: number;
+  clodStreetBacking: number;
   totalDeposits: number;
   activeBondsBookValue: number;
   activeBondsFaceValue: number;
@@ -26,6 +43,15 @@ export interface ReservePoolSnapshot {
   liquidFreeReserve: number | null;
   reserveRatio: number | null;
   reserveRatioPct: number | null;
+  targetReserveEquity: number;
+  redemptionEquityFloor: number;
+  availableOfferingCapacity: number;
+  availableSharesToMint: number;
+  authorizedShares: number;
+  offeringOpen: boolean;
+  offeringStatus: 'open' | 'full';
+  macroCirculatingSupply: number | null;
+  extraOfferingCapacity: number;
   totalShares: number;
   sharePrice: number; // CC per share (2 decimal precision, 100.00 base)
   redemptionsOpen: boolean;
@@ -60,35 +86,77 @@ function round4(val: number): number {
   return r === 0 ? 0 : r;
 }
 
+export interface ClodStreetTreasuryBand {
+  targetBuffer: number;
+  floorBuffer: number;
+  ceilingBuffer: number;
+}
+
 /**
- * Computes live GoonBank Reserve Pool equity, share price, and solvency-gated redemption capacity.
+ * Computes ClodStreet Free Risk Buffer target band from live exposure and committed liabilities.
+ */
+export function computeClodStreetTreasuryBand(params: {
+  globalGrossExposure: number;
+  committedLiabilities: number;
+}): ClodStreetTreasuryBand {
+  const gross = Math.max(0, round2(params.globalGrossExposure));
+  const comm = Math.max(0, round2(params.committedLiabilities));
+  return {
+    targetBuffer: round2(Math.max(CS_TREASURY_TARGET_MIN, 1.5 * gross, 0.75 * comm)),
+    floorBuffer: round2(Math.max(CS_TREASURY_FLOOR_MIN, 1.2 * gross, 0.5 * comm)),
+    ceilingBuffer: round2(Math.max(CS_TREASURY_CEILING_MIN, 2.5 * gross, 1.25 * comm)),
+  };
+}
+
+/**
+ * Computes live GoonBank Reserve Pool equity, share price, managed share offering capacity,
+ * and solvency-gated redemption capacity.
  *
  * Uses `performingLoansPrincipal` (so disbursing/repaying principal is NAV-neutral; only interest
- * lifts NAV and defaults reduce NAV) and `activeBondsBookValue` (so buying a 30d bond doesn't
- * cause an artificial day-0 NAV drop; the buy spread lifts NAV immediately).
+ * lifts NAV and defaults reduce NAV), `clodStreetBacking` (so auto-treasury top-ups/sweeps to
+ * ClodStreet are NAV-neutral), and `activeBondsBookValue` (so buying a 30d bond doesn't cause an
+ * artificial day-0 NAV drop; the buy spread lifts NAV immediately).
  */
 export function computeReservePoolSnapshot(params: {
   vaultBalance: number | null;
   performingLoansPrincipal: number;
+  clodStreetBacking?: number;
   totalDeposits: number;
   activeBondsBookValue: number;
   activeBondsFaceValue: number;
   totalSharesUnits: number;
+  macroCirculatingSupply?: number | null;
+  extraOfferingCapacity?: number;
 }): ReservePoolSnapshot {
   const performingLoansPrincipal = Math.max(0, round2(params.performingLoansPrincipal));
+  const clodStreetBacking = Math.max(0, round2(params.clodStreetBacking ?? 0));
   const totalDeposits = Math.max(0, round2(params.totalDeposits));
   const activeBondsBookValue = Math.max(0, round2(params.activeBondsBookValue));
   const activeBondsFaceValue = Math.max(0, round2(params.activeBondsFaceValue));
   const totalCommittedLiabilities = round2(totalDeposits + activeBondsFaceValue);
   const totalSharesUnits = Math.max(0, Math.round(params.totalSharesUnits));
   const totalShares = fromUnits(totalSharesUnits);
+  const macroCirculatingSupply =
+    typeof params.macroCirculatingSupply === 'number' && Number.isFinite(params.macroCirculatingSupply)
+      ? Math.max(0, round2(params.macroCirculatingSupply))
+      : null;
+  const extraOfferingCapacity = Math.max(0, round2(params.extraOfferingCapacity ?? 0));
 
   const hasVault = typeof params.vaultBalance === 'number' && Number.isFinite(params.vaultBalance);
   const vaultBalance = hasVault ? round2(Math.max(0, params.vaultBalance!)) : null;
 
   const reserveEquity =
     vaultBalance !== null
-      ? Math.max(0, round2(vaultBalance + performingLoansPrincipal - totalDeposits - activeBondsBookValue))
+      ? Math.max(
+          0,
+          round2(
+            vaultBalance +
+              performingLoansPrincipal +
+              clodStreetBacking -
+              totalDeposits -
+              activeBondsBookValue,
+          ),
+        )
       : null;
 
   const liquidFreeReserve =
@@ -108,6 +176,35 @@ export function computeReservePoolSnapshot(params: {
       ? Math.max(0.01, round2(reserveEquity / totalShares))
       : RESERVE_BASE_SHARE_PRICE;
 
+  const targetReserveEquity = round2(
+    Math.max(
+      RESERVE_TARGET_MIN_EQUITY,
+      totalCommittedLiabilities * RESERVE_TARGET_LIABILITIES_PCT,
+      (macroCirculatingSupply ?? 0) * RESERVE_TARGET_MACRO_PCT,
+    ) + extraOfferingCapacity,
+  );
+  const availableOfferingCapacity =
+    reserveEquity !== null ? Math.max(0, round2(targetReserveEquity - reserveEquity)) : 0;
+  const availableSharesToMint =
+    sharePrice > 0 ? Math.floor((availableOfferingCapacity / sharePrice) * 100) / 100 : 0;
+  const authorizedShares = round2(totalShares + availableSharesToMint);
+  const offeringOpen = vaultBalance !== null && availableOfferingCapacity >= RESERVE_MIN_STAKE;
+  const offeringStatus: 'open' | 'full' = offeringOpen ? 'open' : 'full';
+
+  const redemptionEquityFloor =
+    totalCommittedLiabilities > 0
+      ? round2(
+          Math.max(
+            RESERVE_REDEMPTION_FLOOR_MIN,
+            totalCommittedLiabilities * RESERVE_REDEMPTION_FLOOR_LIABILITIES_PCT,
+          ),
+        )
+      : 0;
+  const equityHeadroom =
+    reserveEquity !== null ? Math.max(0, round2(reserveEquity - redemptionEquityFloor)) : 0;
+  const cashHeadroom =
+    vaultBalance !== null ? Math.max(0, round2(vaultBalance - totalCommittedLiabilities)) : 0;
+
   let maxRedeemablePayout = 0;
   let redemptionsOpen = false;
   let redemptionGateReason: string | null = null;
@@ -117,13 +214,19 @@ export function computeReservePoolSnapshot(params: {
   } else if (totalCommittedLiabilities === 0) {
     maxRedeemablePayout = vaultBalance;
     redemptionsOpen = vaultBalance > 0;
+    if (!redemptionsOpen) {
+      redemptionGateReason = 'No vault liquidity available for redemptions.';
+    }
   } else {
-    const ratioHeadroom = vaultBalance - RESERVE_MIN_REDEMPTION_RATIO * totalCommittedLiabilities;
-    maxRedeemablePayout = Math.max(0, round2(Math.min(liquidFreeReserve ?? 0, ratioHeadroom)));
-    if ((reserveRatio ?? 0) < RESERVE_MIN_REDEMPTION_RATIO) {
-      redemptionGateReason = `Redemptions paused while reserve ratio (${reserveRatioPct ?? 0}%) is below ${Math.round(RESERVE_MIN_REDEMPTION_RATIO * 100)}%.`;
-    } else if (maxRedeemablePayout <= 0) {
-      redemptionGateReason = 'No liquid free reserves available above the 120% reserve floor.';
+    maxRedeemablePayout = Math.max(0, round2(Math.min(cashHeadroom, equityHeadroom)));
+    if (maxRedeemablePayout <= 0) {
+      if (equityHeadroom <= 0 && cashHeadroom <= 0) {
+        redemptionGateReason = `Redemptions paused: reserve equity (¢${(reserveEquity ?? 0).toLocaleString('en-US')}) is at or below the solvency floor (¢${redemptionEquityFloor.toLocaleString('en-US')}) and no cash headroom remains above committed liabilities.`;
+      } else if (equityHeadroom <= 0) {
+        redemptionGateReason = `Redemptions paused: reserve equity (¢${(reserveEquity ?? 0).toLocaleString('en-US')}) is at or below the solvency floor (¢${redemptionEquityFloor.toLocaleString('en-US')}).`;
+      } else {
+        redemptionGateReason = 'Redemptions paused: no liquid free reserves available above committed liabilities.';
+      }
     } else {
       redemptionsOpen = true;
     }
@@ -132,6 +235,7 @@ export function computeReservePoolSnapshot(params: {
   return {
     vaultBalance,
     performingLoansPrincipal,
+    clodStreetBacking,
     totalDeposits,
     activeBondsBookValue,
     activeBondsFaceValue,
@@ -140,6 +244,15 @@ export function computeReservePoolSnapshot(params: {
     liquidFreeReserve,
     reserveRatio,
     reserveRatioPct,
+    targetReserveEquity,
+    redemptionEquityFloor,
+    availableOfferingCapacity,
+    availableSharesToMint,
+    authorizedShares,
+    offeringOpen,
+    offeringStatus,
+    macroCirculatingSupply,
+    extraOfferingCapacity,
     totalShares,
     sharePrice,
     redemptionsOpen,
@@ -147,7 +260,7 @@ export function computeReservePoolSnapshot(params: {
     maxRedeemablePayout,
     lockupHours: Math.round(RESERVE_LOCKUP_MS / (60 * 60 * 1000)),
     redemptionFeeBps: RESERVE_REDEMPTION_FEE_BPS,
-    minRedemptionRatio: RESERVE_MIN_REDEMPTION_RATIO,
+    minRedemptionRatio: RESERVE_REDEMPTION_FLOOR_LIABILITIES_PCT,
   };
 }
 

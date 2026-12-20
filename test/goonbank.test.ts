@@ -15,11 +15,8 @@ import {
 } from '../src/goonpay.js';
 import { computeGoonWorth } from '../src/goonworth.js';
 import { classifyEconomyWallet, computeEconomyTelemetry, computeMacroSnapshot } from '../src/macro.js';
-import {
-  computeFedDecision,
-  computeSavingsReserveMultiplier,
-  getXcLtvPctForStance,
-} from '../src/fed.js';
+import { computeBondCurveRates, computeFedDecision, computeSavingsReserveMultiplier, getXcLtvPctForStance } from '../src/fed.js';
+import { computeReservePoolSnapshot } from '../src/reserve.js';
 import {
   evaluateBondMarkToMarket,
   getBondBuySpreadBps,
@@ -41,7 +38,7 @@ import {
 import { pollDepositsOnce } from '../src/workers/deposits.js';
 import { pollWithdrawalsOnce } from '../src/workers/withdrawals.js';
 import { runDailyInterestOnce, tickLoanInterestOnce } from '../src/workers/interest.js';
-import { drainActionQueueOnce } from '../src/workers/outbox.js';
+import { computeClodStreetTreasuryDecision, drainActionQueueOnce, executeClodStreetTreasurySync } from '../src/workers/outbox.js';
 
 const silentLogger = {
   info: () => {},
@@ -182,20 +179,18 @@ describe('GoonBank Daily Interest (24h lockup & compounding)', () => {
 
       assert.equal(day1Result.executed, true);
       assert.equal(day1Result.runDate, '2026-06-15');
-      assert.equal(day1Result.totalPaid, 105.49);
-      assert.equal(day1Result.accountsPaid, 1);
+      assert.equal(day1Result.totalPaid, 0); // 0% depositor yield
+      assert.equal(day1Result.accountsPaid, 0);
       assert.equal(day1Result.underfundedWarning, false);
-      assert.equal(sentPayouts.length, 1);
-      assert.equal(sentPayouts[0]!.toOwner, 'alice');
-      assert.equal(sentPayouts[0]!.amount, 105.49);
+      assert.equal(sentPayouts.length, 0);
 
-      // Alice's GoonBank deposits remain 60,550 (interest went straight to wallet@alice, not internal IOU!)
+      // Alice's GoonBank deposits remain 60,550
       const aliceAfterDay1 = db.getBalanceBreakdown('alice', day1Midnight);
       assert.equal(aliceAfterDay1.eligible, 10_550);
       assert.equal(aliceAfterDay1.locked, 50_000);
       assert.equal(aliceAfterDay1.total, 60_550);
 
-      // Day 2 midnight (24h later): ALL 60,550 of Alice's deposits are now 24h+ eligible -> 605.50 sent to wallet@alice!
+      // Day 2 midnight (24h later): ALL 60,550 of Alice's deposits are now 24h+ eligible, yield remains 0%
       const day2Midnight = new Date('2026-06-16T04:00:00.000Z');
       const day2Result = await runDailyInterestOnce({
         db,
@@ -207,9 +202,8 @@ describe('GoonBank Daily Interest (24h lockup & compounding)', () => {
 
       assert.equal(day2Result.executed, true);
       assert.equal(day2Result.runDate, '2026-06-16');
-      assert.equal(day2Result.totalPaid, 605.49);
-      assert.equal(sentPayouts.length, 2);
-      assert.equal(sentPayouts[1]!.amount, 605.49);
+      assert.equal(day2Result.totalPaid, 0);
+      assert.equal(sentPayouts.length, 0);
       assert.equal(db.getBalanceBreakdown('alice', day2Midnight).total, 60_550);
     } finally {
       db.close();
@@ -243,7 +237,7 @@ describe('GoonBank Daily Interest (24h lockup & compounding)', () => {
         logger: silentLogger,
       });
       assert.equal(first.executed, true);
-      assert.equal(first.totalPaid, 100);
+      assert.equal(first.totalPaid, 0); // 0% depositor yield
 
       // Second invocation later the same ET calendar day must abort cleanly.
       const second = await runDailyInterestOnce({
@@ -255,7 +249,7 @@ describe('GoonBank Daily Interest (24h lockup & compounding)', () => {
       });
       assert.equal(second.executed, false);
       assert.equal(second.totalPaid, 0);
-      assert.equal(db.getBalanceBreakdown('alice', now).total, 10_100);
+      assert.equal(db.getBalanceBreakdown('alice', now).total, 10_000);
     } finally {
       db.close();
     }
@@ -371,7 +365,7 @@ describe('GoonBank Deposit Poller Idempotency', () => {
         now: new Date('2026-06-15T04:00:00.000Z'),
         logger: silentLogger,
       });
-      assert.equal(interest.totalPaid, 10);
+      assert.equal(interest.totalPaid, 0); // 0% depositor yield
     } finally {
       db.close();
     }
@@ -783,8 +777,8 @@ describe('GoonBank Decimal Precision & Loan Facility', () => {
         now: new Date('2026-06-12T04:00:00.000Z'),
         logger: silentLogger,
       });
-      assert.equal(interest.totalPaid, 10);
-      assert.equal(db.getBalanceBreakdown('b4', new Date('2026-06-12T04:00:00.000Z')).total, 1010.76);
+      assert.equal(interest.totalPaid, 0); // 0% depositor yield
+      assert.equal(db.getBalanceBreakdown('b4', new Date('2026-06-12T04:00:00.000Z')).total, 1000.76);
     } finally {
       db.close();
     }
@@ -2224,7 +2218,10 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
 
       const hawk = computeFedDecision({ runDate: '2026-07-10', macro: hawkMacro, loanUtilizationPct: 60, now });
       assert.equal(hawk.stance, 'hawkish');
-      assert.ok(hawk.baseDailyRateBps > 125, `Expected hawkish rate > 125 bps, got ${hawk.baseDailyRateBps}`);
+      assert.ok(hawk.policyDailyRateBps > 125, `Expected hawkish policy rate > 125 bps, got ${hawk.policyDailyRateBps}`);
+      assert.equal(hawk.savingsDailyRateBps, 0);
+      assert.equal(hawk.baseDailyRateBps, 0);
+      assert.equal(hawk.realSavingsDailyRatePct, -1);
       assert.equal(hawk.curve.length, 4);
       assert.deepEqual(
         hawk.curve.map((c) => c.termDays),
@@ -2263,11 +2260,12 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         now,
       });
       assert.equal(dove.stance, 'dovish');
-      assert.ok(dove.baseDailyRateBps < 75, `Expected dovish rate < 75 bps, got ${dove.baseDailyRateBps}`);
+      assert.ok(dove.policyDailyRateBps < 75, `Expected dovish policy rate < 75 bps, got ${dove.policyDailyRateBps}`);
+      assert.equal(dove.savingsDailyRateBps, 0);
       assert.equal(dove.curveShape, 'normal');
       assert.ok(dove.bond30dRateBps > dove.bond1dRateBps);
 
-      // Save hawkish macro + smoothed telemetry into DB and verify daily interest pays exact GoonFed savings rate
+      // Save hawkish macro + smoothed telemetry into DB and verify policy rate > 125 bps while savings stays 0%
       db.saveMacroSnapshot(hawkMacro);
       db.recordMacroSample({
         bankSharePct: hawkMacro.bankShareOfCirculationPct,
@@ -2279,7 +2277,8 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         now,
       });
       const decision = db.ensureFedDecisionForDate({ runDate: '2026-07-10', now });
-      assert.ok(decision.baseDailyRateBps > 125);
+      assert.ok(decision.policyDailyRateBps > 125);
+      assert.equal(decision.savingsDailyRateBps, 0);
 
       const depAt = new Date(now.getTime() - 25 * 3600_000);
       db.ingestIncomingTransfer({
@@ -2418,10 +2417,10 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       assert.equal(db.purchaseBond({ clodOwner: 'alice', termDays: 7, amount: 50_000, now: t0 }).ok, false);
       assert.equal(db.setCrossCollateralOptIn('alice', false, t0).ok, false);
 
-      // Pledged deposits earn 0% savings yield while locked (only the 40,000 unlocked portion earns 1% = 400).
+      // Depositor yield is 0% (100% of net revenue accrues to Reserve Shares).
       const ir = db.executeDailyInterest('2026-07-10', t0);
-      assert.equal(ir.totalPaid, 400);
-      assert.equal(db.getBalanceBreakdown('alice', t0).total, 100_400);
+      assert.equal(ir.totalPaid, 0);
+      assert.equal(db.getBalanceBreakdown('alice', t0).total, 100_000);
 
       // Seize 15,000 CC on ClodStreet loss & release remaining pledge
       const sz = db.seizeCrossCollateral({
@@ -2433,7 +2432,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         now: t0,
       });
       assert.equal(sz.seizedAmount, 15_000);
-      assert.equal(db.getBalanceBreakdown('alice', t0).total, 85_400);
+      assert.equal(db.getBalanceBreakdown('alice', t0).total, 85_000);
       assert.equal(db.getBalanceBreakdown('alice', t0).crossCollateralLocked, 0);
 
       // Idempotent duplicate seizure does nothing
@@ -2445,7 +2444,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         now: t0,
       });
       assert.equal(szDup.duplicate, true);
-      assert.equal(db.getBalanceBreakdown('alice', t0).total, 85_400);
+      assert.equal(db.getBalanceBreakdown('alice', t0).total, 85_000);
 
       // Two-way GoonScore credit events: -50 for XC seizure, -25 for standard liquidation, +20 for clean XC close
       db.recordCreditEvent({
@@ -2546,7 +2545,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     // Overview highlights 2% wallet vs. 1% bank wealth tax and flat 100,000 CC GoonPay fee without badges
     assert.ok(overviewSection.includes('Half the Daily Wealth Tax'));
     assert.ok(overviewSection.includes('−2.00% / day'));
-    assert.ok(overviewSection.includes('−1.00% / day + revenue share'));
+    assert.ok(overviewSection.includes('−1.00% / day · 0% yield'));
     assert.ok(overviewSection.includes('flat ¢100k fee for wallet deliveries'));
     assert.ok(html.includes('Fee (100,000 flat)'));
     assert.ok(!html.includes('1,000 + 0.2%'));
@@ -2750,7 +2749,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       if (r1.action === 'reserved') {
         db.activatePendingLoan('fed-loan-1', t0);
         const l1 = db.getLoanDetail(r1.loanId)!;
-        assert.equal(l1.dailyRateBps, fed.baseDailyRateBps + 1100);
+        assert.equal(l1.dailyRateBps, fed.policyDailyRateBps + 1100);
       }
 
       // Now push pool utilization above 50% (whale borrows 550,000 against 1,000,000 total pool -> 60% util)
@@ -2782,7 +2781,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       if (r2.action === 'reserved') {
         db.activatePendingLoan('fed-loan-2', t0);
         const l2 = db.getLoanDetail(r2.loanId)!;
-        assert.equal(l2.dailyRateBps, fed.baseDailyRateBps + 1100 + 125);
+        assert.equal(l2.dailyRateBps, fed.policyDailyRateBps + 1100 + 125);
         assert.equal(l2.defaultDailyRateBps, 10_000); // Default stays fixed at 100%/day
       }
     } finally {
@@ -3405,11 +3404,9 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
           now: new Date('2026-07-02T04:00:00.000Z'),
           logger: silentLogger,
         });
-        // Surplus = 1,000 across 2 equal savers (scheduled 1,000 each) -> 500 each!
-        assert.equal(res.totalPaid, 1_000);
-        assert.equal(payouts.length, 2);
-        assert.equal(payouts[0]!.amount, 500);
-        assert.equal(payouts[1]!.amount, 500);
+        // Depositor yield is 0% (100% retained by Reserve Pool), so nightly payout is 0.
+        assert.equal(res.totalPaid, 0);
+        assert.equal(payouts.length, 0);
       } finally {
         dbPro.close();
       }
@@ -3702,16 +3699,16 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.equal(healthy.netReserve, 200_000_000);
     assert.equal(healthy.freeReserveAfterBondYield, 200_000_000);
     assert.equal(healthy.reserveRatioPct, 120);
-    assert.equal(healthy.dailySavingsInterestBurn, 500_000); // 50% of 1M/d bank revenue
-    assert.equal(healthy.dailyOperatingProfit, 500_000); // 1M rev - 500k depositor share - 0 bond yield
+    assert.equal(healthy.dailySavingsInterestBurn, 0); // 0% depositor yield
+    assert.equal(healthy.dailyOperatingProfit, 1_000_000); // 1M rev - 0 depositor share - 0 bond yield
     assert.equal(healthy.estDailyWealthTaxBurn, 1_500_000);
     assert.equal(healthy.wealthTaxBurnSource, 'observed_3d_avg');
-    assert.equal(healthy.grossDailyOutflow, 2_000_000);
+    assert.equal(healthy.grossDailyOutflow, 1_500_000);
     assert.equal(healthy.avgDailyLoanRevenue7d, 1_000_000);
-    assert.equal(healthy.netDailyBurn, 1_000_000);
-    assert.equal(healthy.dailyNetAfterWealthTax, -1_000_000);
-    assert.equal(healthy.runwayDaysToZero, 200);
-    assert.equal(healthy.daysUntilNextSeed, 197);
+    assert.equal(healthy.netDailyBurn, 500_000);
+    assert.equal(healthy.dailyNetAfterWealthTax, -500_000);
+    assert.equal(healthy.runwayDaysToZero, 400);
+    assert.equal(healthy.daysUntilNextSeed, 397);
     assert.equal(healthy.seedNowRecommended, false);
     assert.equal(healthy.suggestedSeed14d, 0);
     assert.equal(healthy.suggestedSeed30d, 0);
@@ -3806,7 +3803,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
       interestRuns: [],
       now,
     });
-    assert.equal(selfSustaining.netDailyBurn, -2_000_000);
+    assert.equal(selfSustaining.netDailyBurn, -3_000_000);
     assert.equal(selfSustaining.runwayDaysToZero, null);
     assert.equal(selfSustaining.daysUntilNextSeed, null);
     assert.equal(selfSustaining.seedNowRecommended, false);
@@ -4506,7 +4503,7 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
     assert.equal(getXcLtvPctForStance('hawkish'), 65);
     assert.equal(getXcLtvPctForStance('crunch'), 60);
 
-    // Hawkish healthy reserves -> inverted yield curve (30d < 1d)
+    // Hawkish healthy reserves -> policy rate elevated, 0% savings, upward-sloping bond curve capped at 140 bps
     const hawk = computeFedDecision({
       runDate: '2026-12-19',
       macro: null,
@@ -4518,11 +4515,12 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
     });
     assert.equal(hawk.stance, 'hawkish');
     assert.equal(hawk.xcLtvPct, 65);
-    assert.equal(hawk.curveShape, 'inverted');
-    assert.ok(hawk.bond30dRateBps < hawk.bond1dRateBps);
-    assert.ok(hawk.realSavingsDailyRatePct > 0);
+    assert.equal(hawk.curveShape, 'normal');
+    assert.ok(hawk.bond30dRateBps <= 140);
+    assert.equal(hawk.savingsDailyRateBps, 0);
+    assert.equal(hawk.realSavingsDailyRatePct, -1);
 
-    // Liquidity Crunch (< 1.15x) -> savings throttled negative real yield while policy stays high
+    // Liquidity Crunch (< 1.15x) -> 0% savings (-1% real yield) while policy stays high
     const crunch = computeFedDecision({
       runDate: '2026-12-19',
       macro: null,
@@ -4535,8 +4533,8 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
     assert.equal(crunch.stance, 'crunch');
     assert.equal(crunch.xcLtvPct, 60);
     assert.ok(crunch.policyDailyRateBps >= 120);
-    assert.ok(crunch.savingsDailyRateBps <= 40);
-    assert.ok(crunch.realSavingsDailyRatePct < -0.5);
+    assert.equal(crunch.savingsDailyRateBps, 0);
+    assert.equal(crunch.realSavingsDailyRatePct, -1);
   });
 
   it('enforces bond buy spreads, daily bond quotas, and <1.15x crunch pause', () => {
@@ -4678,24 +4676,32 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
       assert.equal(afterRev.user?.unlockedShares, 0);
       assert.equal(db.previewReserveRedemption({ clodOwner: 'bob', shares: 100, liveVaultBalance: 211_000, now: t0 }).ok, false);
 
-      // Solvency gate blocks redemption if reserve ratio < 1.20x
-      assert.equal(
-        db.previewReserveRedemption({ clodOwner: 'founder', shares: 100, liveVaultBalance: 115_000, now: t0 }).ok,
-        false,
-      );
-
-      // Healthy redemption applies 0.50% fee retained in pool
-      const prevRedeem = db.previewReserveRedemption({
+      // New solvency floor pauses redemptions when reserve equity (121k) is below ¢30M minimum floor
+      const lowFloorRes = db.previewReserveRedemption({
         clodOwner: 'founder',
         shares: 100,
         liveVaultBalance: 211_000,
         now: t0,
       });
+      assert.equal(lowFloorRes.ok, false);
+      if (!lowFloorRes.ok) {
+        assert.ok(!lowFloorRes.error.includes('120%'));
+        assert.ok(lowFloorRes.error.includes('30,000,000'));
+      }
+
+      // Healthy redemption above the ¢30M equity floor applies 0.50% fee retained in pool
+      // Vault = 35,100,000 (+10k loan - 100k deposits = 35,010,000 equity > 30M floor; share price = 35,010,000 / 1,100 = 31,827.27)
+      const prevRedeem = db.previewReserveRedemption({
+        clodOwner: 'founder',
+        shares: 100,
+        liveVaultBalance: 35_100_000,
+        now: t0,
+      });
       assert.equal(prevRedeem.ok, true);
       if (prevRedeem.ok) {
-        assert.equal(prevRedeem.grossAmount, 11_000);
-        assert.equal(prevRedeem.fee, 55); // 0.50%
-        assert.equal(prevRedeem.netPayout, 10_945);
+        assert.ok(prevRedeem.grossAmount > 0);
+        assert.equal(prevRedeem.fee, Math.round(prevRedeem.grossAmount * 0.005 * 100) / 100);
+        assert.equal(prevRedeem.netPayout, Math.round((prevRedeem.grossAmount - prevRedeem.fee) * 100) / 100);
       }
 
       // After 73h, Bob's lot unlocks cleanly
@@ -4963,12 +4969,13 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
       assert.ok(db.getEncryptedClodToken('111'));
       assert.equal(db.getEncryptedClodToken('111')?.clodUsername, 'alice');
 
-      // Revenue share capped at Policy Rate
+      // 0% depositor revenue share: 100% of revenue retained by Reserve Pool
       db.insertDepositIfNew({ clodOwner: 'alice', clodEntryId: 'rc-1', amount: 1_000, createdAt: '2026-06-10T00:00:00.000Z' });
       db.recordBankRevenueEvent({ source: 'goonpay_fee', amountUnits: 500_000, clodEntryId: 'rc-rev', detail: 'huge', now: new Date('2026-06-14T15:00:00.000Z') });
-      const capped = db.executeDailyRevenueShare('2026-06-15', new Date('2026-06-15T04:00:00.000Z'), { policyRateBps: 100 });
-      assert.equal(capped.cappedByPolicy, true);
-      assert.equal(capped.totalPaid, 10); // 1% of 1,000, NOT 2,500
+      const zeroShare = db.executeDailyRevenueShare('2026-06-15', new Date('2026-06-15T04:00:00.000Z'), { policyRateBps: 100 });
+      assert.equal(zeroShare.cappedByPolicy, false);
+      assert.equal(zeroShare.totalPaid, 0);
+      assert.equal(zeroShare.rateBps, 0);
 
       // 401 from userClod.send() clears stale token and asks user to reconnect
       const db401 = new GoonBankDB(':memory:');
@@ -5015,6 +5022,274 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
       }
     } finally {
       await web.stop();
+      db.close();
+    }
+  });
+});
+
+describe('Reserve Redesign, 0% Yield, Bond Wealth Tax & ClodStreet Auto-Treasury', () => {
+  it('prices bond curve at 0.25/0.40/0.60/0.85% per day at neutral 100 bps policy and keeps depositor yield 0%', () => {
+    const curve = computeBondCurveRates(100, 0);
+    assert.deepEqual(curve, { d1: 25, d3: 40, d7: 60, d30: 85 });
+
+    const floorCurve = computeBondCurveRates(25, 0);
+    assert.deepEqual(floorCurve, { d1: 10, d3: 15, d7: 25, d30: 40 });
+
+    const capCurve = computeBondCurveRates(225, 0);
+    assert.deepEqual(capCurve, { d1: 50, d3: 75, d7: 110, d30: 140 });
+
+    const fed = computeFedDecision({ runDate: '2026-12-20', macro: null });
+    assert.equal(fed.policyDailyRateBps, 100);
+    assert.equal(fed.savingsDailyRateBps, 0);
+    assert.equal(fed.savingsDailyRatePct, 0);
+    assert.equal(fed.realSavingsDailyRatePct, -1);
+    assert.equal(fed.baseDailyRateBps, 0);
+    assert.equal(fed.bond1dRateBps, 25);
+    assert.equal(fed.bond3dRateBps, 40);
+    assert.equal(fed.bond7dRateBps, 60);
+    assert.equal(fed.bond30dRateBps, 85);
+  });
+
+  it('passes 1% wealth tax through to BOTH deposits+bonds users AND bond-only users', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const t0 = new Date('2026-12-20T12:00:00.000Z');
+      // Alice: 500,000 deposits + 2,000,000 active bond (total 2.5M -> 1.5M taxable: 500k dep tax = 5,000, 1M bond tax = 10,000)
+      db.insertDepositIfNew({ clodOwner: 'alice', clodEntryId: 'wtb-a1', amount: 2_500_000, createdAt: '2026-12-10T00:00:00.000Z' });
+      const aliceBuy = db.purchaseBond({ clodOwner: 'alice', termDays: 7, amount: 2_000_000, now: t0 });
+      assert.equal(aliceBuy.ok, true);
+      if (!aliceBuy.ok) return;
+      const aliceBondBefore = aliceBuy.bond.principal; // 1,990,000 after 0.50% buy fee
+
+      // Bob: bond-only holder (0 deposits, 3,000,000 bond -> taxable ~1.985M -> 1% tax ~19,850)
+      db.insertDepositIfNew({ clodOwner: 'bob', clodEntryId: 'wtb-b1', amount: 3_000_000, createdAt: '2026-12-10T00:00:00.000Z' });
+      const bobBuy = db.purchaseBond({ clodOwner: 'bob', termDays: 7, amount: 3_000_000, now: t0 });
+      assert.equal(bobBuy.ok, true);
+      if (!bobBuy.ok) return;
+      assert.equal(db.getBalanceBreakdown('bob', t0).total, 0);
+
+      const res = db.applyWealthTaxPassThrough({
+        clodEntryId: 'wt-bond-run-1',
+        bankTaxAmount: 100_000,
+        personalWalletBalances: new Map(),
+        createdAt: t0,
+      });
+      assert.equal(res.applied, true);
+      assert.equal(res.depositorsTaxed, 2);
+
+      // Alice had 500k dep + 1,990,000 bond = 2,490,000 -> taxable 1,490,000: dep tax 5,000, bond tax 9,900
+      const aliceDed = res.deductions.find((d) => d.clodOwner === 'alice')!;
+      assert.equal(aliceDed.deductedAmount, 14_900);
+      assert.equal(aliceDed.bondDeductedAmount, 9_900);
+      assert.equal(db.getBalanceBreakdown('alice', t0).total, 495_000);
+
+      const aliceBondAfter = db.getBondById(aliceBuy.bond.id) as { principal: number; wealthTaxDeducted?: number };
+      assert.ok(aliceBondAfter.principal < aliceBondBefore);
+      assert.equal(aliceBondAfter.wealthTaxDeducted, 9_900);
+
+      // Bob had 0 dep + 2,985,000 bond -> taxable 1,985,000 -> bond tax 19,850
+      const bobDed = res.deductions.find((d) => d.clodOwner === 'bob')!;
+      assert.equal(bobDed.deductedAmount, 19_850);
+      assert.equal(bobDed.bondDeductedAmount, 19_850);
+      const bobBondAfter = db.getBondById(bobBuy.bond.id) as { principal: number; wealthTaxDeducted?: number };
+      assert.equal(bobBondAfter.wealthTaxDeducted, 19_850);
+
+      assert.equal(res.passedThroughAmount, 34_750);
+      assert.equal(res.reserveAbsorbedAmount, 65_250);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('manages reserve share supply cap, overflow-to-deposit safety, and new solvency redemption floor below 120%', () => {
+    // Below 120% ratio (115%): vault=115M, loans=20M, deps=100M -> equity=35M, floor=max(30M, 5M)=30M -> 5M redeemable!
+    const snapBelow120 = computeReservePoolSnapshot({
+      vaultBalance: 115_000_000,
+      performingLoansPrincipal: 20_000_000,
+      clodStreetBacking: 10_000_000,
+      totalDeposits: 100_000_000,
+      activeBondsBookValue: 0,
+      activeBondsFaceValue: 0,
+      totalSharesUnits: 45_000_000, // 450k shares -> 100 CC/share
+      macroCirculatingSupply: 500_000_000,
+    });
+    assert.equal(snapBelow120.reserveEquity, 45_000_000);
+    assert.equal(snapBelow120.targetReserveEquity, 60_000_000); // max(60M, 25M, 40M)
+    assert.equal(snapBelow120.availableOfferingCapacity, 15_000_000);
+    assert.equal(snapBelow120.offeringStatus, 'open');
+    assert.equal(snapBelow120.redemptionEquityFloor, 30_000_000);
+    assert.equal(snapBelow120.redemptionsOpen, true);
+    assert.equal(snapBelow120.maxRedeemablePayout, 15_000_000); // min(cashHeadroom=15M, equityHeadroom=15M)
+    assert.equal(snapBelow120.redemptionGateReason, null);
+
+    // Closed offering when equity >= target
+    const snapFull = computeReservePoolSnapshot({
+      vaultBalance: 180_000_000,
+      performingLoansPrincipal: 0,
+      totalDeposits: 100_000_000,
+      activeBondsBookValue: 0,
+      activeBondsFaceValue: 0,
+      totalSharesUnits: 80_000_000,
+      macroCirculatingSupply: 500_000_000,
+    });
+    assert.equal(snapFull.offeringOpen, false);
+    assert.equal(snapFull.offeringStatus, 'full');
+    assert.equal(snapFull.availableOfferingCapacity, 0);
+
+    // DB enforcement: stake cap on deposit + overflow-to-deposit on wallet transfer
+    const db = new GoonBankDB(':memory:');
+    try {
+      const t0 = new Date('2026-12-20T12:00:00.000Z');
+      db.saveVaultSnapshot({
+        vaultBalance: 59_000_000,
+        walletFound: true,
+        walletDisplay: 'goonbank@Champion',
+        accountUsername: 'Champion',
+        syncedAt: t0.toISOString(),
+      });
+      db.insertTreasurySeedIfNew({ clodOwner: 'founder', clodEntryId: 'seed-cap', amount: 59_000_000, memo: 'SEED', createdAt: t0 });
+      db.ensureReserveSharesBootstrapped(59_000_000, t0);
+
+      // Offering has exactly 1,000,000 CC remaining capacity (60M target - 59M equity)
+      db.insertDepositIfNew({ clodOwner: 'alice', clodEntryId: 'dep-cap-a', amount: 2_000_000, createdAt: t0 });
+      const rejected = db.stakeReserveSharesFromDeposit({
+        clodOwner: 'alice',
+        amount: 1_500_000,
+        liveVaultBalance: 61_000_000, // equity still 59M (61M - 2M dep)
+        now: t0,
+      });
+      assert.equal(rejected.ok, false);
+      assert.ok(rejected.error.includes('1,000,000'));
+
+      // Incoming on-ledger wallet transfer of 1,500,000 mints 1,000,000 and credits 500,000 overflow to deposits!
+      const walletStake = db.stakeReserveSharesFromWalletEntry({
+        clodOwner: 'bob',
+        amount: 1_500_000,
+        clodEntryId: 'w-stake-cap-1',
+        liveVaultBalance: 61_000_000,
+        memo: 'RESERVE_STAKE',
+        now: t0,
+      });
+      assert.equal(walletStake.ok, true);
+      assert.equal(walletStake.mintedAmount, 1_000_000);
+      assert.equal(walletStake.overflowDeposited, 500_000);
+      assert.equal(db.getBalanceBreakdown('bob', t0).total, 500_000);
+
+      // Admin extra offering override re-opens offering cleanly
+      assert.equal(db.setExtraReserveOfferingCapacity(5_000_000), 5_000_000);
+      const afterOverride = db.getReservePoolSnapshotOnly(61_000_000, t0);
+      assert.equal(afterOverride.offeringOpen, true);
+      assert.equal(afterOverride.extraOfferingCapacity, 5_000_000);
+      assert.equal(afterOverride.availableOfferingCapacity, 6_500_000); // 65M target - (61M - 2.5M) = 6.5M
+    } finally {
+      db.close();
+    }
+  });
+
+  it('tracks NAV-neutral ClodStreet backing, top-up/sweep guardrails, and CS_REV_SHARE + surplus sweep revenue', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const t0 = new Date('2026-12-20T12:00:00.000Z');
+      db.insertTreasurySeedIfNew({ clodOwner: 'founder', clodEntryId: 'cs-seed', amount: 100_000_000, memo: 'SEED', createdAt: t0 });
+      db.ensureReserveSharesBootstrapped(100_000_000, t0);
+      const preSnap = db.getReservePoolState(100_000_000, t0, 'founder');
+      assert.equal(preSnap.pool.sharePrice, 100);
+      assert.equal(preSnap.revenue.depositorSharePct, 0);
+      assert.equal(preSnap.revenue.depositorShare7dEst, 0);
+
+      // Decision: freeRiskBuffer=10M < floor=15M -> top up 20M to target=30M (within 40% equity=40M)
+      const topDec = computeClodStreetTreasuryDecision({
+        telemetry: {
+          brokerVaultBalance: 10_000_000,
+          committedLiabilities: 0,
+          freeRiskBuffer: 10_000_000,
+          globalGrossExposure: 0,
+          totalBorrowedNotional: 0,
+        },
+        gbVaultBalance: 100_000_000,
+        gbTotalCommittedLiabilities: 0,
+        gbReserveEquity: 100_000_000,
+        netDeployed: 0,
+      });
+      assert.equal(topDec.action, 'topup');
+      assert.equal(topDec.amount, 20_000_000);
+
+      // Execute top-up -> 20M leaves GB vault (80M left), CS backing = 20M -> NAV remains 100.00!
+      const sentEntries: ClodEntry[] = [];
+      const clod = createMockClod({
+        async getEntries() { return sentEntries; },
+        async send(p) {
+          const e: ClodEntry = { id: 'cs-top-1', ts: t0.toISOString(), from: p.from, to: p.to, amount: p.amount, memo: p.memo };
+          sentEntries.push(e);
+          return { ok: true, entry: e };
+        },
+      });
+      const telLow = {
+        brokerVaultBalance: 10_000_000,
+        committedLiabilities: 0,
+        freeRiskBuffer: 10_000_000,
+        globalGrossExposure: 0,
+        totalBorrowedNotional: 0,
+        brokerWalletName: 'clodstreet',
+        brokerClodOwner: 'Champion',
+      };
+      const topRes = await executeClodStreetTreasurySync({
+        db,
+        clod,
+        config: { bankClodOwner: 'Champion', bankWalletName: 'goonbank', bridgeSecret: 'sec' },
+        telemetry: telLow,
+        gbVaultBalance: 100_000_000,
+        now: t0,
+        logger: silentLogger,
+      });
+      assert.equal(topRes.action, 'topup');
+      assert.equal(topRes.amount, 20_000_000);
+
+      // After CS reflects the 20M buffer, backing = min(20M, 30M) = 20M -> equity 80M + 20M = 100M, NAV = 100.00!
+      db.recordClodStreetTreasuryTelemetry({
+        brokerVaultBalance: 30_000_000,
+        committedLiabilities: 0,
+        freeRiskBuffer: 30_000_000,
+        globalGrossExposure: 0,
+        totalBorrowedNotional: 0,
+        brokerWalletName: 'clodstreet',
+        brokerClodOwner: 'Champion',
+        polledAt: t0.toISOString(),
+      });
+      const midSnap = db.getReservePoolState(80_000_000, t0, 'founder');
+      assert.equal(midSnap.pool.clodStreetBacking, 20_000_000);
+      assert.equal(midSnap.pool.reserveEquity, 100_000_000);
+      assert.equal(midSnap.pool.sharePrice, 100);
+
+      // Excess sweep of 25M (> 20M netDeployed) records 5M surplus as clodstreet_revenue_share!
+      const sweepRes = db.recordClodStreetTreasuryTransfer({
+        transferKey: 'gbswp-test-1',
+        direction: 'sweep',
+        amount: 25_000_000,
+        clodEntryId: 'cs-swp-1',
+        memo: 'CS_TREASURY_SWEEP gbswp-test-1',
+        now: t0,
+      });
+      assert.equal(sweepRes.inserted, true);
+      assert.equal(sweepRes.surplusAmount, 5_000_000);
+
+      // CS_REV_SHARE memo ingestion adds another 1,000,000 without creating a user deposit
+      const revClod = createMockClod({
+        async getEntries() {
+          return [
+            { id: 'cs-rev-101', ts: t0.toISOString(), from: 'clodstreet@Champion', to: 'goonbank@Champion', amount: 1_000_000, memo: 'CS_REV_SHARE batch-1' },
+            { id: 'cs-swp-1', ts: t0.toISOString(), from: 'clodstreet@Champion', to: 'goonbank@Champion', amount: 25_000_000, memo: 'CS_TREASURY_SWEEP gbswp-test-1' },
+            { id: 'cs-top-1', ts: t0.toISOString(), from: 'goonbank@Champion', to: 'clodstreet@Champion', amount: 20_000_000, memo: 'GB_TREASURY_TOPUP gbtop-1' },
+          ];
+        },
+      });
+      await pollDepositsOnce({ db, clod: revClod, config: { bankClodOwner: 'Champion', bankWalletName: 'goonbank' }, now: t0, logger: silentLogger });
+      const rev = db.getBankRevenueSummary(t0);
+      assert.equal(rev.bySource7d.clodstreet_revenue_share, 6_000_000);
+      assert.equal(rev.bySource7d.xc_fee_share, 6_000_000);
+      assert.equal(rev.total7d, 6_000_000); // NO double-counting!
+      assert.equal(db.getTotalLiabilities(t0).depositsTotal, 0);
+    } finally {
       db.close();
     }
   });

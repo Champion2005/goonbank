@@ -320,7 +320,7 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
             </div>
 
             <div id="gpNoTokenNotice" class="gp-token-notice hidden">
-              Save your personal Clod API token in <a href="/account/wallet" data-route="/account/wallet" class="doc-link">My Account → Wallet</a> to send from your Clod wallet.
+              Connect your Clod account via Clod Connect in <a href="/account/wallet" data-route="/account/wallet" class="doc-link">My Account → Wallet</a> to send from your Clod wallet.
             </div>
 
             <form id="gpSendForm" class="gp-form">
@@ -364,7 +364,7 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
                   </button>
                   <button type="button" class="gp-seg-btn" data-gp-to="deposit" aria-pressed="false">
                     <span>GoonBank Deposit</span>
-                    <span class="gp-seg-sub">Instant savings</span>
+                    <span class="gp-seg-sub">Instant deposit</span>
                   </button>
                 </div>
               </div>

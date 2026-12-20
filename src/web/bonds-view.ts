@@ -48,7 +48,7 @@ export const BONDS_SUBPAGE_HTML = `      <!-- SUBPAGE: BONDS (/account/bonds) --
             <div>
               <h2 class="section-title">My Bonds Portfolio</h2>
               <p class="muted" style="font-size:12px;margin-top:2px;">
-                Hold to maturity for 100% Face Value, or sell early at live Mark-to-Market PV (0.50% 1d/3d · 1.00% 7d · 1.50% 30d spread).
+                Hold to maturity for 100% Face Value, or sell early at live Mark-to-Market PV (0.50% 1d/3d · 1.00% 7d · 1.50% 30d spread). Active bonds pay the 1% daily Clod wealth tax above your ¢1M combined threshold (deposits deducted first, then proportionally across active bonds).
               </p>
             </div>
             <span class="mono muted" id="myBondsSummary" style="font-size:12px;">0 active</span>
@@ -174,10 +174,12 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
             const deltaCls = v.rateDeltaBps > 0 ? 'pos' : v.rateDeltaBps < 0 ? 'neg' : 'muted';
             const rateGainCls = v.rateGainPnl > 0 ? 'pos' : v.rateGainPnl < 0 ? 'neg' : 'muted';
             const netPnlCls = v.netPnlIfSoldNow >= 0 ? 'pos' : 'neg';
+            const wtDed = Number(b.wealthTaxDeducted || 0);
+            const wtSub = wtDed > 0 ? '<div class="neg" style="font-size:11px;">Tax −' + fmtNum(wtDed) + '</div>' : '';
             return (
               '<tr>' +
                 '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd<div class="muted" style="font-size:11px;">' + fmtDuration(msLeft) + ' left (' + v.progressPct + '%)</div></td>' +
-                '<td class="num">' + fmtNum(b.principal) + '</td>' +
+                '<td class="num">' + fmtNum(b.principal) + wtSub + '</td>' +
                 '<td class="num"><strong>' + fedFmtPct2(b.lockedDailyRateBps) + '</strong><div class="' + deltaCls + '" style="font-size:11px;">Mkt ' + fedFmtPct2(v.marketDiscountRateBps) + ' (' + fedFmtBpsSigned(v.rateDeltaBps) + ')</div></td>' +
                 '<td class="num"><div>' + fmtNum(v.fairMarkToMarket) + '</div><div class="' + rateGainCls + '" style="font-size:11px;">Book ' + fmtNum(v.bookValue) + ' (' + (v.rateGainPnl >= 0 ? '+' : '−') + fmtNum(Math.abs(v.rateGainPnl)) + ' rate)</div></td>' +
                 '<td class="num ' + netPnlCls + '"><strong>' + fmtNum(v.netBuybackPayout) + '</strong><div style="font-size:11px;">' + (v.netPnlIfSoldNow >= 0 ? '+' : '−') + fmtNum(Math.abs(v.netPnlIfSoldNow)) + ' (' + (v.netPnlPctIfSoldNow >= 0 ? '+' : '') + v.netPnlPctIfSoldNow + '%)</div></td>' +

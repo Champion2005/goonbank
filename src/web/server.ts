@@ -9,6 +9,7 @@ import {
   type LoanRateContext,
 } from '../credit.js';
 import { BOND_EARLY_EXIT_SPREAD_BPS, BOND_MIN_PRINCIPAL } from '../bonds.js';
+import { RESERVE_MIN_STAKE } from '../reserve.js';
 import { buildGoonBankGuidePayload } from '../guide-data.js';
 import { computeBankHealth } from '../health.js';
 import {
@@ -2053,6 +2054,25 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             sendJson(res, 200, { ...resStake, source: 'deposit' });
             return;
           }
+          const preSnap = db.getReservePoolSnapshotOnly(vaultState.vaultBalance, actionNow);
+          if (!preSnap.offeringOpen) {
+            sendJson(res, 422, {
+              ok: false,
+              error: `Reserve share offering is currently full (¢${preSnap.availableOfferingCapacity.toLocaleString('en-US')} remaining capacity below minimum stake ¢${RESERVE_MIN_STAKE}).`,
+              availableOfferingCapacity: preSnap.availableOfferingCapacity,
+              offeringStatus: preSnap.offeringStatus,
+            });
+            return;
+          }
+          if (normalizedAmount > preSnap.availableOfferingCapacity + 0.01) {
+            sendJson(res, 422, {
+              ok: false,
+              error: `Stake exceeds remaining Reserve Share offering capacity (¢${preSnap.availableOfferingCapacity.toLocaleString('en-US')} remaining of ¢${preSnap.targetReserveEquity.toLocaleString('en-US')} target equity).`,
+              availableOfferingCapacity: preSnap.availableOfferingCapacity,
+              offeringStatus: preSnap.offeringStatus,
+            });
+            return;
+          }
           const clodHealth = clod?.getHealth?.();
           if (clodHealth && clodHealth.circuitState !== 'closed') {
             sendJson(res, 503, { error: 'Clod API is currently offline — try staking from wallet once Clod recovers.' });
@@ -2076,12 +2096,21 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               now: actionNow,
             });
             triggerBackgroundRefresh();
-            sendJson(res, 200, { ok: true, source: 'wallet', entryId, amount: normalizedAmount, sharesMinted: mint.sharesMinted, sharePrice: mint.sharePrice });
+            sendJson(res, 200, {
+              ok: true,
+              source: 'wallet',
+              entryId,
+              amount: normalizedAmount,
+              mintedAmount: mint.mintedAmount ?? normalizedAmount,
+              overflowDeposited: mint.overflowDeposited ?? 0,
+              sharesMinted: mint.sharesMinted,
+              sharePrice: mint.sharePrice,
+            });
             return;
           } catch (error) {
             if (error instanceof ClodApiError && error.status === 401) {
               sendJson(res, 401, {
-                error: "Your Clod token expired or was revoked. Reconnect your Clod account and try again.",
+                error: "Your Clod Connect authorization expired or was revoked. Reconnect your Clod account and try again.",
                 clodReconnectRequired: true,
               });
               return;
@@ -2236,6 +2265,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               bondMarket,
               health,
               depositorShare: db.getDepositorShareSummary(now, fedDecision.policyDailyRateBps),
+              clodStreetTreasury: db.getClodStreetBackingState(15),
               interestRuns,
               wealthTaxRuns,
               workers: {
@@ -2279,6 +2309,50 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
       const canSeeAdmin = Boolean(session?.isAdmin || !oauthEnabled);
 
       // ---- Read-Only / Scoped GET APIs (100% Non-Blocking!) ----
+      if (url.pathname === '/api/admin/reserve/offering' && method === 'POST') {
+        if (oauthEnabled && !session) {
+          sendJson(res, 401, { error: 'Sign in with Discord first' });
+          return;
+        }
+        if (!canSeeAdmin) {
+          sendJson(res, 403, { error: 'Admin access required' });
+          return;
+        }
+        const originCheck = verifySameOriginBrowserRequest(req, expectedOrigin);
+        if (!originCheck.ok) {
+          sendJson(res, 403, { error: originCheck.error });
+          return;
+        }
+        const body = await readJsonBody(req);
+        const rawVal = body.extraOfferingCapacity ?? body.amount ?? body.extraOfferingCc ?? null;
+        let nextExtra: number | null = null;
+        if (rawVal === null || rawVal === '' || rawVal === 0 || rawVal === '0') {
+          nextExtra = null;
+        } else {
+          const parsed = Number(rawVal);
+          if (!Number.isFinite(parsed) || parsed < 0) {
+            sendJson(res, 400, { error: 'extraOfferingCapacity must be a non-negative number or null to clear.' });
+            return;
+          }
+          nextExtra = parsed === 0 ? null : parsed;
+        }
+        const saved = db.setExtraReserveOfferingCapacity(nextExtra);
+        const now = new Date();
+        const vaultState = getNonBlockingVaultState(now);
+        const pool = db.getReservePoolSnapshotOnly(vaultState.vaultBalance, now);
+        sendJson(res, 200, {
+          ok: true,
+          extraOfferingCapacity: saved,
+          targetReserveEquity: pool.targetReserveEquity,
+          availableOfferingCapacity: pool.availableOfferingCapacity,
+          availableSharesToMint: pool.availableSharesToMint,
+          authorizedShares: pool.authorizedShares,
+          offeringOpen: pool.offeringOpen,
+          offeringStatus: pool.offeringStatus,
+        });
+        return;
+      }
+
       if (url.pathname === '/api/admin/health' && (method === 'GET' || isHead)) {
         if (oauthEnabled && !session) {
           sendJson(res, 401, { error: 'Sign in with Discord first' }, isHead);
@@ -2332,6 +2406,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             bondMarket,
             health,
             depositorShare: db.getDepositorShareSummary(now, fedDecision.policyDailyRateBps),
+            clodStreetTreasury: db.getClodStreetBackingState(15),
             interestRuns,
             wealthTaxRuns,
             workers: {
@@ -3026,7 +3101,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         if (method === 'POST' && url.pathname === '/api/me/clod-token/reveal') {
           const stored = db.getEncryptedClodToken(session.discordId);
           if (!stored) {
-            sendJson(res, 404, { error: 'No personal Clod token saved' });
+            sendJson(res, 404, { error: 'No Clod Connect account linked' });
             return;
           }
           const rawToken = authCrypto.decryptSecret(stored.encryptedToken);
@@ -3373,7 +3448,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           const decryptedToken = authCrypto.decryptSecret(stored.encryptedToken);
           if (!decryptedToken) {
             sendJson(res, 500, {
-              error: 'Saved Clod token could not be decrypted — please re-save your token',
+              error: 'Your Clod Connect session could not be decrypted — please reconnect your Clod account.',
             });
             return;
           }
@@ -3510,7 +3585,26 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           }
           const decryptedToken = authCrypto.decryptSecret(stored.encryptedToken);
           if (!decryptedToken) {
-            sendJson(res, 500, { error: 'Saved Clod token could not be decrypted — please re-save your token.' });
+            sendJson(res, 500, { error: 'Your Clod Connect session could not be decrypted — please reconnect your Clod account.' });
+            return;
+          }
+          const preSnap = db.getReservePoolSnapshotOnly(vaultState.vaultBalance, actionNow);
+          if (!preSnap.offeringOpen) {
+            sendJson(res, 422, {
+              ok: false,
+              error: `Reserve share offering is currently full (¢${preSnap.availableOfferingCapacity.toLocaleString('en-US')} remaining capacity below minimum stake ¢${RESERVE_MIN_STAKE}).`,
+              availableOfferingCapacity: preSnap.availableOfferingCapacity,
+              offeringStatus: preSnap.offeringStatus,
+            });
+            return;
+          }
+          if (normalizedAmount > preSnap.availableOfferingCapacity + 0.01) {
+            sendJson(res, 422, {
+              ok: false,
+              error: `Stake exceeds remaining Reserve Share offering capacity (¢${preSnap.availableOfferingCapacity.toLocaleString('en-US')} remaining of ¢${preSnap.targetReserveEquity.toLocaleString('en-US')} target equity).`,
+              availableOfferingCapacity: preSnap.availableOfferingCapacity,
+              offeringStatus: preSnap.offeringStatus,
+            });
             return;
           }
           const clodHealth = clod?.getHealth?.();
@@ -3536,7 +3630,16 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               now: actionNow,
             });
             triggerBackgroundRefresh();
-            sendJson(res, 200, { ok: true, source: 'wallet', entryId, amount: normalizedAmount, sharesMinted: mint.sharesMinted, sharePrice: mint.sharePrice });
+            sendJson(res, 200, {
+              ok: true,
+              source: 'wallet',
+              entryId,
+              amount: normalizedAmount,
+              mintedAmount: mint.mintedAmount ?? normalizedAmount,
+              overflowDeposited: mint.overflowDeposited ?? 0,
+              sharesMinted: mint.sharesMinted,
+              sharePrice: mint.sharePrice,
+            });
             return;
           } catch (error) {
             if (error instanceof ClodApiError && error.status === 401) {

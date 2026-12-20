@@ -253,7 +253,7 @@ export async function runDailyInterestOnce(deps: {
   // 3. Publish today's GoonBank Federal Reserve daily policy rate & bond curve.
   const fedDecision = db.ensureFedDecisionForDate({ runDate, now });
 
-  // Offline / unit-test path (no live Clod client): distribute 50% of previous ET day's bank revenue capped at Policy Rate.
+  // Offline / unit-test path (no live Clod client): 0% depositor yield; finalizes run cleanly.
   if (!clod) {
     const execution = db.executeDailyRevenueShare(runDate, now, {
       policyRateBps: fedDecision.policyDailyRateBps,
@@ -298,8 +298,8 @@ export async function runDailyInterestOnce(deps: {
     };
   }
 
-  // Live Clod path: pay nightly depositor revenue share (50% of previous ET day's bank revenue,
-  // capped at Policy Rate) DIRECTLY on-ledger to `wallet@<owner>`, verifying vault liquidity first!
+  // Live Clod path: 0% depositor yield (100% of net revenue accrues to Reserve Shares).
+  // `computeDailyRevenueSharePayouts` returns empty payouts so run finalizes cleanly with 0 paid.
   const plan = db.computeDailyRevenueSharePayouts(runDate, now, {
     policyRateBps: fedDecision.policyDailyRateBps,
   });

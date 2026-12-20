@@ -14,24 +14,24 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
 
         <div class="grid-3" style="margin-bottom:14px;">
           <div class="mini-stat">
-            <div class="k">Depositor Share</div>
-            <div class="v gold" id="fedCurrentRate" style="font-size:1.4rem;">Est. 0.00% / day</div>
-            <div class="muted" id="fedRealSavingsRate" style="font-size:11.5px;margin-top:4px;">50% of today&rsquo;s revenue · capped at Policy Rate</div>
-          </div>
-          <div class="mini-stat">
-            <div class="k">Policy Rate (Margin &amp; Loans)</div>
-            <div class="v" id="fedProjectedRate" style="font-size:1.4rem;">1.00% / day</div>
+            <div class="k">Policy Rate (Margin, Loans &amp; Bonds)</div>
+            <div class="v gold" id="fedProjectedRate" style="font-size:1.4rem;">1.00% / day</div>
             <div class="muted" id="fedPolicyMeta" style="font-size:11.5px;margin-top:4px;">Tomorrow est: 1.00% · XC LTV: 80%</div>
           </div>
           <div class="mini-stat">
+            <div class="k">Deposit Yield</div>
+            <div class="v" id="fedCurrentRate" style="font-size:1.4rem;">0.00% / day</div>
+            <div class="muted" id="fedRealSavingsRate" style="font-size:11.5px;margin-top:4px;">1% vs. 2% wealth tax · 100% rev to Reserve Pool</div>
+          </div>
+          <div class="mini-stat">
             <div class="k">30-Day Bond Yield</div>
-            <div class="v pos" id="fed30dRate" style="font-size:1.4rem;">1.40% / day</div>
+            <div class="v pos" id="fed30dRate" style="font-size:1.4rem;">0.85% / day</div>
             <div class="muted" id="fedCurveShapeMeta" style="font-size:11.5px;margin-top:4px;">Curve: normal</div>
           </div>
         </div>
 
         <p class="muted" id="fedRationaleText" style="font-size:12.5px;margin-bottom:14px;">
-          Rates update daily at 12:00 AM ET from smoothed deposit flows, borrowing and margin demand, activity momentum, and reserve health.
+          GoonBank Federal Reserve Policy Rate (0.25%–2.25%/d) updates daily at 12:00 AM ET and drives loan rates, ClodStreet margin borrow rates, the policy-anchored bond curve (neutral 1d 0.25% · 3d 0.40% · 7d 0.60% · 30d 0.85%/d), and Cross-Collateral LTV (85% Dovish / 80% Neutral / 65% Hawkish / 60% Crunch).
         </p>
 
         <div class="grid-4" style="margin-bottom:14px;">
@@ -154,7 +154,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
           <h2 class="section-title">Daily Policy History</h2>
           <div class="tabs" id="fedHistMaturityTabs" role="tablist" aria-label="Historical yield maturity">
             <button type="button" class="tab active" data-maturity="all">All</button>
-            <button type="button" class="tab" data-maturity="base">Savings</button>
+            <button type="button" class="tab" data-maturity="base">Policy</button>
             <button type="button" class="tab" data-maturity="1d">1D</button>
             <button type="button" class="tab" data-maturity="3d">3D</button>
             <button type="button" class="tab" data-maturity="7d">7D</button>
@@ -165,7 +165,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
           <div class="section-head" style="margin-bottom:6px;">
             <span class="mono muted" id="fedHistHoverInfo" style="font-size:11.5px;">Historical Daily Yields (12:00 AM EST)</span>
             <div class="fed-hist-legend">
-              <span><span style="color:#a4acb8;">●</span> Depositor Share</span>
+              <span><span style="color:#a4acb8;">●</span> Policy Rate</span>
               <span><span style="color:#22c55e;">●</span> 1D</span>
               <span><span style="color:#38bdf8;">●</span> 3D</span>
               <span><span style="color:#f59e0b;">●</span> 7D</span>
@@ -180,7 +180,7 @@ export const FED_PAGE_HTML = `    <!-- PAGE: GOONBANK FEDERAL RESERVE & MACRO RE
               <tr>
                 <th>Date (EST)</th>
                 <th class="num">Policy / d</th>
-                <th class="num">Paid to Savers</th>
+                <th class="num">Deposit Yield</th>
                 <th class="num">1D Bond</th>
                 <th class="num">3D Bond</th>
                 <th class="num">7D Bond</th>
@@ -377,7 +377,7 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
 
       const mode = state.fed?.histMaturity || 'all';
       const seriesDefs = [
-        { key: 'base', label: 'Savings', color: '#a4acb8', field: 'baseDailyRateBps' },
+        { key: 'base', label: 'Policy', color: '#a4acb8', field: 'policyDailyRateBps' },
         { key: '1d', label: '1D', color: '#22c55e', field: 'bond1dRateBps' },
         { key: '3d', label: '3D', color: '#38bdf8', field: 'bond3dRateBps' },
         { key: '7d', label: '7D', color: '#f59e0b', field: 'bond7dRateBps' },
@@ -457,7 +457,7 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
           hit.addEventListener('mouseenter', () => {
             const r = rows[Number(hit.dataset.hidx)];
             if (!r) return;
-            infoEl.textContent = r.runDate + ' EST · Savings ' + fedFmtPct2(r.baseDailyRateBps) + ' · 1D ' + fedFmtPct2(r.bond1dRateBps) + ' · 3D ' + fedFmtPct2(r.bond3dRateBps) + ' · 7D ' + fedFmtPct2(r.bond7dRateBps) + ' · 30D ' + fedFmtPct2(r.bond30dRateBps);
+            infoEl.textContent = r.runDate + ' EST · Policy ' + fedFmtPct2(r.policyDailyRateBps ?? r.baseDailyRateBps) + ' · 1D ' + fedFmtPct2(r.bond1dRateBps) + ' · 3D ' + fedFmtPct2(r.bond3dRateBps) + ' · 7D ' + fedFmtPct2(r.bond7dRateBps) + ' · 30D ' + fedFmtPct2(r.bond30dRateBps);
           });
         });
       }
@@ -610,27 +610,19 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
       const cur = data.current;
       const proj = data.projected || cur;
       const deltaBps = Number(data.projectedDeltaBps || 0);
-      const savingsBps = cur.savingsDailyRateBps ?? cur.baseDailyRateBps;
-      const policyBps = cur.policyDailyRateBps ?? cur.baseDailyRateBps;
-      const projPolicyBps = proj.policyDailyRateBps ?? proj.baseDailyRateBps;
-      const realPct = typeof cur.realSavingsDailyRatePct === 'number'
-        ? cur.realSavingsDailyRatePct
-        : Math.round(savingsBps - 100) / 100;
+      const savingsBps = 0;
+      const policyBps = cur.policyDailyRateBps ?? cur.baseDailyRateBps ?? 100;
+      const projPolicyBps = proj.policyDailyRateBps ?? proj.baseDailyRateBps ?? policyBps;
 
       const dateEl = document.getElementById('fedDecisionDate');
       if (dateEl) dateEl.textContent = 'Policy Date: ' + cur.runDate + ' EST';
 
       const curRateEl = document.getElementById('fedCurrentRate');
-      if (curRateEl) curRateEl.textContent = 'Est. ' + fedFmtPct2(savingsBps) + ' / day';
+      if (curRateEl) curRateEl.textContent = '0.00% / day';
 
       const realEl = document.getElementById('fedRealSavingsRate');
-      const ds = data.depositorShare || null;
       if (realEl) {
-        if (ds) {
-          realEl.textContent = "50% of today's rev (¢" + fmtNum(ds.todayPool || 0) + ' pool) · ' + (ds.todayCappedByPolicy ? 'capped at Policy Rate' : 'not set by Fed');
-        } else {
-          realEl.textContent = '50% of daily bank revenue · capped at Policy Rate';
-        }
+        realEl.textContent = '1% vs. 2% wealth tax · 100% rev to Reserve Pool';
         realEl.className = 'muted';
       }
 
@@ -692,8 +684,8 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
           histBody.innerHTML = history.map((h) => (
             '<tr>' +
               '<td class="mono">' + esc(h.runDate) + '</td>' +
-              '<td class="num">' + fedFmtPct2(h.policyDailyRateBps ?? h.baseDailyRateBps) + '</td>' +
-              '<td class="num gold"><strong>' + fedFmtPct2(h.savingsDailyRateBps ?? h.baseDailyRateBps) + '</strong></td>' +
+              '<td class="num gold"><strong>' + fedFmtPct2(h.policyDailyRateBps ?? h.baseDailyRateBps) + '</strong></td>' +
+              '<td class="num muted">' + fedFmtPct2(h.savingsDailyRateBps ?? 0) + '</td>' +
               '<td class="num">' + fedFmtPct2(h.bond1dRateBps) + '</td>' +
               '<td class="num">' + fedFmtPct2(h.bond3dRateBps) + '</td>' +
               '<td class="num">' + fedFmtPct2(h.bond7dRateBps) + '</td>' +

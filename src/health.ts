@@ -139,7 +139,9 @@ export function computeBankHealth(params: ComputeBankHealthParams): BankHealthSn
   const dailySavingsInterestBurn =
     typeof params.depositorShareDailyEst === 'number' && Number.isFinite(params.depositorShareDailyEst)
       ? round2(Math.max(0, params.depositorShareDailyEst))
-      : round2(Math.min(avgDailyBankRevenue7d * 0.5, policyCapDaily));
+      : 0;
+  // Silence unused variable lint if policyCapDaily is not used elsewhere
+  void policyCapDaily;
   const last7Runs = interestRuns.slice(0, 7);
   const avgDailyInterestPaid7d =
     last7Runs.length > 0

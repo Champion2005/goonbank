@@ -49,7 +49,7 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
           <section class="card highlight">
             <div class="grid-4" style="margin-bottom:14px;">
               <div class="mini-stat"><div class="k" id="walletClodLabel">wallet@user</div><div class="v gold" id="walletClodBal">—</div></div>
-              <div class="mini-stat"><div class="k">Eligible (≥24h)</div><div class="v pos" id="walletEligible">0</div><div class="muted" style="font-size:11px;margin-top:4px;" id="walletEstShare">Your est. share tonight: +0 CC</div></div>
+              <div class="mini-stat"><div class="k">Eligible (≥24h)</div><div class="v pos" id="walletEligible">0</div><div class="muted" style="font-size:11px;margin-top:4px;" id="walletEstShare">0.00%/d yield · 1% vs 2% wealth tax</div></div>
               <div class="mini-stat"><div class="k">Locked (&lt;24h)</div><div class="v muted" id="walletLocked">0</div></div>
               <div class="mini-stat"><div class="k">Collateral / XC</div><div class="v muted" id="walletCollateral">0</div></div>
             </div>
@@ -149,7 +149,7 @@ ${BONDS_SUBPAGE_HTML}
               <div class="mini-stat"><div class="k">Total Seized</div><div class="v muted" id="acctXcSeized">0</div></div>
             </div>
 
-            <p class="muted" id="acctXcYieldNote" style="font-size:12.5px;">Pledged deposits don&rsquo;t receive the depositor revenue share while locked. 50% of XC-backed ClodStreet fees and margin interest flow to GoonBank&rsquo;s Reserve Pool.</p>
+            <p class="muted" id="acctXcYieldNote" style="font-size:12.5px;">Deposits earn 0% yield, so pledged funds forfeit no interest. 75% of all ClodStreet fee revenue (commissions, margin interest, and 1.00% liquidation fees) flows to GoonBank&rsquo;s Reserve Pool.</p>
             <div id="acctXcFeedback" class="inline-status" style="margin-top:10px;"></div>
           </section>
         </div>
@@ -160,12 +160,12 @@ ${BONDS_SUBPAGE_HTML}
             <div class="section-head">
               <div>
                 <h2 class="section-title">Reserve Pool Shares</h2>
-                <p class="muted" style="font-size:12px;margin-top:2px;">Stake ClodCoins into GoonBank&rsquo;s reserve buffer. 50% of daily bank revenue is shared with eligible depositors (capped at Policy Rate) and 50% stays in the Reserve Pool.</p>
+                <p class="muted" style="font-size:12px;margin-top:2px;">Managed equity buffer with capped share supply. 100% of GoonBank revenue and 75% of all ClodStreet fee revenue flow into the Reserve Pool (0% depositor split).</p>
               </div>
               <span class="mono muted" id="reserveWalletHint" style="font-size:12px;">Syncing...</span>
             </div>
 
-            <div class="grid-4" style="margin-bottom:14px;">
+            <div class="grid-4" style="margin-bottom:12px;">
               <div class="mini-stat">
                 <div class="k">Share Price</div>
                 <div class="v gold" id="resSharePrice">100.00</div>
@@ -177,15 +177,42 @@ ${BONDS_SUBPAGE_HTML}
                 <div class="muted" style="font-size:11px;margin-top:4px;" id="resMySharesMeta">0 shares</div>
               </div>
               <div class="mini-stat">
-                <div class="k">Reserve Ratio</div>
+                <div class="k">Share Offering</div>
+                <div class="v" id="resOfferingStatus">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="resOfferingCapacity">Syncing capacity...</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Reserve Coverage</div>
                 <div class="v" id="resRatio">—</div>
                 <div class="muted" style="font-size:11px;margin-top:4px;" id="resGateStatus">—</div>
+              </div>
+            </div>
+
+            <div class="grid-4" style="margin-bottom:12px;">
+              <div class="mini-stat">
+                <div class="k">Circulating Shares</div>
+                <div class="v" id="resCirculatingShares">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="resPoolEquity">Equity: —</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Authorized Supply</div>
+                <div class="v" id="resAuthorizedShares">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="resTargetEquity">Target equity: —</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Available New Shares</div>
+                <div class="v gold" id="resAvailableShares">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="resAvailableCapacity">Remaining: —</div>
               </div>
               <div class="mini-stat">
                 <div class="k">7-Day Bank Revenue</div>
                 <div class="v pos" id="resRev7d">0</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="resPoolEquity">Equity: —</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">100% retained in pool</div>
               </div>
+            </div>
+
+            <div class="muted mono" id="resNavBreakdown" style="font-size:11.5px;margin-bottom:14px;line-height:1.6;">
+              NAV: Vault Balance + Performing Loans + ClodStreet Backing − Deposits − Active Bonds = Reserve Equity
             </div>
 
             <div class="action-grid" style="margin-top:0;">
@@ -201,7 +228,7 @@ ${BONDS_SUBPAGE_HTML}
                   <input type="number" id="reserveStakeAmount" class="input" min="10" step="any" placeholder="Amount (min 10 CC)" required />
                   <button type="submit" class="btn" id="reserveStakeBtn">Stake</button>
                 </div>
-                <div class="muted" style="font-size:11.5px;margin-top:6px;">72-hour lockup per stake lot. Historical seeds are grandfathered and unlocked.</div>
+                <div class="muted" id="resStakeHelp" style="font-size:11.5px;margin-top:6px;">72-hour lockup per stake lot. Historical seeds are grandfathered and unlocked.</div>
                 <div id="reserveStakeFeedback" class="inline-status"></div>
               </form>
 
@@ -214,9 +241,41 @@ ${BONDS_SUBPAGE_HTML}
                   <input type="number" id="reserveRedeemShares" class="input" min="0.01" step="any" placeholder="Shares to redeem" required />
                   <button type="submit" class="btn ghost" id="reserveRedeemBtn">Redeem</button>
                 </div>
-                <div class="muted" style="font-size:11.5px;margin-top:6px;">0.50% fee stays in the pool. Paid directly to your wallet when reserve ratio is 120%+.</div>
+                <div class="muted" id="resRedeemHelp" style="font-size:11.5px;margin-top:6px;">0.50% fee stays in the pool. Open while reserve equity stays above max(¢30M, 5% of committed liabilities) with full cash backing of deposits &amp; bonds.</div>
                 <div id="reserveRedeemFeedback" class="inline-status"></div>
               </form>
+            </div>
+          </section>
+
+          <section class="card" id="clodStreetTreasuryCard">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title">ClodStreet Treasury Health</h2>
+                <p class="muted" style="font-size:12px;margin-top:2px;">75% of all ClodStreet fee revenue remits to the Reserve Pool; 25% stays in ClodStreet. Vault backing is NAV-neutral and auto-balanced inside its target band.</p>
+              </div>
+              <span class="mono muted" id="csTreasuryPolledAt" style="font-size:11.5px;">Syncing...</span>
+            </div>
+            <div class="grid-4" style="margin-bottom:0;">
+              <div class="mini-stat">
+                <div class="k">Effective Backing</div>
+                <div class="v gold" id="csEffectiveBacking">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="csNetDeployed">Net deployed: —</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Free Risk Buffer</div>
+                <div class="v" id="csFreeBuffer">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="csTargetBand">Target: —</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Pending Remittance (75%)</div>
+                <div class="v pos" id="csPendingRemit">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">Queued for Reserve Pool</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Lifetime Remitted</div>
+                <div class="v" id="csLifetimeRemit">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">25% retained by ClodStreet</div>
+              </div>
             </div>
           </section>
 
@@ -305,9 +364,9 @@ ${ACTIVITY_SUBPAGE_HTML}
 
             <div class="grid-4" style="margin-bottom:12px;">
               <div class="mini-stat">
-                <div class="k">Depositor Share (50% rev)</div>
-                <div class="v gold" id="adminBurnSavings">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="kpiInterestHeading">50% of daily rev · Policy Rate cap</div>
+                <div class="k">Deposit Yield</div>
+                <div class="v gold" id="adminBurnSavings">0/d</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="kpiInterestHeading">0% deposit yield · 100% rev to Reserve</div>
               </div>
               <div class="mini-stat">
                 <div class="k">Daily Bond Accrual</div>
@@ -382,7 +441,7 @@ ${ACTIVITY_SUBPAGE_HTML}
           <section class="card">
             <div class="section-head">
               <h2 class="section-title">Wealth Tax Runs</h2>
-              <span class="mono muted" id="adminWealthTaxRefundMeta" style="font-size:12px;">1 run/day cap · duplicates bank-absorbed</span>
+              <span class="mono muted" id="adminWealthTaxRefundMeta" style="font-size:12px;">1 run/day cap · deposits-first, then active bonds (&gt;¢1M combined)</span>
             </div>
             <div class="table-wrap">
               <table>
@@ -566,7 +625,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       document.getElementById('walletEligible').textContent = fmtNum(me.account.eligible);
       const estShareEl = document.getElementById('walletEstShare');
       if (estShareEl) {
-        estShareEl.textContent = 'Your est. share tonight: +' + fmtNum(me.account.estDailyInterest || 0) + ' CC';
+        estShareEl.textContent = '0.00%/d yield · 1% vs 2% wealth tax';
       }
       document.getElementById('walletLocked').textContent = fmtNum(me.account.locked);
       const colTotal = (me.account.collateralLocked ?? 0) + (me.account.crossCollateralLocked ?? 0);
@@ -580,13 +639,13 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
 
       // Cross-Collateral subpage
       const cc = me.crossCollateral || { enabled: false, pledgedAmount: 0, maxPledgeable: 0, totalSeized: 0 };
-      const ltvLimit = Math.floor((cc.maxPledgeable || 0) * 0.8 * 100) / 100;
+      const activeLtvPct = d.fed?.xcLtvPct ?? 80;
       const xcSubEl = document.getElementById('acctXcSubtitle');
       const xcBtn = document.getElementById('acctXcToggleBtn');
       if (xcSubEl) {
         xcSubEl.textContent = cc.enabled
-          ? 'Enabled · Up to 80% LTV of your unlocked GoonBank deposits can back ClodStreet margin.'
-          : 'Disabled · Opt in to back up to 80% LTV of ClodStreet margin with your unlocked GoonBank deposits.';
+          ? ('Enabled · Up to ' + activeLtvPct + '% LTV (current Fed regime) of your unlocked GoonBank deposits can back ClodStreet margin.')
+          : ('Disabled · Opt in to back up to ' + activeLtvPct + '% LTV (current Fed regime) of ClodStreet margin with your unlocked GoonBank deposits.');
       }
       if (xcBtn) {
         xcBtn.textContent = cc.enabled ? 'Disable Cross-Collateral' : 'Enable Cross-Collateral';
@@ -596,7 +655,6 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         xcBtn.title = xcBtn.disabled ? 'Close cross-collateralized ClodStreet positions before disabling' : '';
       }
       document.getElementById('acctXcMax').textContent = fmtNum(cc.maxPledgeable || 0);
-      const activeLtvPct = d.fed?.xcLtvPct ?? 80;
       const xcLtvLabel = document.getElementById('acctXcLtvLabel');
       if (xcLtvLabel) xcLtvLabel.textContent = activeLtvPct + '% LTV Margin Credit (current regime)';
       document.getElementById('acctXcLimit').textContent = fmtNum(Math.floor((cc.maxPledgeable || 0) * (activeLtvPct / 100)));
@@ -607,13 +665,13 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       const xcNoteEl = document.getElementById('acctXcYieldNote');
       if (xcNoteEl) {
         xcNoteEl.textContent =
-          "Pledged deposits don't receive the depositor revenue share while locked. New opens allow up to " + activeLtvPct +
-          '% LTV under the current Fed regime (85% Dovish / 80% Neutral / 65% Hawkish / 60% Crunch). 50% of XC-backed fees and margin interest flow to GoonBank Reserve Pool.';
+          'Deposits earn 0% yield, so pledged funds forfeit no interest. New opens allow up to ' + activeLtvPct +
+          '% LTV under the current Fed regime (85% Dovish / 80% Neutral / 65% Hawkish / 60% Crunch). 75% of all ClodStreet fee revenue flows to GoonBank Reserve Pool.';
       }
 
       const reserveHint = document.getElementById('reserveWalletHint');
       if (reserveHint) {
-        reserveHint.textContent = hasToken ? (walletTag + ': ' + walletBalText) : 'Deposit staking ready · Save Clod token for wallet staking';
+        reserveHint.textContent = hasToken ? (walletTag + ': ' + walletBalText) : 'Deposit staking ready · Connect Clod for wallet staking';
       }
     }
 
@@ -654,21 +712,80 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         ratioEl.textContent = p.reserveRatioPct !== null ? (fmtNum(p.reserveRatioPct) + '%') : '—';
         ratioEl.className = 'v ' + (p.redemptionsOpen ? 'pos' : 'neg');
       }
-      setTxt('resGateStatus', p.redemptionsOpen ? ('Redemptions open (max ' + fmtNum(p.maxRedeemablePayout) + ' CC)') : (p.redemptionGateReason || 'Redemptions paused'));
+      const floorVal = typeof p.redemptionEquityFloor === 'number' ? fmtNum(p.redemptionEquityFloor) + ' CC' : 'max(¢30M, 5%)';
+      setTxt('resGateStatus', p.redemptionsOpen ? ('Open (max ' + fmtNum(p.maxRedeemablePayout) + ' CC · floor ' + floorVal + ')') : (p.redemptionGateReason || 'Redemptions paused'));
+
+      const offeringOpen = p.offeringOpen !== false;
+      const offStatusEl = document.getElementById('resOfferingStatus');
+      if (offStatusEl) {
+        offStatusEl.textContent = offeringOpen ? 'Open' : 'Full';
+        offStatusEl.className = 'v ' + (offeringOpen ? 'pos' : 'neg');
+      }
+      setTxt(
+        'resOfferingCapacity',
+        offeringOpen
+          ? (fmtNum(p.availableOfferingCapacity || 0) + ' CC remaining')
+          : '0 available · no dilution',
+      );
+      setTxt('resCirculatingShares', fmtNum(p.totalShares || 0));
+      setTxt('resAuthorizedShares', fmtNum(p.authorizedShares ?? p.totalShares ?? 0));
+      setTxt('resTargetEquity', 'Target equity: ' + (typeof p.targetReserveEquity === 'number' ? fmtNum(p.targetReserveEquity) + ' CC' : '—'));
+      setTxt('resAvailableShares', offeringOpen ? fmtNum(p.availableSharesToMint || 0) : '0');
+      setTxt('resAvailableCapacity', offeringOpen ? ('Capacity: ' + fmtNum(p.availableOfferingCapacity || 0) + ' CC') : 'Direct transfers go to deposits');
+
       setTxt('resRev7d', '+' + fmtNum(rev.total7d || 0) + ' CC');
       setTxt('resPoolEquity', 'Equity: ' + (p.reserveEquity !== null ? fmtNum(p.reserveEquity) + ' CC' : '—'));
       setTxt('resRevLifetime', 'Lifetime: ' + fmtNum(rev.lifetimeTotal || 0) + ' CC');
 
+      const navEl = document.getElementById('resNavBreakdown');
+      if (navEl) {
+        const vb = fmtNum(p.vaultBalance || 0);
+        const lp = fmtNum(p.performingLoansPrincipal || 0);
+        const csb = fmtNum(p.clodStreetBacking || 0);
+        const dep = fmtNum(p.totalDeposits || 0);
+        const bnd = fmtNum(p.activeBondsBookValue || 0);
+        const eq = p.reserveEquity !== null && p.reserveEquity !== undefined ? fmtNum(p.reserveEquity) : '—';
+        navEl.textContent =
+          'NAV: Vault ' + vb + ' + Loans ' + lp + ' + ClodStreet Backing ' + csb +
+          ' − Deposits ' + dep + ' − Active Bonds ' + bnd + ' = Equity ' + eq + ' CC';
+      }
+
+      const cs = data.clodStreetTreasury || null;
+      if (cs) {
+        setTxt('csEffectiveBacking', fmtNum(cs.effectiveBacking || 0) + ' CC');
+        setTxt('csNetDeployed', 'Net deployed: ' + fmtNum(cs.netDeployed || 0) + ' CC');
+        setTxt('csFreeBuffer', fmtNum(cs.latestFreeRiskBuffer || 0) + ' CC');
+        setTxt('csTargetBand', 'Target ' + fmtNum(cs.targetBuffer || 0) + ' (band ' + fmtNum(cs.floorBuffer || 0) + '–' + fmtNum(cs.ceilingBuffer || 0) + ')');
+        setTxt('csPendingRemit', '+' + fmtNum(cs.pendingGoonBankRemittance || 0) + ' CC');
+        setTxt('csLifetimeRemit', fmtNum(cs.lifetimeGoonBankRemitted || 0) + ' CC');
+        setTxt('csTreasuryPolledAt', cs.polledAt ? ('Polled ' + fmtUtc(cs.polledAt)) : 'Live');
+      }
+
+      const stakeBtn = document.getElementById('reserveStakeBtn');
+      const stakeHelp = document.getElementById('resStakeHelp');
+      if (stakeBtn) {
+        stakeBtn.disabled = !offeringOpen;
+        stakeBtn.textContent = offeringOpen ? 'Stake' : 'Offering Full';
+      }
+      if (stakeHelp) {
+        stakeHelp.textContent = offeringOpen
+          ? '72-hour lockup per stake lot. Historical seeds are grandfathered and unlocked.'
+          : 'Offering is currently full (0 shares available). Direct wallet transfers overflow safely into deposits.';
+      }
+
       const revBody = document.getElementById('reserveRevenueBody');
       if (revBody) {
+        const cs7d = rev.bySource7d?.clodstreet_revenue_share ?? rev.bySource7d?.xc_fee_share ?? 0;
+        const csLife = rev.bySourceLifetime?.clodstreet_revenue_share ?? rev.bySourceLifetime?.xc_fee_share ?? 0;
+        const retained7d = rev.retainedByReserve7d ?? rev.total7d ?? 0;
         const rows = [
+          ['ClodStreet revenue share (75%)', cs7d, csLife, 'pos', '+'],
           ['Bond buy spreads', rev.bySource7d?.bond_buy_spread || 0, rev.bySourceLifetime?.bond_buy_spread || 0, 'pos', '+'],
           ['Bond early-exit spreads', rev.bySource7d?.bond_sell_spread || 0, rev.bySourceLifetime?.bond_sell_spread || 0, 'pos', '+'],
-          ['ClodStreet XC fee share (50%)', rev.bySource7d?.xc_fee_share || 0, rev.bySourceLifetime?.xc_fee_share || 0, 'pos', '+'],
           ['Loan interest earned', rev.bySource7d?.loan_interest || 0, rev.bySourceLifetime?.loan_interest || 0, 'pos', '+'],
           ['GoonPay transfer fees', rev.bySource7d?.goonpay_fee || 0, rev.bySourceLifetime?.goonpay_fee || 0, 'pos', '+'],
-          ['Paid to depositors (50% revenue share)', rev.depositorSharePaid7d ?? rev.depositorShare7dEst ?? 0, null, 'neg', '−'],
-          ['Kept by Reserve Pool (50% retained)', rev.retainedByReserve7d ?? ((rev.total7d || 0) * 0.5), null, 'pos', '+'],
+          ['Paid to depositors (0% split)', rev.depositorSharePaid7d ?? 0, null, 'muted', '−'],
+          ['Retained by Reserve Pool (100% net)', retained7d, null, 'pos', '+'],
           ['Est. bond yield accrued (7d)', rev.estBondYield7d || 0, null, 'muted', '−'],
           ['Operating profit (pre-tax, 7d)', rev.operatingProfit7d ?? 0, null, (rev.operatingProfit7d || 0) >= 0 ? 'pos' : 'neg', (rev.operatingProfit7d || 0) >= 0 ? '+' : '−'],
           ['1% wealth tax on Reserve Pool capital (7d)', rev.wealthTaxReserveAbsorbed7d || 0, null, 'neg', '−'],
@@ -802,7 +919,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
           showInlineStatus(
             'acctXcFeedback',
             nextEnabled
-              ? "Cross-Collateral enabled. LTV adjusts with the Fed regime; pledged deposits don't receive the depositor revenue share while locked."
+              ? 'Cross-Collateral enabled. LTV adjusts with the Fed regime; deposits earn 0% yield so pledged funds forfeit no interest.'
               : 'Cross-Collateral disabled.',
             'ok',
           );
@@ -838,7 +955,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         } catch (err) {
           showInlineStatus('reserveStakeFeedback', err.message, 'error');
         } finally {
-          btn.disabled = false;
+          btn.disabled = state.reserve?.pool?.offeringOpen === false;
         }
       });
 
@@ -860,7 +977,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         } catch (err) {
           showInlineStatus('reserveRedeemFeedback', err.message, 'error');
         } finally {
-          btn.disabled = false;
+          btn.disabled = !state.reserve?.pool?.redemptionsOpen || !state.reserve?.user || (state.reserve?.user?.unlockedShares || 0) <= 0;
         }
       });
     }

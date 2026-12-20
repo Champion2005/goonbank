@@ -10,14 +10,14 @@ export const FED_NEUTRAL_POLICY_RATE_BPS = 100; // 1.00% / day neutral benchmark
 export const FED_NEUTRAL_BASE_RATE_BPS = FED_NEUTRAL_POLICY_RATE_BPS;
 export const FED_MIN_POLICY_RATE_BPS = 25; // 0.25% / day floor
 export const FED_MAX_POLICY_RATE_BPS = 225; // 2.25% / day ceiling
-export const FED_MIN_SAVINGS_RATE_BPS = 20; // 0.20% / day floor (negative real yield vs 1% tax)
-export const FED_MAX_SAVINGS_RATE_BPS = 200; // 2.00% / day ceiling
+export const FED_MIN_SAVINGS_RATE_BPS = 0; // 0.00% / day depositor yield (100% of net revenue -> Reserve Shares)
+export const FED_MAX_SAVINGS_RATE_BPS = 0; // 0.00% / day ceiling
 export const FED_MIN_BASE_RATE_BPS = FED_MIN_SAVINGS_RATE_BPS;
 export const FED_MAX_BASE_RATE_BPS = FED_MAX_SAVINGS_RATE_BPS;
 export const FED_MAX_DAILY_STEP_BPS = 25; // ±0.25% / day max policy rate move vs prior day
 export const CLOD_WEALTH_TAX_DAILY_BPS = 100; // Clod's 1.00%/day wealth tax (>1M) hurdle rate
-export const BOND_MIN_DAILY_RATE_BPS = 25; // 0.25% / day floor
-export const BOND_MAX_DAILY_RATE_BPS = 250; // 2.50% / day ceiling
+export const BOND_MIN_DAILY_RATE_BPS = 10; // 0.10% / day floor (1d min)
+export const BOND_MAX_DAILY_RATE_BPS = 140; // 1.40% / day ceiling (30d max)
 
 export interface FedCurvePoint {
   termDays: BondTermDays;
@@ -186,51 +186,14 @@ export function getStanceForRate(policyDailyRateBps: number, reserveRatio?: numb
 
 export function computeBondCurveRates(
   policyDailyRateBps: number,
-  savingsDailyRateBps: number,
+  _savingsDailyRateBps: number = 0,
 ): { d1: number; d3: number; d7: number; d30: number } {
-  if (policyDailyRateBps >= 130) {
-    // Hawkish tightening genuinely flattens and inverts the yield curve.
-    const excess = policyDailyRateBps - 130;
-    const d1 = clamp(
-      savingsDailyRateBps + 5 + Math.round(Math.min(10, excess * 0.25)),
-      BOND_MIN_DAILY_RATE_BPS,
-      BOND_MAX_DAILY_RATE_BPS,
-    );
-    const d3 = clamp(
-      Math.round(savingsDailyRateBps * 0.7 + policyDailyRateBps * 0.3) + 10 - Math.round(excess * 0.25),
-      BOND_MIN_DAILY_RATE_BPS,
-      BOND_MAX_DAILY_RATE_BPS,
-    );
-    const d7 = clamp(
-      Math.round(savingsDailyRateBps * 0.4 + policyDailyRateBps * 0.6) + 15 - Math.round(excess * 0.65),
-      BOND_MIN_DAILY_RATE_BPS,
-      BOND_MAX_DAILY_RATE_BPS,
-    );
-    const d30 = clamp(
-      policyDailyRateBps + 25 - Math.round(excess * 1.35),
-      BOND_MIN_DAILY_RATE_BPS,
-      BOND_MAX_DAILY_RATE_BPS,
-    );
-    return { d1, d3, d7, d30 };
-  }
-
-  // Dovish / Balanced curve: 1d anchored to savings rate so reserve throttling cannot be bypassed.
-  const d1 = clamp(savingsDailyRateBps + 5, BOND_MIN_DAILY_RATE_BPS, BOND_MAX_DAILY_RATE_BPS);
-  const d3 = clamp(
-    Math.round(savingsDailyRateBps * 0.75 + policyDailyRateBps * 0.25) + 15,
-    BOND_MIN_DAILY_RATE_BPS,
-    BOND_MAX_DAILY_RATE_BPS,
-  );
-  const d7 = clamp(
-    Math.round(savingsDailyRateBps * 0.45 + policyDailyRateBps * 0.55) + 25,
-    BOND_MIN_DAILY_RATE_BPS,
-    BOND_MAX_DAILY_RATE_BPS,
-  );
-  const d30 = clamp(
-    Math.round(savingsDailyRateBps * 0.15 + policyDailyRateBps * 0.85) + 40,
-    BOND_MIN_DAILY_RATE_BPS,
-    BOND_MAX_DAILY_RATE_BPS,
-  );
+  // Updated bond curve anchored to GoonFed policyDailyRateBps (0% depositor yield baseline):
+  // Neutral (100 bps) -> 0.25% / 0.40% / 0.60% / 0.85% per day.
+  const d1 = clamp(Math.round(policyDailyRateBps * 0.25), 10, 50);
+  const d3 = clamp(Math.round(policyDailyRateBps * 0.4), 15, 75);
+  const d7 = clamp(Math.round(policyDailyRateBps * 0.6), 25, 110);
+  const d30 = clamp(Math.round(policyDailyRateBps * 0.85), 40, 140);
   return { d1, d3, d7, d30 };
 }
 
@@ -262,23 +225,19 @@ export function computeFedDecision(params: ComputeFedDecisionParams): FedRateDec
   if (!macro && idleBankSharePct === null && combinedCreditHeatPct === null) {
     const policy = FED_NEUTRAL_POLICY_RATE_BPS;
     const savingsMultiplier = computeSavingsReserveMultiplier(safeReserve);
-    const savings = clamp(
-      Math.round(policy * savingsMultiplier),
-      FED_MIN_SAVINGS_RATE_BPS,
-      FED_MAX_SAVINGS_RATE_BPS,
-    );
+    const savings = 0;
     const stance = getStanceForRate(policy, safeReserve);
     const { d1, d3, d7, d30 } = computeBondCurveRates(policy, savings);
-    const { curve, curveShape } = buildYieldCurveFromRates(savings, { d1, d3, d7, d30 });
+    const { curve, curveShape } = buildYieldCurveFromRates(0, { d1, d3, d7, d30 });
     return {
       runDate,
       policyDailyRateBps: policy,
       policyDailyRatePct: round2(policy / 100),
-      savingsDailyRateBps: savings,
-      savingsDailyRatePct: round2(savings / 100),
-      realSavingsDailyRatePct: round2((savings - CLOD_WEALTH_TAX_DAILY_BPS) / 100),
-      baseDailyRateBps: savings,
-      baseDailyRatePct: round2(savings / 100),
+      savingsDailyRateBps: 0,
+      savingsDailyRatePct: 0,
+      realSavingsDailyRatePct: -1,
+      baseDailyRateBps: 0,
+      baseDailyRatePct: 0,
       stance,
       xcLtvPct: getXcLtvPctForStance(stance),
       curveShape,
@@ -393,15 +352,11 @@ export function computeFedDecision(params: ComputeFedDecisionParams): FedRateDec
     policyDailyRateBps = clamp(policyDailyRateBps, FED_MIN_POLICY_RATE_BPS, FED_MAX_POLICY_RATE_BPS);
   }
 
-  const savingsDailyRateBps = clamp(
-    Math.round(policyDailyRateBps * savingsReserveMultiplier),
-    FED_MIN_SAVINGS_RATE_BPS,
-    FED_MAX_SAVINGS_RATE_BPS,
-  );
+  const savingsDailyRateBps = 0;
   const stance = getStanceForRate(policyDailyRateBps, safeReserve);
   const xcLtvPct = getXcLtvPctForStance(stance);
   const { d1, d3, d7, d30 } = computeBondCurveRates(policyDailyRateBps, savingsDailyRateBps);
-  const { curve, curveShape } = buildYieldCurveFromRates(savingsDailyRateBps, { d1, d3, d7, d30 });
+  const { curve, curveShape } = buildYieldCurveFromRates(0, { d1, d3, d7, d30 });
 
   const reasons: string[] = [];
   if (vaultFlowHoardingAdjBps <= -10) {
@@ -426,18 +381,18 @@ export function computeFedDecision(params: ComputeFedDecisionParams): FedRateDec
   const label = getStanceLabel(stance);
   const rationale =
     reasons.length > 0
-      ? `${label}: ${reasons.join(', ')}. Depositor payouts split 50% of daily bank revenue (capped at Policy Rate).`
-      : `${label}: steady deposit flows, borrowing demand, and healthy vault reserves. Depositor payouts split 50% of daily bank revenue (capped at Policy Rate).`;
+      ? `${label}: ${reasons.join(', ')}. Depositor yield is 0%; 100% of net bank revenue accrues to Reserve Shares.`
+      : `${label}: steady deposit flows, borrowing demand, and healthy vault reserves. Depositor yield is 0%; 100% of net bank revenue accrues to Reserve Shares.`;
 
   return {
     runDate,
     policyDailyRateBps,
     policyDailyRatePct: round2(policyDailyRateBps / 100),
-    savingsDailyRateBps,
-    savingsDailyRatePct: round2(savingsDailyRateBps / 100),
-    realSavingsDailyRatePct: round2((savingsDailyRateBps - CLOD_WEALTH_TAX_DAILY_BPS) / 100),
-    baseDailyRateBps: savingsDailyRateBps,
-    baseDailyRatePct: round2(savingsDailyRateBps / 100),
+    savingsDailyRateBps: 0,
+    savingsDailyRatePct: 0,
+    realSavingsDailyRatePct: -1,
+    baseDailyRateBps: 0,
+    baseDailyRatePct: 0,
     stance,
     xcLtvPct,
     curveShape,

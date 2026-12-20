@@ -47,6 +47,7 @@ import {
   type EnrichedBondRecord,
 } from './bonds.js';
 import {
+  computeClodStreetTreasuryBand,
   computeRedemptionQuote,
   computeReservePoolSnapshot,
   computeStakeMintSharesUnits,
@@ -62,6 +63,7 @@ import {
 } from './reserve.js';
 import { fromUnits, MONEY_SCALE, toUnits } from './money.js';
 
+export const DEPOSITOR_REVENUE_SHARE_PCT = 0; // 0% depositor yield; 100% of net revenue accrues to Reserve Shares
 export const LOCKUP_MS = 24 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const INTEREST_TIMEZONE = 'America/New_York';
@@ -139,6 +141,7 @@ export interface WealthTaxDeductionRow {
   goonbank_balance: number;
   taxable_amount: number;
   deducted_amount: number;
+  bond_deducted_amount?: number;
   created_at: string;
 }
 
@@ -662,7 +665,8 @@ export class GoonBankDB {
         settled_at TEXT,
         settlement_payout INTEGER,
         settlement_market_rate_bps INTEGER,
-        settlement_entry_id TEXT
+        settlement_entry_id TEXT,
+        wealth_tax_deducted INTEGER NOT NULL DEFAULT 0
       );
 
       CREATE INDEX IF NOT EXISTS idx_bonds_owner_status
@@ -704,6 +708,7 @@ export class GoonBankDB {
         goonbank_balance INTEGER NOT NULL,
         taxable_amount INTEGER NOT NULL,
         deducted_amount INTEGER NOT NULL,
+        bond_deducted_amount INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         UNIQUE(clod_entry_id, clod_owner)
       );
@@ -825,7 +830,7 @@ export class GoonBankDB {
       CREATE TABLE IF NOT EXISTS bank_revenue_events (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         source TEXT NOT NULL CHECK (
-          source IN ('bond_buy_spread', 'bond_sell_spread', 'xc_fee_share', 'loan_interest', 'goonpay_fee')
+          source IN ('bond_buy_spread', 'bond_sell_spread', 'clodstreet_revenue_share', 'xc_fee_share', 'loan_interest', 'goonpay_fee')
         ),
         amount_units INTEGER NOT NULL,
         clod_entry_id TEXT UNIQUE,
@@ -835,6 +840,20 @@ export class GoonBankDB {
 
       CREATE INDEX IF NOT EXISTS idx_bank_rev_created
         ON bank_revenue_events (created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS clodstreet_treasury_transfers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        transfer_key TEXT UNIQUE NOT NULL,
+        direction TEXT NOT NULL CHECK (direction IN ('topup', 'sweep')),
+        amount INTEGER NOT NULL,
+        clod_entry_id TEXT,
+        memo TEXT,
+        status TEXT NOT NULL DEFAULT 'completed',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_cs_treasury_created
+        ON clodstreet_treasury_transfers (created_at DESC);
     `);
 
     // Additive non-destructive column migrations for two-rate Fed & expanded macro samples
@@ -997,12 +1016,83 @@ export class GoonBankDB {
       this.sqlite.exec('ALTER TABLE interest_runs ADD COLUMN rate_bps INTEGER NOT NULL DEFAULT 100;');
     }
 
-    // Ensure bonds.settlement_entry_id exists on existing databases.
+    // One-time refresh of any existing today's fed_rate_decisions row still carrying legacy >0% savings or >140 bps 30d bond rate.
+    const fedV3Refreshed = this.sqlite
+      .prepare(`SELECT value FROM meta WHERE key = 'fed_v3_zero_yield_refresh'`)
+      .get() as { value: string } | undefined;
+    if (!fedV3Refreshed) {
+      this.sqlite
+        .prepare(
+          `INSERT INTO meta (key, value) VALUES ('fed_v3_zero_yield_refresh', '1')
+           ON CONFLICT(key) DO UPDATE SET value = '1'`,
+        )
+        .run();
+      const todayEt = getNewYorkDateString(new Date());
+      const staleToday = this.sqlite
+        .prepare(
+          `SELECT run_date, savings_daily_rate_bps, base_daily_rate_bps, bond_30d_rate_bps
+           FROM fed_rate_decisions WHERE run_date = ?`,
+        )
+        .get(todayEt) as
+        | {
+            run_date: string;
+            savings_daily_rate_bps?: number | null;
+            base_daily_rate_bps: number;
+            bond_30d_rate_bps: number;
+          }
+        | undefined;
+      if (
+        staleToday &&
+        ((staleToday.savings_daily_rate_bps ?? staleToday.base_daily_rate_bps) > 0 ||
+          staleToday.bond_30d_rate_bps > 140)
+      ) {
+        this.sqlite.prepare(`DELETE FROM fed_rate_decisions WHERE run_date = ?`).run(todayEt);
+      }
+    }
+
+    // Ensure bonds.settlement_entry_id and bonds.wealth_tax_deducted exist on existing databases.
     const bondCols = this.sqlite.prepare('PRAGMA table_info(bonds)').all() as Array<{
       name: string;
     }>;
     if (!bondCols.some((c) => c.name === 'settlement_entry_id')) {
       this.sqlite.exec('ALTER TABLE bonds ADD COLUMN settlement_entry_id TEXT;');
+    }
+    if (!bondCols.some((c) => c.name === 'wealth_tax_deducted')) {
+      this.sqlite.exec('ALTER TABLE bonds ADD COLUMN wealth_tax_deducted INTEGER NOT NULL DEFAULT 0;');
+    }
+
+    // Ensure wealth_tax_deductions.bond_deducted_amount exists on existing databases.
+    const wtdCols = this.sqlite.prepare('PRAGMA table_info(wealth_tax_deductions)').all() as Array<{
+      name: string;
+    }>;
+    if (!wtdCols.some((c) => c.name === 'bond_deducted_amount')) {
+      this.sqlite.exec('ALTER TABLE wealth_tax_deductions ADD COLUMN bond_deducted_amount INTEGER NOT NULL DEFAULT 0;');
+    }
+
+    // Rebuild bank_revenue_events once if CHECK constraint predates 'clodstreet_revenue_share'.
+    const breTableRow = this.sqlite
+      .prepare(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bank_revenue_events'`)
+      .get() as { sql?: string } | undefined;
+    if (breTableRow?.sql && !breTableRow.sql.includes('clodstreet_revenue_share')) {
+      this.transaction(() => {
+        this.sqlite.exec(`
+          CREATE TABLE bank_revenue_events_new (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source TEXT NOT NULL CHECK (
+              source IN ('bond_buy_spread', 'bond_sell_spread', 'clodstreet_revenue_share', 'xc_fee_share', 'loan_interest', 'goonpay_fee')
+            ),
+            amount_units INTEGER NOT NULL,
+            clod_entry_id TEXT UNIQUE,
+            detail TEXT,
+            created_at TEXT NOT NULL
+          );
+          INSERT INTO bank_revenue_events_new (id, source, amount_units, clod_entry_id, detail, created_at)
+          SELECT id, source, amount_units, clod_entry_id, detail, created_at FROM bank_revenue_events;
+          DROP TABLE bank_revenue_events;
+          ALTER TABLE bank_revenue_events_new RENAME TO bank_revenue_events;
+          CREATE INDEX IF NOT EXISTS idx_bank_rev_created ON bank_revenue_events (created_at DESC);
+        `);
+      });
     }
 
     // Ensure withdrawals.clod_entry_id exists on existing databases.
@@ -3824,6 +3914,7 @@ export class GoonBankDB {
       goonbankBalance: number;
       taxableAmount: number;
       deductedAmount: number;
+      bondDeductedAmount?: number;
     }>;
   } {
     const createdAtIso = toIsoUtc(params.createdAt);
@@ -3888,20 +3979,30 @@ export class GoonBankDB {
         };
       }
 
-      const depositorRows = this.sqlite
+      const ownerRows = this.sqlite
         .prepare(
-          `SELECT clod_owner, SUM(remaining_amount) AS gb_bal
-           FROM deposits
-           WHERE remaining_amount > 0
-           GROUP BY clod_owner
+          `SELECT clod_owner FROM deposits WHERE remaining_amount > 0
+           UNION
+           SELECT clod_owner FROM bonds WHERE status = 'active'
            ORDER BY clod_owner ASC`,
         )
-        .all() as Array<{ clod_owner: string; gb_bal: number }>;
+        .all() as Array<{ clod_owner: string }>;
 
-      const bondPrincipalStmt = this.sqlite.prepare(
-        `SELECT COALESCE(SUM(principal), 0) AS total
+      const depSumStmt = this.sqlite.prepare(
+        `SELECT COALESCE(SUM(remaining_amount), 0) AS gb_bal
+         FROM deposits
+         WHERE clod_owner = ? AND remaining_amount > 0`,
+      );
+      const activeBondsStmt = this.sqlite.prepare(
+        `SELECT id, principal, face_value, locked_daily_rate_bps, purchased_at, maturity_at, wealth_tax_deducted
          FROM bonds
-         WHERE clod_owner = ? AND status = 'active'`,
+         WHERE clod_owner = ? AND status = 'active'
+         ORDER BY purchased_at DESC, id DESC`,
+      );
+      const updateBondStmt = this.sqlite.prepare(
+        `UPDATE bonds
+         SET principal = ?, face_value = ?, wealth_tax_deducted = COALESCE(wealth_tax_deducted, 0) + ?
+         WHERE id = ?`,
       );
       const lifoLotsStmt = this.sqlite.prepare(
         `SELECT id, remaining_amount
@@ -3925,6 +4026,7 @@ export class GoonBankDB {
         gbUnits: number;
         taxableUnits: number;
         deductedUnits: number;
+        bondDeductedUnits: number;
       }> = [];
 
       const lpSnapshot = this.getReservePoolSnapshotOnly(this.getVaultSnapshot().vaultBalance, new Date(createdAtIso));
@@ -3934,50 +4036,117 @@ export class GoonBankDB {
          FROM reserve_share_lots
          WHERE clod_owner = ? AND shares_units > 0`,
       );
+      const taxEvalDate = new Date(createdAtIso);
 
-      for (const row of depositorRows) {
-        const gbUnits = Number(row.gb_bal);
-        if (gbUnits <= 0) continue;
+      for (const ownerRow of ownerRows) {
+        const clodOwner = ownerRow.clod_owner;
+        const depSumRow = depSumStmt.get(clodOwner) as { gb_bal: number };
+        const gbUnits = Math.max(0, Number(depSumRow.gb_bal));
 
-        const personalUnits = toUnits(lookupPersonalBalance(row.clod_owner));
-        const bondRow = bondPrincipalStmt.get(row.clod_owner) as { total: number };
-        const activeBondPrincipalUnits = Number(bondRow.total);
-        const lpRow = lpSharesStmt.get(row.clod_owner) as { total: number };
+        const activeBonds = activeBondsStmt.all(clodOwner) as Array<{
+          id: number;
+          principal: number;
+          face_value: number;
+          locked_daily_rate_bps: number;
+          purchased_at: string;
+          maturity_at: string;
+          wealth_tax_deducted?: number;
+        }>;
+        const bondEntries = activeBonds.map((b) => {
+          const bBookUnits = computeBondBookValueUnits(
+            {
+              principal: fromUnits(Number(b.principal)),
+              faceValue: fromUnits(Number(b.face_value)),
+              lockedDailyRateBps: Number(b.locked_daily_rate_bps),
+              purchasedAt: b.purchased_at,
+              maturityAt: b.maturity_at,
+            },
+            taxEvalDate,
+          );
+          return { bond: b, bookUnits: Math.max(0, bBookUnits) };
+        });
+        const activeBondBookUnits = bondEntries.reduce((sum, item) => sum + item.bookUnits, 0);
+
+        if (gbUnits <= 0 && activeBondBookUnits <= 0) continue;
+
+        const personalUnits = toUnits(lookupPersonalBalance(clodOwner));
+        const lpRow = lpSharesStmt.get(clodOwner) as { total: number };
         // Include Reserve Share NAV in the combined >1M threshold check without taxing shares twice.
         const lpNavUnits = Math.round(Number(lpRow.total) * lpSharePrice);
 
-        const combinedUnits = personalUnits + gbUnits + activeBondPrincipalUnits + lpNavUnits;
-        const taxableGbUnits = Math.max(0, Math.min(gbUnits, combinedUnits - thresholdUnits));
-        // Exact 1% floored to cent: floor(taxableGb * 0.01 * 100) / 100 === floor(taxableGbUnits / 100) cents
-        const deductedUnits = Math.floor(taxableGbUnits / 100);
-        if (deductedUnits <= 0) continue;
+        const combinedUnits = personalUnits + gbUnits + activeBondBookUnits + lpNavUnits;
+        const totalTaxableBankUnits = Math.max(
+          0,
+          Math.min(gbUnits + activeBondBookUnits, combinedUnits - thresholdUnits),
+        );
+        const taxableDepUnits = Math.min(gbUnits, totalTaxableBankUnits);
+        const taxableBondUnits = Math.max(0, totalTaxableBankUnits - taxableDepUnits);
 
-        // Deduct LIFO from user's deposits
-        const lots = lifoLotsStmt.all(row.clod_owner) as Array<{ id: number; remaining_amount: number }>;
-        let remaining = deductedUnits;
-        let actualDeducted = 0;
-        for (const lot of lots) {
-          if (remaining <= 0) break;
-          const take = Math.min(Number(lot.remaining_amount), remaining);
-          if (take > 0) {
-            updateDepStmt.run(take, lot.id);
-            actualDeducted += take;
-            remaining -= take;
+        // Exact 1% floored to cent: floor(taxable * 0.01 * 100) / 100 === floor(taxableUnits / 100) cents
+        const depTaxUnits = Math.floor(taxableDepUnits / 100);
+        const bondTaxUnits = Math.floor(taxableBondUnits / 100);
+        if (depTaxUnits <= 0 && bondTaxUnits <= 0) continue;
+
+        // 1. Deduct LIFO from user's deposits
+        let depActualDeducted = 0;
+        if (depTaxUnits > 0 && gbUnits > 0) {
+          const lots = lifoLotsStmt.all(clodOwner) as Array<{ id: number; remaining_amount: number }>;
+          let remaining = depTaxUnits;
+          for (const lot of lots) {
+            if (remaining <= 0) break;
+            const take = Math.min(Number(lot.remaining_amount), remaining);
+            if (take > 0) {
+              updateDepStmt.run(take, lot.id);
+              depActualDeducted += take;
+              remaining -= take;
+            }
           }
         }
 
+        // 2. Deduct proportionally across user's active bonds (ordered newest-first for dust)
+        let bondActualDeducted = 0;
+        if (bondTaxUnits > 0 && activeBondBookUnits > 0) {
+          const taxableBonds = bondEntries.filter((e) => e.bookUnits > 0);
+          const allocated = taxableBonds.map((e) =>
+            Math.min(e.bookUnits, Math.floor((bondTaxUnits * e.bookUnits) / activeBondBookUnits)),
+          );
+          let remBondTax = bondTaxUnits - allocated.reduce((s, a) => s + a, 0);
+          for (let i = 0; i < taxableBonds.length && remBondTax > 0; i++) {
+            const room = taxableBonds[i]!.bookUnits - allocated[i]!;
+            if (room > 0) {
+              const extra = Math.min(room, remBondTax);
+              allocated[i] = allocated[i]! + extra;
+              remBondTax -= extra;
+            }
+          }
+          for (let i = 0; i < taxableBonds.length; i++) {
+            const bTaxUnits = allocated[i]!;
+            if (bTaxUnits <= 0) continue;
+            const { bond, bookUnits } = taxableBonds[i]!;
+            const keepRatio = Math.max(0, (bookUnits - bTaxUnits) / bookUnits);
+            const newPrincipal = Math.max(0, Math.round(Number(bond.principal) * keepRatio));
+            const newFaceValue = Math.max(0, Math.round(Number(bond.face_value) * keepRatio));
+            updateBondStmt.run(newPrincipal, newFaceValue, bTaxUnits, Number(bond.id));
+            bondActualDeducted += bTaxUnits;
+          }
+        }
+
+        const actualDeducted = depActualDeducted + bondActualDeducted;
         if (actualDeducted <= 0) continue;
 
-        const newGbUnits = Math.max(0, gbUnits - actualDeducted);
-        clampCcStmt.run(newGbUnits, createdAtIso, row.clod_owner, newGbUnits);
+        if (depActualDeducted > 0) {
+          const newGbUnits = Math.max(0, gbUnits - depActualDeducted);
+          clampCcStmt.run(newGbUnits, createdAtIso, clodOwner, newGbUnits);
+        }
 
         passedThroughUnits += actualDeducted;
         deductionsToInsert.push({
-          clodOwner: row.clod_owner,
+          clodOwner,
           personalUnits,
           gbUnits,
-          taxableUnits: taxableGbUnits,
+          taxableUnits: totalTaxableBankUnits,
           deductedUnits: actualDeducted,
+          bondDeductedUnits: bondActualDeducted,
         });
       }
 
@@ -4003,8 +4172,8 @@ export class GoonBankDB {
       const insertDedStmt = this.sqlite.prepare(
         `INSERT INTO wealth_tax_deductions (
            clod_entry_id, clod_owner, personal_wallet_balance, goonbank_balance,
-           taxable_amount, deducted_amount, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+           taxable_amount, deducted_amount, bond_deducted_amount, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const d of deductionsToInsert) {
         insertDedStmt.run(
@@ -4014,6 +4183,7 @@ export class GoonBankDB {
           d.gbUnits,
           d.taxableUnits,
           d.deductedUnits,
+          d.bondDeductedUnits,
           createdAtIso,
         );
       }
@@ -4032,6 +4202,7 @@ export class GoonBankDB {
           goonbankBalance: fromUnits(d.gbUnits),
           taxableAmount: fromUnits(d.taxableUnits),
           deductedAmount: fromUnits(d.deductedUnits),
+          bondDeductedAmount: fromUnits(d.bondDeductedUnits),
         })),
       };
     });
@@ -4061,7 +4232,7 @@ export class GoonBankDB {
       ? (this.sqlite
           .prepare(
             `SELECT id, clod_entry_id, clod_owner, personal_wallet_balance, goonbank_balance,
-                    taxable_amount, deducted_amount, created_at
+                    taxable_amount, deducted_amount, bond_deducted_amount, created_at
              FROM wealth_tax_deductions
              WHERE clod_entry_id = ?
              ORDER BY deducted_amount DESC, clod_owner ASC
@@ -4071,7 +4242,7 @@ export class GoonBankDB {
       : (this.sqlite
           .prepare(
             `SELECT id, clod_entry_id, clod_owner, personal_wallet_balance, goonbank_balance,
-                    taxable_amount, deducted_amount, created_at
+                    taxable_amount, deducted_amount, bond_deducted_amount, created_at
              FROM wealth_tax_deductions
              ORDER BY created_at DESC, id DESC
              LIMIT ?`,
@@ -4084,6 +4255,7 @@ export class GoonBankDB {
       goonbank_balance: fromUnits(Number(r.goonbank_balance)),
       taxable_amount: fromUnits(Number(r.taxable_amount)),
       deducted_amount: fromUnits(Number(r.deducted_amount)),
+      bond_deducted_amount: fromUnits(Number(r.bond_deducted_amount ?? 0)),
     }));
   }
 
@@ -4309,6 +4481,7 @@ export class GoonBankDB {
     const empty = (): Record<BankRevenueSource, number> => ({
       bond_buy_spread: 0,
       bond_sell_spread: 0,
+      clodstreet_revenue_share: 0,
       xc_fee_share: 0,
       loan_interest: 0,
       goonpay_fee: 0,
@@ -4333,7 +4506,13 @@ export class GoonBankDB {
     }>;
     for (const r of revRows) {
       if (r.source in bySourceUnits && getNewYorkDateString(new Date(r.created_at)) === etDate) {
-        bySourceUnits[r.source] += Math.max(0, Number(r.amount_units) || 0);
+        const amt = Math.max(0, Number(r.amount_units) || 0);
+        if (r.source === 'xc_fee_share') {
+          bySourceUnits.xc_fee_share += amt;
+          bySourceUnits.clodstreet_revenue_share += amt;
+        } else {
+          bySourceUnits[r.source] += amt;
+        }
       }
     }
 
@@ -4355,8 +4534,12 @@ export class GoonBankDB {
     for (const k of Object.keys(bySourceUnits) as BankRevenueSource[]) {
       const units = Math.round(bySourceUnits[k]);
       bySource[k] = fromUnits(units);
-      totalUnits += units;
+      // Avoid double counting legacy xc_fee_share alias (already merged into clodstreet_revenue_share).
+      if (k !== 'xc_fee_share') {
+        totalUnits += units;
+      }
     }
+    bySource.xc_fee_share = bySource.clodstreet_revenue_share;
 
     return {
       etDate,
@@ -4434,14 +4617,11 @@ export class GoonBankDB {
         ? Math.round(policyDailyRateBps)
         : this.getFedDecisionForDate(todayDateEt)?.policyDailyRateBps ?? FED_NEUTRAL_BASE_RATE_BPS;
 
-    const todayUncappedPoolUnits = Math.floor(todayRev.totalUnits * 0.5);
+    const todayUncappedPoolUnits = 0;
     const policyCapPoolUnits = Math.floor(totalEligibleUnits * (effectivePolicyCapBps / 10_000));
-    const todayPoolUnits =
-      totalEligibleUnits > 0 ? Math.min(todayUncappedPoolUnits, policyCapPoolUnits) : 0;
-    const todayCappedByPolicy =
-      totalEligibleUnits > 0 && todayUncappedPoolUnits > policyCapPoolUnits;
-    const estDailyRateBps =
-      totalEligibleUnits > 0 ? Math.round((todayPoolUnits / totalEligibleUnits) * 10_000) : 0;
+    const todayPoolUnits = 0;
+    const todayCappedByPolicy = false;
+    const estDailyRateBps = 0;
 
     const recentRuns = this.getInterestRuns(7);
     const latestRun = recentRuns[0] ?? null;
@@ -4454,7 +4634,7 @@ export class GoonBankDB {
         : 0;
 
     return {
-      sharePct: 50,
+      sharePct: DEPOSITOR_REVENUE_SHARE_PCT,
       todayDateEt,
       todayRevenue: todayRev.total,
       todayBySource: todayRev.bySource,
@@ -4466,7 +4646,7 @@ export class GoonBankDB {
       todayPool: fromUnits(todayPoolUnits),
       todayCappedByPolicy,
       estDailyRateBps,
-      estDailyRatePct: Math.round(estDailyRateBps) / 100,
+      estDailyRatePct: 0,
       lastRunDate: latestRun?.run_date ?? null,
       lastPayoutTotal: latestRun ? Number(latestRun.total_paid) : 0,
       lastPayoutRateBps: latestRun ? Number(latestRun.rate_bps ?? 0) : 0,
@@ -4517,45 +4697,18 @@ export class GoonBankDB {
         ? Math.max(0, Math.round(opts.revenueOverrideUnits))
         : this.getBankRevenueForEtDate(prevEtDate).totalUnits;
 
-    const { totalEligibleUnits, rows } = this.getEligibleDepositorUnits(now);
-    const rawPoolUnits = Math.floor(revUnits * 0.5);
-    const policyCapUnits = Math.floor(totalEligibleUnits * (policyCapBps / 10_000));
-    const effectivePoolUnits = totalEligibleUnits > 0 ? Math.min(rawPoolUnits, policyCapUnits) : 0;
-    const cappedByPolicy = totalEligibleUnits > 0 && rawPoolUnits > policyCapUnits;
-    const rateBps =
-      totalEligibleUnits > 0 ? Math.round((effectivePoolUnits / totalEligibleUnits) * 10_000) : 0;
-
-    const alreadySentRows = this.sqlite
-      .prepare(
-        `SELECT clod_owner FROM interest_payouts
-         WHERE run_date = ? AND status = 'sent'`,
-      )
-      .all(runDate) as Array<{ clod_owner: string }>;
-    const alreadySentOwners = new Set(alreadySentRows.map((r) => r.clod_owner));
-
-    const payouts: Array<{ clodOwner: string; eligibleBalance: number; payout: number }> = [];
-    if (effectivePoolUnits > 0 && totalEligibleUnits > 0) {
-      for (const row of rows) {
-        if (alreadySentOwners.has(row.clodOwner)) continue;
-        const payoutUnits = Math.floor((effectivePoolUnits * row.eligibleUnits) / totalEligibleUnits);
-        if (payoutUnits <= 0) continue;
-        payouts.push({
-          clodOwner: row.clodOwner,
-          eligibleBalance: fromUnits(row.eligibleUnits),
-          payout: fromUnits(payoutUnits),
-        });
-      }
-    }
-
+    // 0% depositor revenue share: 100% of net bank revenue accrues to Reserve Shares.
+    void policyCapBps;
+    void now;
     return {
       alreadyExecuted: false,
       runDate,
       prevEtDate,
       prevDayRevenue: fromUnits(revUnits),
-      poolAmount: fromUnits(effectivePoolUnits),
-      cappedByPolicy,
-      rateBps,
-      payouts,
+      poolAmount: 0,
+      cappedByPolicy: false,
+      rateBps: 0,
+      payouts: [],
     };
   }
 
@@ -5840,7 +5993,8 @@ export class GoonBankDB {
     settlement_payout: number | null;
     settlement_market_rate_bps: number | null;
     settlement_entry_id?: string | null;
-  }): BondRecord & { settlementEntryId?: string | null } {
+    wealth_tax_deducted?: number | null;
+  }): BondRecord & { settlementEntryId?: string | null; wealthTaxDeducted?: number } {
     return {
       id: Number(row.id),
       clodOwner: row.clod_owner,
@@ -5856,6 +6010,7 @@ export class GoonBankDB {
       settlementMarketRateBps:
         row.settlement_market_rate_bps !== null ? Number(row.settlement_market_rate_bps) : null,
       settlementEntryId: row.settlement_entry_id ?? null,
+      wealthTaxDeducted: fromUnits(Number(row.wealth_tax_deducted ?? 0)),
     };
   }
 
@@ -7036,6 +7191,299 @@ export class GoonBankDB {
     return Boolean(row);
   }
 
+  // ---- ClodStreet Auto-Treasury Backing & Managed Reserve Offering ----
+
+  public getExtraReserveOfferingCapacity(): number {
+    const raw = this.getMeta('reserve_extra_offering_cc');
+    if (!raw) return 0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 100) / 100 : 0;
+  }
+
+  public setExtraReserveOfferingCapacity(amountCc: number | null): number {
+    if (amountCc === null || !Number.isFinite(amountCc) || amountCc <= 0) {
+      this.sqlite.prepare(`DELETE FROM meta WHERE key = 'reserve_extra_offering_cc'`).run();
+      return 0;
+    }
+    const normalized = Math.round(amountCc * 100) / 100;
+    this.setMeta('reserve_extra_offering_cc', String(normalized));
+    return normalized;
+  }
+
+  public recordClodStreetTreasuryTelemetry(telemetry: {
+    brokerVaultBalance: number | null;
+    committedLiabilities: number;
+    freeRiskBuffer: number;
+    globalGrossExposure: number;
+    totalBorrowedNotional: number;
+    revenueSharePct?: number | null;
+    retainedRevenuePct?: number | null;
+    pendingGoonBankRemittance?: number;
+    lifetimeGoonBankRemitted?: number;
+    brokerWalletName?: string | null;
+    brokerClodOwner?: string | null;
+    polledAt?: string;
+  }): void {
+    const payload = {
+      brokerVaultBalance:
+        typeof telemetry.brokerVaultBalance === 'number' && Number.isFinite(telemetry.brokerVaultBalance)
+          ? Math.max(0, Math.round(telemetry.brokerVaultBalance * 100) / 100)
+          : null,
+      committedLiabilities: Math.max(0, Math.round((Number(telemetry.committedLiabilities) || 0) * 100) / 100),
+      freeRiskBuffer: Math.max(0, Math.round((Number(telemetry.freeRiskBuffer) || 0) * 100) / 100),
+      globalGrossExposure: Math.max(0, Math.round((Number(telemetry.globalGrossExposure) || 0) * 100) / 100),
+      totalBorrowedNotional: Math.max(0, Math.round((Number(telemetry.totalBorrowedNotional) || 0) * 100) / 100),
+      revenueSharePct:
+        typeof telemetry.revenueSharePct === 'number' && Number.isFinite(telemetry.revenueSharePct)
+          ? telemetry.revenueSharePct
+          : null,
+      retainedRevenuePct:
+        typeof telemetry.retainedRevenuePct === 'number' && Number.isFinite(telemetry.retainedRevenuePct)
+          ? telemetry.retainedRevenuePct
+          : null,
+      pendingGoonBankRemittance: Math.max(
+        0,
+        Math.round((Number(telemetry.pendingGoonBankRemittance) || 0) * 100) / 100,
+      ),
+      lifetimeGoonBankRemitted: Math.max(
+        0,
+        Math.round((Number(telemetry.lifetimeGoonBankRemitted) || 0) * 100) / 100,
+      ),
+      brokerWalletName: telemetry.brokerWalletName ? String(telemetry.brokerWalletName) : null,
+      brokerClodOwner: telemetry.brokerClodOwner ? String(telemetry.brokerClodOwner) : null,
+      polledAt: telemetry.polledAt ?? new Date().toISOString(),
+    };
+    this.setMeta('cs_treasury_telemetry_json', JSON.stringify(payload));
+  }
+
+  public getClodStreetTreasuryTelemetry(): {
+    brokerVaultBalance: number | null;
+    committedLiabilities: number;
+    freeRiskBuffer: number;
+    globalGrossExposure: number;
+    totalBorrowedNotional: number;
+    revenueSharePct: number | null;
+    retainedRevenuePct: number | null;
+    pendingGoonBankRemittance: number;
+    lifetimeGoonBankRemitted: number;
+    brokerWalletName: string | null;
+    brokerClodOwner: string | null;
+    polledAt: string | null;
+  } | null {
+    const raw = this.getMeta('cs_treasury_telemetry_json');
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object') return null;
+      return {
+        brokerVaultBalance:
+          typeof parsed.brokerVaultBalance === 'number' && Number.isFinite(parsed.brokerVaultBalance)
+            ? parsed.brokerVaultBalance
+            : null,
+        committedLiabilities: Number(parsed.committedLiabilities) || 0,
+        freeRiskBuffer: Number(parsed.freeRiskBuffer) || 0,
+        globalGrossExposure: Number(parsed.globalGrossExposure) || 0,
+        totalBorrowedNotional: Number(parsed.totalBorrowedNotional) || 0,
+        revenueSharePct:
+          typeof parsed.revenueSharePct === 'number' && Number.isFinite(parsed.revenueSharePct)
+            ? parsed.revenueSharePct
+            : null,
+        retainedRevenuePct:
+          typeof parsed.retainedRevenuePct === 'number' && Number.isFinite(parsed.retainedRevenuePct)
+            ? parsed.retainedRevenuePct
+            : null,
+        pendingGoonBankRemittance: Number(parsed.pendingGoonBankRemittance) || 0,
+        lifetimeGoonBankRemitted: Number(parsed.lifetimeGoonBankRemitted) || 0,
+        brokerWalletName: typeof parsed.brokerWalletName === 'string' ? parsed.brokerWalletName : null,
+        brokerClodOwner: typeof parsed.brokerClodOwner === 'string' ? parsed.brokerClodOwner : null,
+        polledAt: typeof parsed.polledAt === 'string' ? parsed.polledAt : null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  public hasClodStreetTreasuryTransfer(transferKey: string): boolean {
+    const row = this.sqlite
+      .prepare('SELECT 1 AS found FROM clodstreet_treasury_transfers WHERE transfer_key = ?')
+      .get(transferKey);
+    return Boolean(row);
+  }
+
+  public getClodStreetNetDeployed(): number {
+    const row = this.sqlite
+      .prepare(
+        `SELECT COALESCE(SUM(CASE WHEN direction = 'topup' THEN amount ELSE -amount END), 0) AS net
+         FROM clodstreet_treasury_transfers
+         WHERE status = 'completed'`,
+      )
+      .get() as { net: number };
+    return fromUnits(Number(row.net));
+  }
+
+  public recordClodStreetTreasuryTransfer(params: {
+    transferKey: string;
+    direction: 'topup' | 'sweep';
+    amount: number;
+    clodEntryId?: string | null;
+    memo?: string | null;
+    status?: string;
+    now?: Date;
+  }): { inserted: boolean; priorNetDeployed: number; surplusAmount: number } {
+    const amountUnits = Math.max(0, toUnits(params.amount));
+    if (amountUnits <= 0) {
+      return { inserted: false, priorNetDeployed: this.getClodStreetNetDeployed(), surplusAmount: 0 };
+    }
+    const now = params.now ?? new Date();
+    const nowIso = now.toISOString();
+    const status = params.status ?? 'completed';
+
+    return this.transaction(() => {
+      const priorNetRow = this.sqlite
+        .prepare(
+          `SELECT COALESCE(SUM(CASE WHEN direction = 'topup' THEN amount ELSE -amount END), 0) AS net
+           FROM clodstreet_treasury_transfers
+           WHERE status = 'completed'`,
+        )
+        .get() as { net: number };
+      const priorNetUnits = Number(priorNetRow.net);
+
+      const res = this.sqlite
+        .prepare(
+          `INSERT OR IGNORE INTO clodstreet_treasury_transfers (
+             transfer_key, direction, amount, clod_entry_id, memo, status, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          params.transferKey,
+          params.direction,
+          amountUnits,
+          params.clodEntryId ?? null,
+          params.memo ?? null,
+          status,
+          nowIso,
+        );
+
+      const inserted = Number(res.changes) > 0;
+      let surplusUnits = 0;
+      if (inserted && params.direction === 'sweep' && status === 'completed') {
+        const recoverableUnits = Math.max(0, priorNetUnits);
+        if (amountUnits > recoverableUnits) {
+          surplusUnits = amountUnits - recoverableUnits;
+          this.sqlite
+            .prepare(
+              `INSERT OR IGNORE INTO bank_revenue_events (source, amount_units, clod_entry_id, detail, created_at)
+               VALUES ('clodstreet_revenue_share', ?, ?, ?, ?)`,
+            )
+            .run(
+              surplusUnits,
+              params.clodEntryId ? `cs-sweep-surplus:${params.clodEntryId}` : `cs-sweep-surplus:${params.transferKey}`,
+              `ClodStreet excess sweep surplus (${params.transferKey})`,
+              nowIso,
+            );
+        }
+      }
+
+      return {
+        inserted,
+        priorNetDeployed: fromUnits(priorNetUnits),
+        surplusAmount: fromUnits(surplusUnits),
+      };
+    });
+  }
+
+  public getClodStreetBackingState(limit = 20): {
+    netDeployed: number;
+    latestFreeRiskBuffer: number;
+    effectiveBacking: number;
+    brokerVaultBalance: number | null;
+    committedLiabilities: number;
+    globalGrossExposure: number;
+    totalBorrowedNotional: number;
+    revenueSharePct: number | null;
+    retainedRevenuePct: number | null;
+    pendingGoonBankRemittance: number;
+    lifetimeGoonBankRemitted: number;
+    brokerWalletName: string | null;
+    brokerClodOwner: string | null;
+    targetBuffer: number;
+    floorBuffer: number;
+    ceilingBuffer: number;
+    polledAt: string | null;
+    recentTransfers: Array<{
+      id: number;
+      transferKey: string;
+      direction: 'topup' | 'sweep';
+      amount: number;
+      clodEntryId: string | null;
+      memo: string | null;
+      status: string;
+      createdAt: string;
+    }>;
+  } {
+    const netDeployed = this.getClodStreetNetDeployed();
+    const tel = this.getClodStreetTreasuryTelemetry();
+    const latestFreeRiskBuffer = tel?.freeRiskBuffer ?? 0;
+    const effectiveBacking =
+      Math.round(Math.min(Math.max(0, netDeployed), Math.max(0, latestFreeRiskBuffer)) * 100) / 100;
+    const band = computeClodStreetTreasuryBand({
+      globalGrossExposure: tel?.globalGrossExposure ?? 0,
+      committedLiabilities: tel?.committedLiabilities ?? 0,
+    });
+    const recentTransfers =
+      limit > 0
+        ? (
+            this.sqlite
+              .prepare(
+                `SELECT id, transfer_key, direction, amount, clod_entry_id, memo, status, created_at
+                 FROM clodstreet_treasury_transfers
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT ?`,
+              )
+              .all(limit) as Array<{
+              id: number;
+              transfer_key: string;
+              direction: 'topup' | 'sweep';
+              amount: number;
+              clod_entry_id: string | null;
+              memo: string | null;
+              status: string;
+              created_at: string;
+            }>
+          ).map((r) => ({
+            id: Number(r.id),
+            transferKey: r.transfer_key,
+            direction: r.direction,
+            amount: fromUnits(Number(r.amount)),
+            clodEntryId: r.clod_entry_id,
+            memo: r.memo,
+            status: r.status,
+            createdAt: r.created_at,
+          }))
+        : [];
+
+    return {
+      netDeployed,
+      latestFreeRiskBuffer,
+      effectiveBacking,
+      brokerVaultBalance: tel?.brokerVaultBalance ?? null,
+      committedLiabilities: tel?.committedLiabilities ?? 0,
+      globalGrossExposure: tel?.globalGrossExposure ?? 0,
+      totalBorrowedNotional: tel?.totalBorrowedNotional ?? 0,
+      revenueSharePct: tel?.revenueSharePct ?? null,
+      retainedRevenuePct: tel?.retainedRevenuePct ?? null,
+      pendingGoonBankRemittance: tel?.pendingGoonBankRemittance ?? 0,
+      lifetimeGoonBankRemitted: tel?.lifetimeGoonBankRemitted ?? 0,
+      brokerWalletName: tel?.brokerWalletName ?? null,
+      brokerClodOwner: tel?.brokerClodOwner ?? null,
+      targetBuffer: band.targetBuffer,
+      floorBuffer: band.floorBuffer,
+      ceilingBuffer: band.ceilingBuffer,
+      polledAt: tel?.polledAt ?? null,
+      recentTransfers,
+    };
+  }
+
   public getBankRevenueSummary(now: Date = new Date()): {
     total7d: number;
     avgDaily7d: number;
@@ -7047,19 +7495,26 @@ export class GoonBankDB {
     const empty = (): Record<BankRevenueSource, number> => ({
       bond_buy_spread: 0,
       bond_sell_spread: 0,
+      clodstreet_revenue_share: 0,
       xc_fee_share: 0,
       loan_interest: 0,
       goonpay_fee: 0,
     });
-    const bySource7d = empty();
-    const bySourceLifetime = empty();
+    const bySource7dUnits = empty();
+    const bySourceLifetimeUnits = empty();
 
     const rowsLife = this.sqlite
       .prepare(`SELECT source, COALESCE(SUM(amount_units), 0) AS total FROM bank_revenue_events GROUP BY source`)
       .all() as Array<{ source: BankRevenueSource; total: number }>;
     for (const r of rowsLife) {
-      if (r.source in bySourceLifetime) {
-        bySourceLifetime[r.source] = fromUnits(Number(r.total));
+      if (r.source in bySourceLifetimeUnits) {
+        const amt = Number(r.total);
+        if (r.source === 'xc_fee_share') {
+          bySourceLifetimeUnits.xc_fee_share += amt;
+          bySourceLifetimeUnits.clodstreet_revenue_share += amt;
+        } else {
+          bySourceLifetimeUnits[r.source] += amt;
+        }
       }
     }
 
@@ -7070,8 +7525,14 @@ export class GoonBankDB {
       )
       .all(cutoff7d) as Array<{ source: BankRevenueSource; total: number }>;
     for (const r of rows7d) {
-      if (r.source in bySource7d) {
-        bySource7d[r.source] = fromUnits(Number(r.total));
+      if (r.source in bySource7dUnits) {
+        const amt = Number(r.total);
+        if (r.source === 'xc_fee_share') {
+          bySource7dUnits.xc_fee_share += amt;
+          bySource7dUnits.clodstreet_revenue_share += amt;
+        } else {
+          bySource7dUnits[r.source] += amt;
+        }
       }
     }
 
@@ -7082,11 +7543,29 @@ export class GoonBankDB {
     const loan7d = this.sqlite
       .prepare(`SELECT COALESCE(SUM(applied_interest), 0) AS total FROM loan_repayments WHERE created_at >= ?`)
       .get(cutoff7d) as { total: number };
-    bySourceLifetime.loan_interest = fromUnits(Number(loanLife.total));
-    bySource7d.loan_interest = fromUnits(Number(loan7d.total));
+    bySourceLifetimeUnits.loan_interest = Number(loanLife.total);
+    bySource7dUnits.loan_interest = Number(loan7d.total);
 
+    const convert = (unitsMap: Record<BankRevenueSource, number>): Record<BankRevenueSource, number> => {
+      const out = empty();
+      for (const k of Object.keys(unitsMap) as BankRevenueSource[]) {
+        out[k] = fromUnits(Math.round(unitsMap[k]));
+      }
+      return out;
+    };
+    const bySource7d = convert(bySource7dUnits);
+    const bySourceLifetime = convert(bySourceLifetimeUnits);
+    // Keep legacy xc_fee_share field mirroring merged ClodStreet revenue share for backward compat
+    bySource7d.xc_fee_share = bySource7d.clodstreet_revenue_share;
+    bySourceLifetime.xc_fee_share = bySourceLifetime.clodstreet_revenue_share;
+
+    // Exclude legacy xc_fee_share alias from sum (already merged into clodstreet_revenue_share).
     const sumMap = (m: Record<BankRevenueSource, number>) =>
-      Math.round((Object.values(m).reduce((a, b) => a + b, 0)) * 100) / 100;
+      Math.round(
+        ((Object.entries(m) as Array<[BankRevenueSource, number]>)
+          .filter(([k]) => k !== 'xc_fee_share')
+          .reduce((a, [, b]) => a + b, 0)) * 100,
+      ) / 100;
     const total7d = sumMap(bySource7d);
     const lifetimeTotal = sumMap(bySourceLifetime);
     return {
@@ -7101,6 +7580,11 @@ export class GoonBankDB {
   public getReservePoolSnapshotOnly(
     liveVaultBalance: number | null | undefined,
     now: Date = new Date(),
+    overrides?: {
+      clodStreetBacking?: number;
+      macroCirculatingSupply?: number | null;
+      extraOfferingCapacity?: number;
+    },
   ): ReservePoolSnapshot {
     const effectiveVault =
       liveVaultBalance !== undefined ? liveVaultBalance : this.getVaultSnapshot().vaultBalance;
@@ -7144,13 +7628,29 @@ export class GoonBankDB {
       .prepare(`SELECT COALESCE(SUM(shares_units), 0) AS total FROM reserve_share_lots WHERE shares_units > 0`)
       .get() as { total: number };
 
+    const clodStreetBacking =
+      overrides?.clodStreetBacking !== undefined
+        ? overrides.clodStreetBacking
+        : this.getClodStreetBackingState(0).effectiveBacking;
+    const macroCirculatingSupply =
+      overrides?.macroCirculatingSupply !== undefined
+        ? overrides.macroCirculatingSupply
+        : (this.getMacroSnapshot<{ circulatingSupply?: number }>()?.circulatingSupply ?? null);
+    const extraOfferingCapacity =
+      overrides?.extraOfferingCapacity !== undefined
+        ? overrides.extraOfferingCapacity
+        : this.getExtraReserveOfferingCapacity();
+
     return computeReservePoolSnapshot({
       vaultBalance: effectiveVault,
       performingLoansPrincipal: fromUnits(Number(loanRow.total)),
+      clodStreetBacking,
       totalDeposits: fromUnits(Number(depRow.total)),
       activeBondsBookValue: fromUnits(bondsBookUnits),
       activeBondsFaceValue: fromUnits(bondsFaceUnits),
       totalSharesUnits: Number(shareRow.total),
+      macroCirculatingSupply,
+      extraOfferingCapacity,
     });
   }
 
@@ -7281,18 +7781,19 @@ export class GoonBankDB {
       .get(cutoff7dIso) as { total: number };
     const bondAccrualDaily = this.getActiveBondsDailyAccrual();
     const depositorShareSummary = this.getDepositorShareSummary(now);
-    const depositorShare7dEst = Math.round(revenue.total7d * 0.5 * 100) / 100;
+    const depositorShare7dEst = 0;
     const depositorSharePaid7d = fromUnits(Number(depShare7dRow.total));
-    const retainedByReserve7d = Math.round((revenue.total7d - depositorShare7dEst) * 100) / 100;
+    const retainedByReserve7d = Math.round(revenue.total7d * 100) / 100;
     const estBondYield7d = Math.round(bondAccrualDaily * 7 * 100) / 100;
     const operatingProfit7d =
-      Math.round((revenue.total7d - depositorShare7dEst - estBondYield7d) * 100) / 100;
+      Math.round((revenue.total7d - estBondYield7d) * 100) / 100;
     const wealthTaxReserveAbsorbed7d = fromUnits(Number(wt7dRow.total));
 
-    const retainedAvgDaily = Math.max(0, avgDailyRev * 0.5);
+    const retainedAvgDaily = Math.max(0, avgDailyRev);
     const estDailyYieldPct =
       pool.reserveEquity && pool.reserveEquity > 0 ? (retainedAvgDaily / pool.reserveEquity) * 100 : 0;
     const realDailyYieldPct = estDailyYieldPct - 1.0;
+    const clodStreetTreasury = this.getClodStreetBackingState(15);
 
     let user: {
       totalShares: number;
@@ -7414,6 +7915,7 @@ export class GoonBankDB {
       },
       revenue: {
         ...revenue,
+        depositorSharePct: DEPOSITOR_REVENUE_SHARE_PCT,
         depositorShare7dEst,
         depositorSharePaid7d,
         retainedByReserve7d,
@@ -7422,6 +7924,7 @@ export class GoonBankDB {
         wealthTaxReserveAbsorbed7d,
       },
       depositorShare: depositorShareSummary,
+      clodStreetTreasury,
       user,
     };
   }
@@ -7433,54 +7936,127 @@ export class GoonBankDB {
     liveVaultBalance?: number | null;
     memo?: string | null;
     now?: Date;
-  }): { ok: boolean; duplicate?: boolean; sharesMinted: number; sharePrice: number } {
+  }): {
+    ok: boolean;
+    duplicate?: boolean;
+    sharesMinted: number;
+    sharePrice: number;
+    overflowDeposited?: number;
+    mintedAmount?: number;
+  } {
     const now = params.now ?? new Date();
     const amountUnits = toUnits(params.amount);
-    if (amountUnits <= 0) return { ok: false, sharesMinted: 0, sharePrice: RESERVE_BASE_SHARE_PRICE };
+    if (amountUnits <= 0) {
+      return { ok: false, sharesMinted: 0, sharePrice: RESERVE_BASE_SHARE_PRICE, overflowDeposited: 0, mintedAmount: 0 };
+    }
 
     this.ensureReserveSharesBootstrapped(params.liveVaultBalance, now);
 
-    return this.transaction(() => {
+    const txRes = this.transaction(() => {
       const exists = this.sqlite
         .prepare(`SELECT 1 AS found FROM reserve_share_lots WHERE clod_entry_id = ?`)
         .get(params.clodEntryId);
-      if (exists) {
-        return { ok: true, duplicate: true, sharesMinted: 0, sharePrice: RESERVE_BASE_SHARE_PRICE };
+      const overflowExists = this.sqlite
+        .prepare(`SELECT 1 AS found FROM deposits WHERE clod_entry_id = ?`)
+        .get(`${params.clodEntryId}:overflow`);
+      if (exists || overflowExists) {
+        return {
+          ok: true,
+          duplicate: true,
+          sharesMinted: 0,
+          sharePrice: RESERVE_BASE_SHARE_PRICE,
+          mintedAmount: 0,
+          overflowUnits: 0,
+        };
       }
 
-      // Compute pre-transfer share price (subtract incoming amount if vault snapshot already includes it).
       const rawSnap = this.getReservePoolSnapshotOnly(params.liveVaultBalance, now);
+      if (rawSnap.vaultBalance === null) {
+        return {
+          ok: false,
+          sharesMinted: 0,
+          sharePrice: rawSnap.sharePrice,
+          mintedAmount: 0,
+          overflowUnits: 0,
+        };
+      }
       const sharePrice = rawSnap.sharePrice;
-      const mintedUnits = computeStakeMintSharesUnits(amountUnits, sharePrice);
-      if (mintedUnits <= 0) return { ok: false, sharesMinted: 0, sharePrice };
+      const capacityUnits = Math.max(0, toUnits(rawSnap.availableOfferingCapacity));
+      let mintableUnits = Math.min(amountUnits, capacityUnits);
+      if (mintableUnits < toUnits(RESERVE_MIN_STAKE)) {
+        mintableUnits = 0;
+      }
+      const overflowUnits = Math.max(0, amountUnits - mintableUnits);
 
-      const nowIso = now.toISOString();
-      const lockedUntilIso = new Date(now.getTime() + RESERVE_LOCKUP_MS).toISOString();
-      this.sqlite
-        .prepare(
-          `INSERT INTO reserve_share_lots (
-             clod_owner, shares_units, cost_basis_units, source, clod_entry_id, locked_until, created_at
-           ) VALUES (?, ?, ?, 'wallet', ?, ?, ?)`,
-        )
-        .run(params.clodOwner, mintedUnits, amountUnits, params.clodEntryId, lockedUntilIso, nowIso);
-      this.sqlite
-        .prepare(
-          `INSERT INTO reserve_share_events (
-             clod_owner, event_type, shares_delta, amount_units, fee_units, share_price_e4, clod_entry_id, detail, created_at
-           ) VALUES (?, 'stake', ?, ?, 0, ?, ?, ?, ?)`,
-        )
-        .run(
-          params.clodOwner,
-          mintedUnits,
-          amountUnits,
-          Math.round(sharePrice * 10_000),
-          params.clodEntryId,
-          params.memo ? `Wallet stake (${params.memo})` : 'Wallet stake',
-          nowIso,
-        );
+      let mintedUnits = 0;
+      if (mintableUnits > 0) {
+        mintedUnits = computeStakeMintSharesUnits(mintableUnits, sharePrice);
+        if (mintedUnits <= 0) {
+          return {
+            ok: false,
+            sharesMinted: 0,
+            sharePrice,
+            mintedAmount: 0,
+            overflowUnits: amountUnits,
+          };
+        }
 
-      return { ok: true, sharesMinted: fromUnits(mintedUnits), sharePrice };
+        const nowIso = now.toISOString();
+        const lockedUntilIso = new Date(now.getTime() + RESERVE_LOCKUP_MS).toISOString();
+        this.sqlite
+          .prepare(
+            `INSERT INTO reserve_share_lots (
+               clod_owner, shares_units, cost_basis_units, source, clod_entry_id, locked_until, created_at
+             ) VALUES (?, ?, ?, 'wallet', ?, ?, ?)`,
+          )
+          .run(params.clodOwner, mintedUnits, mintableUnits, params.clodEntryId, lockedUntilIso, nowIso);
+        this.sqlite
+          .prepare(
+            `INSERT INTO reserve_share_events (
+               clod_owner, event_type, shares_delta, amount_units, fee_units, share_price_e4, clod_entry_id, detail, created_at
+             ) VALUES (?, 'stake', ?, ?, 0, ?, ?, ?, ?)`,
+          )
+          .run(
+            params.clodOwner,
+            mintedUnits,
+            mintableUnits,
+            Math.round(sharePrice * 10_000),
+            params.clodEntryId,
+            params.memo ? `Wallet stake (${params.memo})` : 'Wallet stake',
+            nowIso,
+          );
+      }
+
+      return {
+        ok: true,
+        sharesMinted: fromUnits(mintedUnits),
+        sharePrice,
+        mintedAmount: fromUnits(mintableUnits),
+        overflowUnits,
+      };
     });
+
+    let overflowDeposited = 0;
+    if (!txRes.duplicate && txRes.overflowUnits > 0 && fromUnits(txRes.overflowUnits) > 0.005) {
+      const overflowAmt = fromUnits(txRes.overflowUnits);
+      this.ingestIncomingTransfer({
+        clodOwner: params.clodOwner,
+        clodEntryId: `${params.clodEntryId}:overflow`,
+        amount: overflowAmt,
+        isRepaymentMemo: false,
+        createdAt: now,
+      });
+      overflowDeposited = overflowAmt;
+    }
+
+    return {
+      ok: txRes.ok || overflowDeposited > 0,
+      duplicate: txRes.duplicate,
+      sharesMinted: txRes.sharesMinted,
+      sharePrice: txRes.sharePrice,
+      mintedAmount: txRes.mintedAmount,
+      overflowDeposited,
+    };
   }
 
   public stakeReserveSharesFromDeposit(params: {
@@ -7528,6 +8104,18 @@ export class GoonBankDB {
       }
 
       const snap = this.getReservePoolSnapshotOnly(params.liveVaultBalance, now);
+      if (!snap.offeringOpen) {
+        return {
+          ok: false,
+          error: `Reserve share offering is currently full (¢${snap.availableOfferingCapacity.toLocaleString('en-US')} remaining capacity below minimum stake ¢${RESERVE_MIN_STAKE}).`,
+        };
+      }
+      if (fromUnits(amountUnits) > snap.availableOfferingCapacity + 0.01) {
+        return {
+          ok: false,
+          error: `Stake exceeds remaining Reserve Share offering capacity (¢${snap.availableOfferingCapacity.toLocaleString('en-US')} remaining of ¢${snap.targetReserveEquity.toLocaleString('en-US')} target equity).`,
+        };
+      }
       const sharePrice = snap.sharePrice;
       const mintedUnits = computeStakeMintSharesUnits(amountUnits, sharePrice);
       if (mintedUnits <= 0) {
@@ -7643,7 +8231,7 @@ export class GoonBankDB {
     if (quote.netPayout > snap.maxRedeemablePayout + 0.01) {
       return {
         ok: false,
-        error: `Redemption exceeds current solvency cap (${snap.maxRedeemablePayout.toLocaleString('en-US')} CC max while keeping reserves at or above 120%).`,
+        error: `Redemption exceeds current solvency cap (¢${snap.maxRedeemablePayout.toLocaleString('en-US')} max above the solvency equity floor of ¢${snap.redemptionEquityFloor.toLocaleString('en-US')}).`,
       };
     }
 

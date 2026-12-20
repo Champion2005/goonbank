@@ -33,7 +33,9 @@ export interface PollerHandle {
 
 const SEED_MEMO_REGEX = /^\[?\s*seed\s*\]?(\b|:|-|$)/i;
 const REPAY_MEMO_REGEX = /^\[?\s*(repay|loan[\s_-]*repay|payback)\s*\]?(\b|:|-|$)/i;
-const XC_FEE_SHARE_MEMO_REGEX = /^XC_FEE_SHARE\b/i;
+const CS_REV_SHARE_MEMO_REGEX = /^(CS_REV_SHARE|XC_FEE_SHARE)\b/i;
+const CS_TREASURY_SWEEP_MEMO_REGEX = /^CS_TREASURY_SWEEP(?:\s+(\S+))?/i;
+const GB_TREASURY_TOPUP_MEMO_REGEX = /^GB_TREASURY_TOPUP\b/i;
 const RESERVE_STAKE_MEMO_REGEX = /^RESERVE_STAKE\b/i;
 const WEALTH_TAX_MEMO_REGEX = /wealth\s+tax/i;
 const WEALTH_TAX_REFUND_MEMO_REGEX = /wealth\s+tax\s+refund/i;
@@ -184,6 +186,11 @@ export async function pollDepositsOnce(deps: {
 
     const entryId = String(entry.id);
 
+    // Ignore outgoing GoonBank -> ClodStreet auto-treasury top-ups (never a user withdrawal).
+    if (fromIsBank && typeof entry.memo === 'string' && GB_TREASURY_TOPUP_MEMO_REGEX.test(entry.memo.trim())) {
+      continue;
+    }
+
     // Outgoing Clod 1% Wealth Tax entry from bank vault -> exact personal-threshold pass-through.
     if (fromIsBank && isWealthTaxEntry(entry.memo)) {
       if (!db.hasWealthTaxRun(entryId)) {
@@ -211,10 +218,36 @@ export async function pollDepositsOnce(deps: {
 
     if (!toIsBank) continue;
 
-    // ClodStreet 50% XC fee share remittance -> record directly in bank revenue ledger (never a deposit!).
-    if (typeof entry.memo === 'string' && XC_FEE_SHARE_MEMO_REGEX.test(entry.memo.trim())) {
+    // ClodStreet auto-treasury excess sweep (CS_TREASURY_SWEEP <key>) -> record idempotently, NEVER a deposit!
+    if (typeof entry.memo === 'string' && CS_TREASURY_SWEEP_MEMO_REGEX.test(entry.memo.trim())) {
+      const tel = db.getClodStreetTreasuryTelemetry();
+      const expectedWallet = (tel?.brokerWalletName ?? 'clodstreet').toLowerCase();
+      const expectedOwner = (tel?.brokerClodOwner ?? config.bankClodOwner).toLowerCase();
+      if (from.name.toLowerCase() === expectedWallet && from.owner.toLowerCase() === expectedOwner) {
+        const m = entry.memo.trim().match(CS_TREASURY_SWEEP_MEMO_REGEX);
+        const sweepKey = m?.[1]?.trim() || `entry-${entryId}`;
+        const sweepRes = db.recordClodStreetTreasuryTransfer({
+          transferKey: sweepKey,
+          direction: 'sweep',
+          amount: entry.amount,
+          clodEntryId: entryId,
+          memo: entry.memo.trim(),
+          status: 'completed',
+          now: new Date(parseEntryTsMs(entry.ts) || now.getTime()),
+        });
+        if (sweepRes.inserted) {
+          logger.info(
+            `[treasury] Recorded ClodStreet sweep key=${sweepKey} entry=${entryId} amount=${entry.amount} surplusRevenue=${sweepRes.surplusAmount}`,
+          );
+        }
+        continue;
+      }
+    }
+
+    // ClodStreet revenue share remittance (CS_REV_SHARE or legacy XC_FEE_SHARE) -> record directly in bank revenue ledger (never a deposit!).
+    if (typeof entry.memo === 'string' && CS_REV_SHARE_MEMO_REGEX.test(entry.memo.trim())) {
       const insertedRev = db.recordBankRevenueEvent({
-        source: 'xc_fee_share',
+        source: 'clodstreet_revenue_share',
         amountUnits: Math.round(entry.amount * 100),
         clodEntryId: entryId,
         detail: entry.memo.trim(),
@@ -222,7 +255,7 @@ export async function pollDepositsOnce(deps: {
       });
       if (insertedRev) {
         logger.info(
-          `[deposits] Recorded ClodStreet XC fee share entry=${entryId} from=${from.owner} amount=${entry.amount} memo=${JSON.stringify(entry.memo ?? '')}`,
+          `[deposits] Recorded ClodStreet revenue share entry=${entryId} from=${from.owner} amount=${entry.amount} memo=${JSON.stringify(entry.memo ?? '')}`,
         );
       }
       continue;
@@ -258,7 +291,7 @@ export async function pollDepositsOnce(deps: {
         seeded += 1;
         seededAmount += entry.amount;
         logger.info(
-          `[reserve] Minted ${stakeRes.sharesMinted} Reserve Shares for ${from.owner} from entry=${entryId} amount=${entry.amount}`,
+          `[reserve] Minted ${stakeRes.sharesMinted} Reserve Shares for ${from.owner} from entry=${entryId} amount=${entry.amount}${stakeRes.overflowDeposited ? ` (overflowDeposited=${stakeRes.overflowDeposited})` : ''}`,
         );
       }
       continue;

@@ -275,19 +275,19 @@ function renderGoonBankHelp(publicOrigin: string, verbose: boolean): string {
   }
   return [
     '**GoonBank — Full Command Guide** (`/goonbank` = `/gb`, plus standalone `/goonpay`)',
-    '**Auth:** Run any command to get a one-click Clod Connect link, or connect once at your Wallet page. Every command is verified strictly via your Clod token.',
+    '**Auth:** Run any command to get a one-click Clod Connect link, or connect once at your Wallet page. Programmatic APIs use `Authorization: Bearer <clod_api_key>`.',
     '',
-    '• **Wallet:** `/gb wallet [action:balance|deposit|withdraw] [amount]`',
+    '• **Wallet:** `/gb wallet [action:balance|deposit|withdraw] [amount]` — 0% yield, 1% vs 2% wealth tax cut above ¢1M.',
     '  Ex: `/gb wallet` · `/gb wallet action:deposit amount:50000`',
     '• **Loans:** `/gb loan [action:status|borrow|repay] [amount] [source:wallet|deposits] [full:true]`',
     '  Ex: `/gb loan action:borrow amount:25000` · `/gb loan action:repay full:true source:deposits`',
-    '• **Bonds:** `/gb bond [action:list|buy|sell] [term:1|3|7|30] [amount] [id]`',
+    '• **Bonds:** `/gb bond [action:list|buy|sell] [term:1|3|7|30] [amount] [id]` — active bonds pay 1% daily wealth tax above ¢1M combined.',
     '  Ex: `/gb bond action:buy term:7 amount:10000` · `/gb bond action:sell id:12`',
     '• **Reserve Pool:** `/gb reserve [action:info|stake|redeem] [amount|shares] [source:deposit|wallet]`',
-    '  Ex: `/gb reserve action:stake amount:50000 source:deposit` (72h lock, 0.50% exit fee, 120% floor)',
+    '  Ex: `/gb reserve action:stake amount:50000 source:deposit` (capped share supply, 72h lock, 0.50% exit fee, max(¢30M, 5% liabilities) floor)',
     '• **GoonPay™:** `/goonpay recipient:@user amount:10000 [from:wallet|deposit] [to:wallet|deposit] [note]`',
     '  ¢0 bank-to-bank & >¢10M wallet-to-deposit; flat ¢100k fee on wallet deliveries.',
-    '• **Cross-Collateral:** `/gb xc [mode:status|on|off]` — regime LTV (60%–85%); pledged deposits skip revenue share.',
+    '• **Cross-Collateral:** `/gb xc [mode:status|on|off]` — regime LTV (60%–85%); 0% deposit yield so no forfeited-yield penalty.',
     '• **Info:** `/gb info [view:rates|networth|activity|health] [range:1d|7d|30d|all] [type] [page]`',
     '',
     `**Web UI:** <${base}>`,
@@ -537,7 +537,7 @@ export async function handleGoonBankDiscordCommand(
         [
           `**GoonBank — ${displayName}**`,
           `Clod Wallet: **¢${fmt(res.data.clodWalletBalance)}** · Deposits: **¢${fmt(dep.total)}** (withdrawable: **¢${fmt(dep.withdrawable)}**)`,
-          `Eligible: ¢${fmt(dep.eligible)} · Locked: ¢${fmt(dep.locked)} · Your Est. Share Tonight: **+¢${fmt(dep.estimatedDailyInterest)}**`,
+          `Eligible: ¢${fmt(dep.eligible)} · Locked: ¢${fmt(dep.locked)} · Yield: **0.00%/d** (1% vs 2% wealth tax cut)`,
           `GoonScore™: **${fmt(gs.score, 0)}** (${String(gs.tier ?? 'Standard')}) · Active Bonds: **${fmt(bonds.count, 0)}** (¢${fmt(bonds.principal)})`,
           loanOwed > 0
             ? `Active Loan: **¢${fmt(loanOwed)}** (${String(loan.status ?? 'active')})`
@@ -673,7 +673,8 @@ export async function handleGoonBankDiscordCommand(
       const lines = active.slice(0, 8).map((b) => {
         const val = asObj(b.valuation);
         const payout = typeof val.netBuybackPayout === 'number' ? val.netBuybackPayout : b.principal;
-        return `• #${String(b.id)} **${String(b.termDays)}d** · ¢${fmt(b.principal)} @ ${fmt(Number(b.lockedDailyRateBps ?? 0) / 100)}%/d · MTM **¢${fmt(payout)}**`;
+        const wtDed = typeof b.wealthTaxDeducted === 'number' && b.wealthTaxDeducted > 0 ? ` · Tax −¢${fmt(b.wealthTaxDeducted)}` : '';
+        return `• #${String(b.id)} **${String(b.termDays)}d** · ¢${fmt(b.principal)} @ ${fmt(Number(b.lockedDailyRateBps ?? 0) / 100)}%/d · MTM **¢${fmt(payout)}**${wtDed}`;
       });
       const buttons: DiscordButton[] = active.slice(0, 4).map((b) => ({
         id: `bond-sell:${String(b.id)}`,
@@ -684,6 +685,7 @@ export async function handleGoonBankDiscordCommand(
         [
           '**GoonBank Bonds**',
           rateLine ? `Live Curve: ${rateLine}` : '',
+          'Note: Active bonds pay 1% daily Clod wealth tax above your ¢1M combined threshold (deposits deducted first).',
           active.length > 0 ? `\n**Active Bonds (${active.length})**\n${lines.join('\n')}` : '\nNo active bonds.',
         ]
           .filter(Boolean)
@@ -727,16 +729,28 @@ export async function handleGoonBankDiscordCommand(
       if (res.status >= 400) return reply(`Reserve Pool error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
       const pool = asObj(res.data.pool);
       const rev = asObj(res.data.revenue);
+      const cs = res.data.clodStreetTreasury ? asObj(res.data.clodStreetTreasury) : null;
       const u = res.data.user ? asObj(res.data.user) : null;
       const ratioTxt = typeof pool.reserveRatioPct === 'number' ? `${fmtFixed(pool.reserveRatioPct, 2)}%` : '—';
+      const floorTxt = typeof pool.redemptionEquityFloor === 'number' ? `¢${fmt(pool.redemptionEquityFloor)}` : 'max(¢30M, 5%)';
       const gateTxt = pool.redemptionsOpen
-        ? `Open (max ¢${fmt(pool.maxRedeemablePayout)})`
-        : String(pool.redemptionGateReason ?? 'Paused below 120%');
+        ? `Open (max ¢${fmt(pool.maxRedeemablePayout)}, floor ${floorTxt})`
+        : String(pool.redemptionGateReason ?? `Paused at solvency floor (${floorTxt})`);
+      const offeringOpen = pool.offeringOpen !== false;
+      const offeringTxt = offeringOpen
+        ? `Open (${fmt(pool.availableSharesToMint ?? 0)} sh / ¢${fmt(pool.availableOfferingCapacity ?? 0)} left)`
+        : 'Full (0 available)';
       const lines = [
         '**GoonBank Reserve Pool**',
-        `Share Price: **¢${fmtFixed(pool.sharePrice, 2)}** · Reserve Ratio: **${ratioTxt}** · Redemptions: ${gateTxt}`,
-        `7d Revenue: **+¢${fmt(rev.total7d)}** · Est. Yield: ${fmtFixed(pool.estDailyRevenueYieldPct, 2)}%/d (${Number(pool.estRealDailyRevenueYieldPct ?? 0) >= 0 ? '+' : ''}${fmtFixed(pool.estRealDailyRevenueYieldPct, 2)}% real)`,
+        `Share Price: **¢${fmtFixed(pool.sharePrice, 2)}** · Offering: **${offeringTxt}**`,
+        `Equity: **¢${fmt(pool.reserveEquity)}** (ClodStreet Backing: ¢${fmt(pool.clodStreetBacking ?? 0)}) · Coverage: **${ratioTxt}** · Redemptions: ${gateTxt}`,
+        `7d Revenue: **+¢${fmt(rev.total7d)}** (100% retained · 75% ClodStreet share) · Est. Yield: ${fmtFixed(pool.estDailyRevenueYieldPct, 2)}%/d (${Number(pool.estRealDailyRevenueYieldPct ?? 0) >= 0 ? '+' : ''}${fmtFixed(pool.estRealDailyRevenueYieldPct, 2)}% real)`,
       ];
+      if (cs) {
+        lines.push(
+          `ClodStreet Treasury: Backing ¢${fmt(cs.effectiveBacking ?? 0)} · Buffer ¢${fmt(cs.latestFreeRiskBuffer ?? 0)} / target ¢${fmt(cs.targetBuffer ?? 0)} · Pending remit ¢${fmt(cs.pendingGoonBankRemittance ?? 0)}`,
+        );
+      }
       if (u && Number(u.totalShares ?? 0) > 0) {
         const pnl = Number(u.unrealizedPnl ?? 0);
         lines.push(
@@ -816,7 +830,7 @@ export async function handleGoonBankDiscordCommand(
         [
           `**ClodStreet Cross-Collateral** — ${enabled ? '**Enabled**' : 'Disabled'}`,
           `Live Regime LTV: **${fmt(ltv, 0)}%** · Pledged: **¢${fmt(res.data.pledgedAmount ?? res.data.pledged)}** · Max Pledgeable: **¢${fmt(res.data.maxPledgeable)}**`,
-          'Note: Pledged deposits don\'t receive the depositor revenue share while locked.',
+          'Note: Deposits earn 0% yield, so pledged funds forfeit no interest. 75% of all ClodStreet fee revenue flows to GoonBank’s Reserve Pool.',
         ].join('\n'),
         true,
       );
@@ -829,7 +843,7 @@ export async function handleGoonBankDiscordCommand(
     if (res.status >= 400) return reply(`Cross-Collateral error: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
     return reply(
       enabled
-        ? 'ClodStreet Cross-Collateral **enabled** (regime LTV 60%–85%). Pledged deposits don\'t receive the depositor revenue share while locked.'
+        ? 'ClodStreet Cross-Collateral **enabled** (regime LTV 60%–85%). Deposits earn 0% yield, so pledged funds forfeit no interest.'
         : 'ClodStreet Cross-Collateral **disabled**.',
       true,
     );
@@ -862,14 +876,11 @@ export async function handleGoonBankDiscordCommand(
       const tierLine = tiers
         .map((t) => `${String(t.name)} ${fmt(Number(t.dailyRateBps ?? 0) / 100)}%/d`)
         .join(' · ');
-      const ds = asObj(res.data.depositorShare);
-      const poolAmt = typeof ds.todayPool === 'number' ? ds.todayPool : null;
-      const effBps = Number(ds.estDailyRateBps ?? fed.savingsDailyRateBps ?? 0);
       return reply(
         [
           '**GoonBank Live Rates**',
-          `Depositor Revenue Share: **Est. ${fmt(effBps / 100)}%/d**${poolAmt !== null ? ` (¢${fmt(poolAmt)} pool so far today)` : ''} — 50% of daily bank revenue, capped at Policy Rate`,
-          `Policy Rate (margin & loans): **${fmt(Number(fed.policyDailyRateBps ?? fed.baseDailyRateBps ?? 0) / 100)}%/d** · XC LTV: **${fmt(fed.xcLtvPct ?? 80, 0)}%**`,
+          `Policy Rate (margin, loans & bonds): **${fmt(Number(fed.policyDailyRateBps ?? fed.baseDailyRateBps ?? 100) / 100)}%/d** · XC LTV: **${fmt(fed.xcLtvPct ?? 80, 0)}%**`,
+          'Deposit Yield: **0.00%/d** (1% vs 2% wealth tax advantage · 100% revenue + 75% ClodStreet fees to Reserve Pool)',
           curve ? `Bond Curve: ${curve}` : '',
           tierLine ? `Loan Tiers: ${tierLine}` : '',
         ]
