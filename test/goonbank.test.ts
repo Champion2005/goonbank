@@ -4076,6 +4076,12 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         clod: mockBankClod,
         authCrypto,
         config,
+        rateLimits: {
+          writePerUserIp: { max: 200, windowMs: 60_000 },
+          moneyBurstPerUserIp: { max: 200, windowMs: 5_000 },
+          authReadPerUser: { max: 500, windowMs: 60_000 },
+          heavyRead: { max: 200, windowMs: 60_000 },
+        },
         getDepositWorker: () => null,
         getWithdrawalWorker: () => null,
         getInterestScheduler: () => null,
@@ -4306,11 +4312,14 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.ok(html.includes('POST /api/v1/discord'));
         assert.ok(html.includes('id="gbDiscordSchemaPre"'));
         assert.ok(html.includes('/goonbank (shorthand /gb, 8 subcommands) + standalone /goonpay'));
-        assert.ok(html.includes('GET</span>\n            <span class="api-path">/api/v1/reserve</span>'));
+        assert.ok(html.includes('<span class="api-path">/api/v1/reserve</span>'));
         assert.ok(html.includes('/api/v1/reserve/stake'));
         assert.ok(html.includes('/api/v1/reserve/redeem'));
         assert.ok(!html.includes('/api/v1/seed'));
         assert.ok(!html.includes('/goonbank seed'));
+        assert.ok(!html.includes('/api/v1/admin/health'));
+        assert.ok(!html.includes('/api/admin/reserve/offering'));
+        assert.ok(!html.includes('DISCORD_ADMIN_IDS'));
         const guideSlice = html.slice(html.indexOf('id="page-guide"'), html.indexOf('id="page-api-docs"'));
         assert.ok(guideSlice.includes('href="/api-docs"'));
 

@@ -99,7 +99,12 @@ export function parseCookies(req: http.IncomingMessage): Record<string, string> 
     if (eq <= 0) continue;
     const key = part.slice(0, eq).trim();
     const val = part.slice(eq + 1).trim();
-    if (key) out[key] = decodeURIComponent(val);
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      // Skip malformed percent-encoded cookie values
+    }
   }
   return out;
 }

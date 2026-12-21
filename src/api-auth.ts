@@ -36,13 +36,32 @@ export function createClodBearerVerifier(opts: {
   verifyToken?: (token: string) => Promise<ClodMe>;
   ttlMs?: number;
   maxEntries?: number;
+  negativeTtlMs?: number;
+  maxNegativeEntries?: number;
 }): {
   authenticate(req: http.IncomingMessage): Promise<ApiAuthResult>;
   clearCache(): void;
 } {
   const ttlMs = opts.ttlMs ?? 60_000;
   const maxEntries = opts.maxEntries ?? 500;
+  const negativeTtlMs = opts.negativeTtlMs ?? 15_000;
+  const maxNegativeEntries = opts.maxNegativeEntries ?? 1_000;
   const cache = new Map<string, CacheEntry>();
+  const negativeCache = new Map<string, number>();
+
+  const cacheNegative = (tokenHash: string, nowMs: number): void => {
+    if (negativeCache.size >= maxNegativeEntries) {
+      for (const [k, exp] of negativeCache) {
+        if (exp <= nowMs) negativeCache.delete(k);
+      }
+      while (negativeCache.size >= maxNegativeEntries) {
+        const oldestKey = negativeCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        negativeCache.delete(oldestKey);
+      }
+    }
+    negativeCache.set(tokenHash, nowMs + negativeTtlMs);
+  };
 
   const verifyFn =
     opts.verifyToken ??
@@ -78,10 +97,22 @@ export function createClodBearerVerifier(opts: {
         };
       } else {
         if (cached) cache.delete(tokenHash);
+        const negExp = negativeCache.get(tokenHash);
+        if (negExp !== undefined) {
+          if (negExp > nowMs) {
+            return {
+              ok: false,
+              status: 401,
+              error: 'Invalid or expired Clod API token',
+            };
+          }
+          negativeCache.delete(tokenHash);
+        }
         try {
           const me = await verifyFn(token);
           const discordId = String(me?.id ?? '').trim();
           if (!discordId) {
+            cacheNegative(tokenHash, nowMs);
             return {
               ok: false,
               status: 401,
@@ -109,6 +140,7 @@ export function createClodBearerVerifier(opts: {
               error: 'Clod API is temporarily unreachable; could not verify token',
             };
           }
+          cacheNegative(tokenHash, nowMs);
           return {
             ok: false,
             status: 401,
@@ -141,6 +173,7 @@ export function createClodBearerVerifier(opts: {
     },
     clearCache(): void {
       cache.clear();
+      negativeCache.clear();
     },
   };
 }

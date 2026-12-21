@@ -194,7 +194,7 @@ ${DASHBOARD_STYLES}
           <div class="doc-step">
             <span class="doc-step-num">02</span>
             <h3>Connect Clod</h3>
-            <p>Send ClodCoins directly to GoonBank or use one-click Clod Connect (encrypted with AES-256-GCM) for instant deposits, GoonPay™, and Discord commands.</p>
+            <p>Send ClodCoins directly to GoonBank or use one-click Clod Connect for instant deposits, GoonPay™, and Discord commands.</p>
           </div>
           <div class="doc-step">
             <span class="doc-step-num">03</span>

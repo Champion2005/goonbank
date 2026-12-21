@@ -241,7 +241,7 @@ ${BONDS_SUBPAGE_HTML}
                   <input type="number" id="reserveRedeemShares" class="input" min="0.01" step="any" placeholder="Shares to redeem" required />
                   <button type="submit" class="btn ghost" id="reserveRedeemBtn">Redeem</button>
                 </div>
-                <div class="muted" id="resRedeemHelp" style="font-size:11.5px;margin-top:6px;">0.50% fee stays in the pool. Open while reserve equity stays above max(¢30M, 5% of committed liabilities) with full cash backing of deposits &amp; bonds.</div>
+                <div class="muted" id="resRedeemHelp" style="font-size:11.5px;margin-top:6px;">0.50% fee stays in the pool. Open while pool solvency requirements and full cash backing of deposits &amp; bonds are met.</div>
                 <div id="reserveRedeemFeedback" class="inline-status"></div>
               </form>
             </div>
@@ -251,7 +251,7 @@ ${BONDS_SUBPAGE_HTML}
             <div class="section-head">
               <div>
                 <h2 class="section-title">ClodStreet Treasury Health</h2>
-                <p class="muted" style="font-size:12px;margin-top:2px;">75% of all ClodStreet fee revenue remits to the Reserve Pool; 25% stays in ClodStreet. Vault backing is NAV-neutral and auto-balanced inside its target band.</p>
+                <p class="muted" style="font-size:12px;margin-top:2px;">75% of all ClodStreet fee revenue remits to the Reserve Pool; 25% stays in ClodStreet. Vault backing is dynamically balanced to preserve trading liquidity.</p>
               </div>
               <span class="mono muted" id="csTreasuryPolledAt" style="font-size:11.5px;">Syncing...</span>
             </div>
@@ -712,8 +712,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         ratioEl.textContent = p.reserveRatioPct !== null ? (fmtNum(p.reserveRatioPct) + '%') : '—';
         ratioEl.className = 'v ' + (p.redemptionsOpen ? 'pos' : 'neg');
       }
-      const floorVal = typeof p.redemptionEquityFloor === 'number' ? fmtNum(p.redemptionEquityFloor) + ' CC' : 'max(¢30M, 5%)';
-      setTxt('resGateStatus', p.redemptionsOpen ? ('Open (max ' + fmtNum(p.maxRedeemablePayout) + ' CC · floor ' + floorVal + ')') : (p.redemptionGateReason || 'Redemptions paused'));
+      setTxt('resGateStatus', p.redemptionsOpen ? ('Open (max ' + fmtNum(p.maxRedeemablePayout) + ' CC)') : (p.redemptionGateReason || 'Redemptions paused'));
 
       const offeringOpen = p.offeringOpen !== false;
       const offStatusEl = document.getElementById('resOfferingStatus');
@@ -755,7 +754,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         setTxt('csEffectiveBacking', fmtNum(cs.effectiveBacking || 0) + ' CC');
         setTxt('csNetDeployed', 'Net deployed: ' + fmtNum(cs.netDeployed || 0) + ' CC');
         setTxt('csFreeBuffer', fmtNum(cs.latestFreeRiskBuffer || 0) + ' CC');
-        setTxt('csTargetBand', 'Target ' + fmtNum(cs.targetBuffer || 0) + ' (band ' + fmtNum(cs.floorBuffer || 0) + '–' + fmtNum(cs.ceilingBuffer || 0) + ')');
+        setTxt('csTargetBand', 'Target: ' + fmtNum(cs.targetBuffer || 0) + ' CC');
         setTxt('csPendingRemit', '+' + fmtNum(cs.pendingGoonBankRemittance || 0) + ' CC');
         setTxt('csLifetimeRemit', fmtNum(cs.lifetimeGoonBankRemitted || 0) + ' CC');
         setTxt('csTreasuryPolledAt', cs.polledAt ? ('Polled ' + fmtUtc(cs.polledAt)) : 'Live');

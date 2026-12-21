@@ -57,6 +57,16 @@ import {
   type AuthCrypto,
   type AuthSession,
 } from './auth.js';
+import {
+  applyRateLimitHeaders,
+  createRateLimiter,
+  extractClientIp,
+  isLoopbackAddress,
+  pickTightestDecision,
+  sendRateLimited,
+  type RateLimitDecision,
+  type RateLimitRule,
+} from '../rate-limit.js';
 import { renderDashboardHtml } from './dashboard.js';
 
 export interface VaultStateSnapshot {
@@ -72,6 +82,19 @@ export interface VaultStateSnapshot {
   lastError: string | null;
 }
 
+export interface RateLimitConfig {
+  authPerIp?: RateLimitRule;
+  failedAuthPerIp?: RateLimitRule;
+  internalValidPerIp?: RateLimitRule;
+  internalFailedPerIp?: RateLimitRule;
+  publicPerIp?: RateLimitRule;
+  authReadPerUser?: RateLimitRule;
+  heavyRead?: RateLimitRule;
+  writePerUserIp?: RateLimitRule;
+  moneyBurstPerUserIp?: RateLimitRule;
+  tokenRevealPerUserIp?: RateLimitRule;
+}
+
 export interface WebServerDeps {
   db: GoonBankDB;
   clod: ClodClientLike | null;
@@ -85,6 +108,7 @@ export interface WebServerDeps {
   verifyClodToken?: (token: string) => Promise<ClodMe>;
   exchangeConnectCode?: (code: string) => Promise<ClodConnectTokenResponse>;
   createUserClod?: (token: string) => ClodClientLike;
+  rateLimits?: RateLimitConfig;
   logger?: Pick<Console, 'info' | 'warn' | 'error'>;
 }
 
@@ -181,6 +205,62 @@ function redirect(
   res.end();
 }
 
+class BodyParseError extends Error {
+  constructor(
+    public readonly status: 400 | 413,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'BodyParseError';
+  }
+}
+
+function safeDecodeURIComponent(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
+const V1_MONEY_MOVING_PATHS = new Set([
+  '/api/v1/deposit',
+  '/api/v1/withdraw',
+  '/api/v1/loans/borrow',
+  '/api/v1/loans/repay',
+  '/api/v1/bonds/buy',
+  '/api/v1/goonpay/send',
+  '/api/v1/reserve/stake',
+  '/api/v1/reserve/redeem',
+]);
+
+const API_MONEY_MOVING_PATHS = new Set([
+  '/api/actions/deposit',
+  '/api/actions/withdraw',
+  '/api/actions/borrow',
+  '/api/actions/repay',
+  '/api/actions/reserve/stake',
+  '/api/actions/reserve/redeem',
+  '/api/bonds/buy',
+  '/api/goonpay/send',
+]);
+
+function isV1MoneyMoving(pathname: string, method: string): boolean {
+  if (method !== 'POST') return false;
+  return V1_MONEY_MOVING_PATHS.has(pathname) || /^\/api\/v1\/bonds\/[^/]+\/redeem$/.test(pathname);
+}
+
+function isApiMoneyMoving(pathname: string, method: string): boolean {
+  if (method !== 'POST') return false;
+  return API_MONEY_MOVING_PATHS.has(pathname) || /^\/api\/bonds\/[^/]+\/redeem$/.test(pathname);
+}
+
+function setPublicCorsHeaders(res: http.ServerResponse): void {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+}
+
 async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -188,15 +268,20 @@ async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, u
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
     if (total > MAX_BODY_BYTES) {
-      throw new Error('Payload too large');
+      throw new BodyParseError(413, 'Payload too large');
     }
     chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
   if (!raw) return {};
-  const parsed = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new BodyParseError(400, 'Invalid JSON body');
+  }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error('Expected JSON object');
+    throw new BodyParseError(400, 'Expected JSON object');
   }
   return parsed as Record<string, unknown>;
 }
@@ -235,6 +320,48 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
   } = deps;
 
   const dashboardHtml = renderDashboardHtml();
+  const scriptMatch = dashboardHtml.match(/<script>([\s\S]*?)<\/script>/);
+  if (!scriptMatch) {
+    throw new Error('Dashboard HTML is missing inline <script> block for CSP hash');
+  }
+  const scriptHash = crypto.createHash('sha256').update(scriptMatch[1]!, 'utf8').digest('base64');
+  const cspHeader = [
+    "default-src 'self'",
+    `script-src 'self' 'sha256-${scriptHash}'`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com data:",
+    "img-src 'self' data: https://cdn.discordapp.com",
+    "connect-src 'self'",
+    "frame-ancestors 'self'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "object-src 'none'",
+  ].join('; ');
+
+  const loopbackNonce = crypto.randomBytes(32).toString('hex');
+  const loopbackNonceBuf = Buffer.from(loopbackNonce, 'utf8');
+  const isTrustedLoopback = (req: http.IncomingMessage): boolean => {
+    if (!isLoopbackAddress(req.socket?.remoteAddress)) return false;
+    const header = req.headers['x-internal-loopback'];
+    if (typeof header !== 'string' || !header) return false;
+    const providedBuf = Buffer.from(header, 'utf8');
+    return providedBuf.length === loopbackNonceBuf.length && crypto.timingSafeEqual(providedBuf, loopbackNonceBuf);
+  };
+
+  const limiter = createRateLimiter();
+  const rlCfg = {
+    authPerIp: deps.rateLimits?.authPerIp ?? { max: 20, windowMs: 60_000 },
+    failedAuthPerIp: deps.rateLimits?.failedAuthPerIp ?? { max: 15, windowMs: 300_000 },
+    internalValidPerIp: deps.rateLimits?.internalValidPerIp ?? { max: 300, windowMs: 60_000 },
+    internalFailedPerIp: deps.rateLimits?.internalFailedPerIp ?? { max: 10, windowMs: 300_000 },
+    publicPerIp: deps.rateLimits?.publicPerIp ?? { max: 60, windowMs: 60_000 },
+    authReadPerUser: deps.rateLimits?.authReadPerUser ?? { max: 120, windowMs: 60_000 },
+    heavyRead: deps.rateLimits?.heavyRead ?? { max: 40, windowMs: 60_000 },
+    writePerUserIp: deps.rateLimits?.writePerUserIp ?? { max: 20, windowMs: 60_000 },
+    moneyBurstPerUserIp: deps.rateLimits?.moneyBurstPerUserIp ?? { max: 5, windowMs: 5_000 },
+    tokenRevealPerUserIp: deps.rateLimits?.tokenRevealPerUserIp ?? { max: 5, windowMs: 60_000 },
+  };
+
   const startedAtMs = Date.now();
   const redeemingBondIds = settlingBondIds;
   const redeemingReserveOwners = new Set<string>();
@@ -424,17 +551,41 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? 'GET';
     const isHead = method === 'HEAD';
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    } catch {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+      sendJson(res, 400, { error: 'Malformed request URL' }, isHead);
+      return;
+    }
     const isSecureReq =
       req.headers['x-forwarded-proto'] === 'https' ||
       config.discord.redirectUri.startsWith('https://');
+    const clientIp = extractClientIp(req);
+    const trustedLoopback = isTrustedLoopback(req);
 
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
 
     try {
+      // Rate limit /auth/* routes per IP
+      if (url.pathname.startsWith('/auth/')) {
+        const rl = limiter.consume(`auth:${clientIp}`, rlCfg.authPerIp);
+        applyRateLimitHeaders(res, rl);
+        if (!rl.allowed) {
+          sendRateLimited(res, rl, isHead);
+          return;
+        }
+      }
+
       // ---- Discord OAuth Routes ----
       if (url.pathname === '/auth/discord' && method === 'GET') {
         if (!oauthEnabled) {
@@ -578,13 +729,31 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           sendJson(res, 503, { error: 'Internal bridge is not configured' }, isHead);
           return;
         }
+        const failPeek = limiter.peek(`internal_fail:${clientIp}`, rlCfg.internalFailedPerIp);
+        if (!failPeek.allowed) {
+          sendRateLimited(res, failPeek, isHead);
+          return;
+        }
         if (!verifyBridgeAuth(req, config.bridgeSecret)) {
+          const failRec = limiter.recordFailure(`internal_fail:${clientIp}`, rlCfg.internalFailedPerIp);
+          if (!failRec.allowed) {
+            sendRateLimited(res, failRec, isHead);
+            return;
+          }
+          applyRateLimitHeaders(res, failRec);
           sendJson(res, 403, { error: 'Invalid bridge credentials' }, isHead);
+          return;
+        }
+        const rl = limiter.consume(`internal_ok:${clientIp}`, rlCfg.internalValidPerIp);
+        applyRateLimitHeaders(res, rl);
+        if (!rl.allowed) {
+          sendRateLimited(res, rl, isHead);
           return;
         }
 
         if (url.pathname.startsWith('/api/internal/user/') && (method === 'GET' || isHead)) {
-          const discordId = decodeURIComponent(url.pathname.slice('/api/internal/user/'.length)).trim();
+          const decodedUserId = safeDecodeURIComponent(url.pathname.slice('/api/internal/user/'.length));
+          const discordId = decodedUserId ? decodedUserId.trim() : '';
           if (!discordId || discordId.includes('/')) {
             sendJson(res, 400, { error: 'Invalid user ID' }, isHead);
             return;
@@ -912,17 +1081,23 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
       // ---- Public & Bearer-Token Discord Bot / User API (/api/v1/*) ----
       if (url.pathname.startsWith('/api/v1/')) {
-        res.setHeader('Access-Control-Allow-Origin', '*');
-        res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Discord-User-Id');
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-        if (method === 'OPTIONS') {
-          res.writeHead(204);
-          res.end();
-          return;
-        }
-
-        // Public v1 rates endpoint (no Bearer token required)
-        if (url.pathname === '/api/v1/rates' && (method === 'GET' || isHead)) {
+        // Public v1 rates endpoint (no Bearer token required; wildcard CORS allowed here only)
+        if (url.pathname === '/api/v1/rates') {
+          setPublicCorsHeaders(res);
+          if (method === 'OPTIONS') {
+            res.writeHead(204);
+            res.end();
+            return;
+          }
+          if (method === 'GET' || isHead) {
+            if (!trustedLoopback) {
+              const rl = limiter.consume(`public:${clientIp}`, rlCfg.publicPerIp);
+              applyRateLimitHeaders(res, rl);
+              if (!rl.allowed) {
+                sendRateLimited(res, rl, isHead);
+                return;
+              }
+            }
           const now = new Date();
           const vaultState = getNonBlockingVaultState(now);
           const fedDecision = db.ensureFedDecisionForDate({
@@ -987,15 +1162,69 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             isHead,
           );
           return;
+          }
+        }
+
+        if (method === 'OPTIONS') {
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+
+        // Pre-check failed-auth lockout before verifying Bearer token upstream.
+        if (!trustedLoopback) {
+          const failPeek = limiter.peek(`v1_fail:${clientIp}`, rlCfg.failedAuthPerIp);
+          if (!failPeek.allowed) {
+            sendRateLimited(res, failPeek, isHead);
+            return;
+          }
         }
 
         // All other /api/v1/* endpoints strictly authenticate via personal Clod Bearer token.
         const authRes = await bearerVerifier.authenticate(req);
         if (!authRes.ok) {
+          if (!trustedLoopback && (authRes.status === 401 || authRes.status === 403)) {
+            const failRec = limiter.recordFailure(`v1_fail:${clientIp}`, rlCfg.failedAuthPerIp);
+            if (!failRec.allowed) {
+              sendRateLimited(res, failRec, isHead);
+              return;
+            }
+            applyRateLimitHeaders(res, failRec);
+          }
           sendJson(res, authRes.status, { error: authRes.error }, isHead);
           return;
         }
         const apiUser = authRes.user;
+        if (!trustedLoopback) {
+          const decisions: RateLimitDecision[] = [];
+          if (method === 'GET' || isHead) {
+            if (url.pathname === '/api/v1/goonworth') {
+              decisions.push(limiter.consume(`heavy:v1:${apiUser.discordId}`, rlCfg.heavyRead));
+            } else {
+              decisions.push(limiter.consume(`v1_read:${apiUser.discordId}`, rlCfg.authReadPerUser));
+            }
+          } else if (method === 'POST' || method === 'DELETE') {
+            decisions.push(
+              limiter.consume(`v1_write:${apiUser.discordId}:${clientIp}`, rlCfg.writePerUserIp),
+            );
+            if (isV1MoneyMoving(url.pathname, method)) {
+              decisions.push(
+                limiter.consume(
+                  `money_burst:${apiUser.discordId}:${clientIp}`,
+                  rlCfg.moneyBurstPerUserIp,
+                ),
+              );
+            }
+          }
+          if (decisions.length > 0) {
+            const tightest = pickTightestDecision(decisions);
+            applyRateLimitHeaders(res, tightest);
+            if (!tightest.allowed) {
+              sendRateLimited(res, tightest, isHead);
+              return;
+            }
+          }
+        }
         const apiSession: AuthSession = {
           discordId: apiUser.discordId,
           username: apiUser.username,
@@ -1009,7 +1238,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           try {
             body = await readJsonBody(req);
           } catch (err) {
-            sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid JSON body' });
+            const status = err instanceof BodyParseError ? err.status : 400;
+            sendJson(res, status, { error: err instanceof Error ? err.message : 'Invalid JSON body' });
             return;
           }
           const addr = server.address();
@@ -1027,11 +1257,15 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             path: string;
             body?: Record<string, unknown>;
           }): Promise<{ status: number; data: Record<string, unknown> }> => {
+            if (!v1Req.path.startsWith('/api/v1/') || v1Req.path.includes('..')) {
+              throw new Error('Invalid internal v1 path');
+            }
             const subRes = await fetch(`http://${loopbackHost}:${addr.port}${v1Req.path}`, {
               method: v1Req.method,
               headers: {
                 Authorization: `Bearer ${apiUser.clodToken}`,
                 'X-Discord-User-Id': apiUser.discordId,
+                'X-Internal-Loopback': loopbackNonce,
                 ...(v1Req.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
               },
               body: v1Req.body !== undefined ? JSON.stringify(v1Req.body) : undefined,
@@ -1358,7 +1592,12 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         }
 
         if (method === 'DELETE' && url.pathname.startsWith('/api/v1/queue/')) {
-          const actionId = decodeURIComponent(url.pathname.slice('/api/v1/queue/'.length)).trim();
+          const decodedActionId = safeDecodeURIComponent(url.pathname.slice('/api/v1/queue/'.length));
+          const actionId = decodedActionId ? decodedActionId.trim() : '';
+          if (!actionId) {
+            sendJson(res, 400, { error: 'Invalid action ID' });
+            return;
+          }
           const cancelled = db.cancelQueuedAction(actionId, apiUser.discordId, apiUser.isAdmin);
           if (!cancelled.ok) {
             sendJson(res, cancelled.status, { error: cancelled.error });
@@ -2308,6 +2547,41 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
       const session = readSessionFromRequest(req, authCrypto, config.discord.adminIds);
       const canSeeAdmin = Boolean(session?.isAdmin || !oauthEnabled);
 
+      if (url.pathname === '/api/guide' && method === 'OPTIONS') {
+        setPublicCorsHeaders(res);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if (url.pathname.startsWith('/api/') && (method === 'GET' || isHead)) {
+        if (url.pathname === '/api/guide') {
+          setPublicCorsHeaders(res);
+        }
+        let rl: RateLimitDecision;
+        if (
+          url.pathname === '/api/guide' ||
+          url.pathname === '/api/fed' ||
+          url.pathname === '/api/research'
+        ) {
+          rl = limiter.consume(`public:${clientIp}`, rlCfg.publicPerIp);
+        } else if (url.pathname === '/api/reserve' && !session) {
+          rl = limiter.consume(`public:${clientIp}`, rlCfg.publicPerIp);
+        } else if (url.pathname === '/api/overview' || url.pathname === '/api/goonworth') {
+          rl = limiter.consume(`heavy:${session ? session.discordId : clientIp}`, rlCfg.heavyRead);
+        } else {
+          rl = limiter.consume(
+            `api_read:${session ? session.discordId : clientIp}`,
+            rlCfg.authReadPerUser,
+          );
+        }
+        applyRateLimitHeaders(res, rl);
+        if (!rl.allowed) {
+          sendRateLimited(res, rl, isHead);
+          return;
+        }
+      }
+
       // ---- Read-Only / Scoped GET APIs (100% Non-Blocking!) ----
       if (url.pathname === '/api/admin/reserve/offering' && method === 'POST') {
         if (oauthEnabled && !session) {
@@ -2321,6 +2595,19 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         const originCheck = verifySameOriginBrowserRequest(req, expectedOrigin);
         if (!originCheck.ok) {
           sendJson(res, 403, { error: originCheck.error });
+          return;
+        }
+        if (req.headers['x-requested-with'] !== 'goonbank') {
+          sendJson(res, 403, { error: 'Missing required CSRF header' });
+          return;
+        }
+        const rl = limiter.consume(
+          `api_write:${session ? session.discordId : 'anon'}:${clientIp}`,
+          rlCfg.writePerUserIp,
+        );
+        applyRateLimitHeaders(res, rl);
+        if (!rl.allowed) {
+          sendRateLimited(res, rl, isHead);
           return;
         }
         const body = await readJsonBody(req);
@@ -2947,7 +3234,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           return;
         }
         const rawQuery = url.pathname.slice('/api/accounts/'.length);
-        const query = decodeURIComponent(rawQuery).trim();
+        const decodedQuery = safeDecodeURIComponent(rawQuery);
+        const query = decodedQuery ? decodedQuery.trim() : '';
         if (!query || query.includes('/')) {
           sendJson(res, 400, { error: 'Invalid account identifier' }, isHead);
           return;
@@ -3084,9 +3372,43 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           return;
         }
 
+        {
+          const decisions: RateLimitDecision[] = [
+            limiter.consume(`api_write:${session.discordId}:${clientIp}`, rlCfg.writePerUserIp),
+          ];
+          if (method === 'POST' && url.pathname === '/api/me/clod-token/reveal') {
+            decisions.push(
+              limiter.consume(
+                `token_reveal:${session.discordId}:${clientIp}`,
+                rlCfg.tokenRevealPerUserIp,
+              ),
+            );
+          } else if (isApiMoneyMoving(url.pathname, method)) {
+            decisions.push(
+              limiter.consume(
+                `money_burst:${session.discordId}:${clientIp}`,
+                rlCfg.moneyBurstPerUserIp,
+              ),
+            );
+          }
+          const tightest = pickTightestDecision(decisions);
+          applyRateLimitHeaders(res, tightest);
+          if (!tightest.allowed) {
+            sendRateLimited(res, tightest, isHead);
+            return;
+          }
+        }
+
         // Cancel a queued outbox action before Clod executes it
         if (method === 'DELETE' && url.pathname.startsWith('/api/actions/queue/')) {
-          const actionId = decodeURIComponent(url.pathname.slice('/api/actions/queue/'.length)).trim();
+          const decodedActionId = safeDecodeURIComponent(
+            url.pathname.slice('/api/actions/queue/'.length),
+          );
+          const actionId = decodedActionId ? decodedActionId.trim() : '';
+          if (!actionId) {
+            sendJson(res, 400, { error: 'Invalid action ID' });
+            return;
+          }
           const cancelled = db.cancelQueuedAction(actionId, session.discordId, session.isAdmin);
           if (!cancelled.ok) {
             sendJson(res, cancelled.status, { error: cancelled.error });
@@ -4020,6 +4342,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-cache',
+          'Content-Security-Policy': cspHeader,
         });
         res.end(isHead ? undefined : dashboardHtml);
         return;
@@ -4027,12 +4350,20 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
       sendJson(res, 404, { error: 'Not found' }, isHead);
     } catch (error) {
+      if (error instanceof BodyParseError) {
+        sendJson(res, error.status, { error: error.message }, isHead);
+        return;
+      }
       logger.error(
         `[web] Request error on ${url.pathname}: ${error instanceof Error ? error.message : String(error)}`,
       );
       sendJson(res, 500, { error: 'Internal server error' }, isHead);
     }
   });
+
+  server.headersTimeout = 10_000;
+  server.requestTimeout = 30_000;
+  server.keepAliveTimeout = 5_000;
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);
@@ -4045,6 +4376,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         server,
         stop: () =>
           new Promise<void>((res, rej) => {
+            limiter.stop();
             server.close((err) => (err ? rej(err) : res()));
           }),
       });

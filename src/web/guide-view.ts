@@ -48,7 +48,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
           <div class="doc-details hidden">
             <div class="doc-details-head">Full Rules &amp; Edge Cases</div>
             <ul>
-              <li><strong>Clod Connect Scope:</strong> Obtained via one-click Clod Connect (encrypted with AES-256-GCM) and used only for actions you explicitly initiate: Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Pool Staking, and ownership verification (<span class="mono">GET /api/ledger/accounts</span>). Programmatic REST API calls use <span class="mono">Authorization: Bearer &lt;clod_api_key&gt;</span>.</li>
+              <li><strong>Clod Connect Scope:</strong> Obtained via one-click Clod Connect and used only for actions you explicitly initiate: Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Pool Staking, and account verification. Programmatic REST API calls use <span class="mono">Authorization: Bearer &lt;clod_api_key&gt;</span>.</li>
               <li><strong>GoonPay™ Routing &amp; Fee:</strong> Send from Clod Wallet or unlocked GoonBank Deposits, and deliver to Clod Wallet or existing GoonBank Deposits (flat <span class="mono">100,000 CC</span> fee retained in GoonBank&rsquo;s Reserve Pool; <strong>waived to ¢0</strong> on GoonBank-to-GoonBank transfers and on wallet-to-deposit transfers when you hold &gt;10,000,000 CC in GoonBank deposits; <strong>always charged</strong> on deliveries to a Clod wallet regardless of deposits).</li>
               <li><strong>GoonWorth™ Formula:</strong> <span class="mono">Clod Wallet + GoonBank Deposits + Bonds (MTM) + Reserve Pool Shares + ClodStreet (excl. XC margin) − Active Loans</span>.</li>
               <li><strong>No Clod Connect Required:</strong> Withdrawals, borrowing, bond buys/redemptions, GoonWorth™, deposit-funded GoonPay™ transfers, and deposit loan repayments work without connecting Clod.</li>
@@ -89,16 +89,16 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
               <h4>100% Liquidity &amp; Reserve Pool Shares</h4>
               <ul>
                 <li><strong>100% Liquid Backing:</strong> Deposits and active bonds are never lent out, so unlocked withdrawals settle directly on-ledger without vault-short queues (72h max SLA).</li>
-                <li><strong>Managed Share Supply:</strong> Reserve Pool mints shares at live NAV while equity is below target (<span class="mono">max(¢60M, 25% liabilities, 8% macro supply) + extra capacity</span>). When full, direct wallet transfers overflow safely into deposits.</li>
+                <li><strong>Managed Share Supply:</strong> Reserve Pool mints shares at live NAV while the offering is open. When full, direct wallet transfers overflow safely into deposits.</li>
               </ul>
             </div>
           </div>
           <div class="doc-details hidden">
             <div class="doc-details-head">Full Rules &amp; Edge Cases</div>
             <ul>
-              <li><strong>Reserve Equity &amp; Solvency Floor:</strong> <span class="mono">reserveEquity = max(0, vaultBalance + performingLoansPrincipal + clodStreetBacking − totalDeposits − activeBondsBookValue)</span>. Redemptions stay open while equity exceeds <span class="mono">max(¢30M, 5% committed liabilities)</span> with full cash backing of deposits and active bond face value (72h lockup, 0.50% exit fee retained in pool).</li>
+              <li><strong>Reserve Pool Value &amp; Redemptions:</strong> Share value reflects pool assets net of depositor and bond obligations. Redemptions stay open while pool solvency requirements and full cash backing of deposits and active bonds are met (72h lockup per lot, 0.50% exit fee retained in pool).</li>
               <li><strong>LIFO Order &amp; Locks:</strong> Withdrawals deduct newest lots first (<span class="mono">LIFO</span>). Funds locked as loan collateral, active bonds, ClodStreet cross-collateral, or frozen by a defaulted loan cannot be withdrawn.</li>
-              <li><strong>Wealth Tax Formula:</strong> Clod&rsquo;s daily wealth tax is <strong>2%</strong> on personal wallets (&gt;¢1M) vs. <strong>1%</strong> on GoonBank. <span class="mono">combined = wallet@user + deposits + activeBondBookValue + reserveShareNav</span>. Tax above ¢1M is deducted <strong>deposits-first</strong>, then proportionally across active bonds (reducing <span class="mono">principal</span> &amp; <span class="mono">face_value</span>, tracked in <span class="mono">wealthTaxDeducted</span>).</li>
+              <li><strong>Wealth Tax Rules:</strong> Clod&rsquo;s daily wealth tax is <strong>2%</strong> on personal wallets (&gt;¢1M) vs. <strong>1%</strong> on GoonBank. Your combined balance includes personal wallet, deposits, active bonds, and Reserve Pool shares. Tax above ¢1M is deducted <strong>deposits-first</strong>, then proportionally across active bonds.</li>
               <li><strong>Outage Queue &amp; Reserve Pool Memo:</strong> Auto-queuing applies strictly to transient Clod API network outages. Sending with memo <span class="mono">RESERVE_STAKE</span> stakes into the <strong>Reserve Pool</strong> when the offering is open (overflows safely to deposits when full) — never start regular deposit memos with <span class="mono">RESERVE_STAKE</span> or <span class="mono">SEED</span>.</li>
             </ul>
           </div>
@@ -260,7 +260,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
             <ul>
               <li><strong>Issuance, Buy Spreads &amp; Daily Quotas:</strong> Min <span class="mono">10 CC</span>; curve capped at <span class="mono">1.40%/day</span> (floor <span class="mono">0.10%/day</span>). Buy spreads (<strong>0.25%</strong> 1d · <strong>0.35%</strong> 3d · <strong>0.50%</strong> 7d · <strong>1.00%</strong> 30d) flow into Reserve Pool equity. Daily new committed yield is capped at <strong>15%</strong> of liquid free reserves (paused below 115% reserve ratio). Fed policy uses 3–5d smoothed flows, borrowing/margin heat, and activity momentum with a <strong>±0.25%/day</strong> max step.</li>
               <li><strong>Early Exit (MTM) &amp; Sell Spreads:</strong> <span class="mono">PV = Face ÷ (1 + r_mkt)^daysLeft</span> minus term spread (<strong>0.50%</strong> 1d/3d · <strong>1.00%</strong> 7d · <strong>1.50%</strong> 30d). Early exits within the first 24h cap MTM upside at principal. Falling Fed rates create gains after 24h; rising rates can return less than principal.</li>
-              <li><strong>Bond 1% Wealth Tax &amp; Garnishment:</strong> Above the user&rsquo;s ¢1M combined threshold (<span class="mono">personal + deposits + activeBondBookValue + reserveShareNav</span>), daily 1% wealth tax deducts deposits-first, then proportionally across active bonds (reducing <span class="mono">principal</span> and <span class="mono">face_value</span>, tracked in <span class="mono">wealthTaxDeducted</span>). Defaulted loans are garnished first before sending bond proceeds to <span class="mono">wallet@&lt;user&gt;</span>.</li>
+              <li><strong>Bond 1% Wealth Tax &amp; Garnishment:</strong> Above the user&rsquo;s ¢1M combined threshold (personal wallet, deposits, active bonds, and Reserve Pool shares), daily 1% wealth tax deducts deposits-first, then proportionally across active bonds. Defaulted loans are garnished first before sending bond proceeds to <span class="mono">wallet@&lt;user&gt;</span>.</li>
             </ul>
           </div>
         </section>
@@ -276,7 +276,7 @@ export const GUIDE_PAGE_HTML = `    <!-- PAGE 5: GUIDE (DOCUMENTATION ONLY) -->
               <h4>ClodStreet Margin, Revenue Split &amp; Backing</h4>
               <ul>
                 <li><strong>Opt-In Cross-Collateral (60%–85% regime LTV):</strong> Off by default (85% Dovish / 80% Neutral / 65% Hawkish / 60% Crunch). Because deposits earn 0% yield, pledged funds incur <strong>no forfeited-yield penalty</strong>.</li>
-                <li><strong>75%/25% Revenue Split &amp; Auto-Backing:</strong> <strong>75%</strong> of all ClodStreet fee revenue (commissions, margin interest, and 1.00% liquidation fees) flows to GoonBank&rsquo;s Reserve Pool (<span class="mono">CS_REV_SHARE</span>); 25% stays in ClodStreet. GoonBank automatically backs ClodStreet&rsquo;s vault inside a scaled target band (NAV-neutral <span class="mono">clodStreetBacking</span>).</li>
+                <li><strong>75%/25% Revenue Split &amp; Backing:</strong> <strong>75%</strong> of all ClodStreet fee revenue (commissions, margin interest, and 1.00% liquidation fees) flows to GoonBank&rsquo;s Reserve Pool; 25% stays in ClodStreet. GoonBank dynamically backs ClodStreet&rsquo;s vault to maintain trading capacity and direct withdrawal liquidity.</li>
                 <li><strong>Margin &amp; Fees:</strong> Floating daily (<span class="mono">Fed + 1.00% / 0.60% / 0.25%</span> for Standard 2× / Prime 3× / Apex 5×), <span class="mono">0.50%</span> commission per side, 0% trade tax.</li>
               </ul>
             </div>

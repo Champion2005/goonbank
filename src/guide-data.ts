@@ -134,7 +134,7 @@ export function buildGoonBankGuidePayload(params: {
       ],
       rules: [
         'Sign in with Discord (Doom Core server membership required) to manage Wallet, GoonWorth™, GoonPay™, Loans, Bonds, Cross-Collateral, Reserve Pool, and Activity in My Account.',
-        'Connecting your Clod account in My Account -> Wallet is optional and strictly scoped to user-initiated Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Pool Staking, /goonbank Discord commands, and ownership verification (GET /api/ledger/accounts).',
+        'Connecting your Clod account in My Account -> Wallet is optional and strictly scoped to user-initiated Deposits, GoonPay™ Transfers, Wallet Loan Repayments, Reserve Pool Staking, /goonbank Discord commands, and account verification.',
         'GoonPay™ lets users send ClodCoins from wallet@<you> or unlocked GoonBank deposits to another user’s Clod wallet or existing GoonBank deposits with favourites and one-click send (flat 100,000 CC fee retained in GoonBank’s Reserve Pool; waived to 0 on GoonBank-to-GoonBank transfers and on wallet-to-deposit transfers when you hold >10,000,000 CC in GoonBank deposits; always charged on deliveries to a Clod wallet regardless of deposits).',
         'GoonWorth™ tracks your live net worth across Clod Wallet, GoonBank Deposits, GoonBank Bonds (MTM), and ClodStreet equity (excluding cross-collateral to avoid double-counting) minus active GoonBank Loans.',
       ],
@@ -153,20 +153,20 @@ export function buildGoonBankGuidePayload(params: {
         { label: 'Deposit Yield', value: '0.00% / day (100% of bank revenue + 75% ClodStreet fees -> Reserve Pool)' },
         { label: 'Liquidity Backing', value: '100% of deposits & active bonds held liquid in vault' },
         { label: 'Wealth Tax Pass-Through', value: '1% in GoonBank vs. 2% in personal wallets above ¢1,000,000 combined (deposits-first, then active bonds)' },
-        { label: 'Reserve Share Offering', value: 'Capped at targetReserveEquity = max(¢60M, 25% liabilities, 8% macro supply) + extra capacity' },
-        { label: 'Redemption Solvency Floor', value: 'max(¢30M, 5% committed liabilities) + full cash backing of deposits & active bonds face value' },
+        { label: 'Reserve Share Offering', value: 'Managed share supply capped by target pool equity (overflows safely to deposits when full)' },
+        { label: 'Redemption Solvency', value: 'Open while pool solvency requirements and full cash backing of deposits & active bonds are met' },
       ],
       rules: [
         `Deposit via My Account -> Wallet or direct Clod transfer to ${vaultDisplay}. Deposits earn 0.00%/d with no depositor revenue share, keeping the 1% vs. 2% wealth tax advantage, instant liquidity, free bank-to-bank GoonPay™, loans, bonds, and XC (zero forfeited-yield penalty).`,
         '100% of user deposits and active bond obligations stay backed by liquid vault coins (loans only draw from free vault reserves above liabilities), so unlocked withdrawals settle directly on-ledger without vault-short queues (72h max SLA).',
-        'Clod’s daily wealth tax is 2% on personal wallets above ¢1,000,000, compared to only 1% on GoonBank. Combined balance = personal wallet + deposits + activeBondBookValue + reserveShareNav. Tax above ¢1M deducts deposits-first, then proportionally across active bonds (reducing principal & face_value, tracked in wealthTaxDeducted).',
-        'Managed Reserve Pool equity = max(0, vaultBalance + performingLoansPrincipal + clodStreetBacking - totalDeposits - activeBondsBookValue). Staking mints shares at live NAV while availableOfferingCapacity >= ¢10; when full, direct wallet transfers overflow safely into deposits.',
+        'Clod’s daily wealth tax is 2% on personal wallets above ¢1,000,000, compared to only 1% on GoonBank. Your combined balance includes personal wallet, deposits, active bonds, and Reserve Pool shares. Tax above ¢1M deducts deposits-first, then proportionally across active bonds.',
+        'Reserve Pool share value reflects pool assets net of depositor and active bond obligations. Staking mints shares at live NAV while the offering is open; when full, direct wallet transfers overflow safely into deposits.',
       ],
       edgeCases: [
         `Withdrawal lot order is ${config.withdrawalOrder} (newest lots deducted first).`,
         'Deposits cannot be withdrawn while locked as loan collateral, active GoonBank Bonds, ClodStreet cross-collateral, or frozen by a defaulted loan.',
         'Outage auto-queue applies strictly to transient Clod API network outages (never vault liquidity shortfalls), retrying queued UI actions automatically when Clod recovers.',
-        'Reserve Pool Staking (My Account -> Reserve Pool, memo RESERVE_STAKE) has a 72h lockup per lot and a 0.50% redemption fee retained in the pool. Redemptions require equity above max(¢30M, 5% committed liabilities) plus full liquid cash coverage of deposits and active bond face value. Historical seeds are grandfathered and unlocked.',
+        'Reserve Pool Staking (My Account -> Reserve Pool, memo RESERVE_STAKE) has a 72h lockup per lot and a 0.50% redemption fee retained in the pool. Redemptions stay open while pool solvency requirements and full liquid cash coverage of deposits and active bond face value are met. Historical seeds are grandfathered and unlocked.',
       ],
     },
     {
@@ -261,18 +261,18 @@ export function buildGoonBankGuidePayload(params: {
         'Bond issuance requires free vault liquidity to cover the incremental promised yield (Face Value - Principal) so maturity obligations stay 100% backed.',
         'Bond spreads & daily quotas: buy spreads (0.25% 1d, 0.35% 3d, 0.50% 7d, 1.00% 30d) and early-exit spreads (0.50% 1d/3d, 1.00% 7d, 1.50% 30d) flow into Reserve Pool equity. Daily new committed yield is capped at 15% of liquid free reserves (paused below 115% reserve ratio). Early exits within the first 24h cap MTM upside at principal.',
         'Default garnishment: if you have a defaulted loan when a bond matures or is redeemed early, proceeds garnish the defaulted loan first and any remainder sends directly to wallet@<user>.',
-        'Bond wealth tax pass-through: combined = personal + deposits + activeBondBookValue + reserveShareNav. After exhausting deposits, remaining 1% daily tax deducts proportionally across active bonds (reducing principal & face_value, tracked in wealthTaxDeducted).',
+        'Bond wealth tax pass-through: combined balance includes personal wallet, deposits, active bonds, and Reserve Pool shares. After exhausting deposits, remaining 1% daily tax deducts proportionally across active bonds.',
       ],
     },
     {
       id: 'integrations',
-      title: 'ClodStreet Cross-Collateral, Treasury Backing & APIs',
+      title: 'ClodStreet Cross-Collateral & APIs',
       summary:
-        'Opt-in Cross-Collateral (60%–85% regime LTV, zero forfeited-yield penalty), 75%/25% ClodStreet revenue split, auto-treasury backing (NAV-neutral clodStreetBacking), and public read-only JSON APIs.',
+        'Opt-in Cross-Collateral (60%–85% regime LTV, zero forfeited-yield penalty), 75%/25% ClodStreet revenue split, dynamic vault backing, and public read-only JSON APIs.',
       facts: [
         { label: 'Cross-Collateral LTV', value: '60%–85% Fed regime LTV (opt-in only; no forfeited yield)' },
         { label: 'ClodStreet Revenue Split', value: '75% of all commissions, margin interest & 1.00% liquidation fees -> Reserve Pool; 25% retained' },
-        { label: 'Auto-Treasury Backing', value: '¢15M floor / ¢30M target / ¢50M ceiling (scaled with exposure & liabilities); NAV-neutral' },
+        { label: 'Vault Backing', value: 'Dynamically backed by GoonBank Reserve Pool' },
         { label: 'ClodStreet Margin Rates', value: 'Standard Fed+1.00% (2x) · Prime Fed+0.60% (3x) · Apex Fed+0.25% (5x)' },
         { label: 'ClodStreet Commission', value: '0.50% per buy & sell (1.00% round-trip), 0% trade tax' },
         { label: 'Public Read-Only APIs', value: 'GET /api/guide · /api/v1/rates · /api/fed · /api/research' },
@@ -280,8 +280,8 @@ export function buildGoonBankGuidePayload(params: {
       ],
       rules: [
         'Cross-Collateral is opt-in only (off by default) under My Account -> Cross-Collateral. Max LTV for new opens follows the Fed regime: 85% Dovish, 80% Neutral, 65% Hawkish, 60% Liquidity Crunch. Because deposits earn 0% yield, pledged funds forfeit no interest.',
-        '75% of ALL ClodStreet fee revenue (every commission, all margin interest, and all 1.00% liquidation fees) flows via CS_REV_SHARE to GoonBank Reserve Pool (clodstreet_revenue_share); 25% stays in ClodStreet.',
-        'GoonBank automatically backs ClodStreet’s vault via a target band (¢15M floor / ¢30M target / ¢50M ceiling scaled with 1.2x/1.5x/2.5x gross exposure & 0.5x/0.75x/1.25x liabilities; GB_TREASURY_TOPUP / CS_TREASURY_SWEEP with 1.05x GB coverage guardrail, 40% Reserve Equity cap, and ¢25M ClodStreet safety floor).',
+        '75% of ALL ClodStreet fee revenue (every commission, all margin interest, and all 1.00% liquidation fees) flows to GoonBank’s Reserve Pool; 25% stays in ClodStreet.',
+        'GoonBank dynamically backs ClodStreet’s vault to maintain trading capacity and direct withdrawal liquidity while keeping Reserve Pool NAV protected.',
         `Full programmatic Bearer API key (Authorization: Bearer <clod_api_key>) and Discord /apps webhook (POST /api/v1/discord) documentation is at ${baseUrl}/api-docs (separate from ClodStreet API docs).`,
       ],
       edgeCases: [
