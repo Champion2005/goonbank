@@ -16,7 +16,7 @@ import {
 import { computeGoonWorth, computeGoonWorthLeaderboard } from '../src/goonworth.js';
 import { classifyEconomyWallet, computeEconomyTelemetry, computeMacroSnapshot } from '../src/macro.js';
 import { computeBondCurveRates, computeFedDecision, computeSavingsReserveMultiplier, getXcLtvPctForStance } from '../src/fed.js';
-import { computeReservePoolSnapshot } from '../src/reserve.js';
+import { computeMaxRedeemableSharesUnits, computeReservePoolSnapshot } from '../src/reserve.js';
 import {
   evaluateBondMarkToMarket,
   getBondBuySpreadBps,
@@ -5344,6 +5344,65 @@ describe('Reserve Redesign, 0% Yield, Bond Wealth Tax & ClodStreet Auto-Treasury
       assert.equal(afterOverride.offeringOpen, true);
       assert.equal(afterOverride.extraOfferingCapacity, 5_000_000);
       assert.equal(afterOverride.availableOfferingCapacity, 6_500_000); // 65M target - (61M - 2.5M) = 6.5M
+    } finally {
+      db.close();
+    }
+  });
+
+  it('computes consistent redeemableShares matching previewReserveRedemption when pool cap or pause applies', () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const t0 = new Date('2026-12-20T12:00:00.000Z');
+      // 40M seed -> equity = 40M, floor = 30M -> maxRedeemablePayout = 10M (when deps = 0 or covered)
+      // Use deps = 10M, vault = 50M -> equity = 40M, cashHeadroom = 40M, equityHeadroom = 10M -> maxRedeemablePayout = 10M!
+      db.insertTreasurySeedIfNew({ clodOwner: 'alice', clodEntryId: 'seed-red-cap', amount: 40_000_000, memo: 'SEED', createdAt: t0 });
+      db.insertDepositIfNew({ clodOwner: 'bob', clodEntryId: 'dep-red-cap', amount: 10_000_000, createdAt: t0 });
+      db.ensureReserveSharesBootstrapped(50_000_000, t0);
+
+      const tUnlocked = new Date(t0.getTime() + 73 * 60 * 60 * 1000);
+      const stateCapped = db.getReservePoolState(50_000_000, tUnlocked, 'alice');
+      assert.equal(stateCapped.pool.redemptionsOpen, true);
+      assert.equal(stateCapped.pool.maxRedeemablePayout, 10_000_000);
+      assert.ok(stateCapped.pool.maxRedeemableShares > 0);
+      assert.ok(stateCapped.user);
+      assert.equal(stateCapped.user.unlockedShares, 400_000);
+      assert.ok(stateCapped.user.redeemableShares < stateCapped.user.unlockedShares);
+      assert.equal(stateCapped.user.redeemableCappedByPool, true);
+      assert.ok(stateCapped.user.redeemableNetPayout <= stateCapped.pool.maxRedeemablePayout);
+
+      // Exact boundary: redeemableShares succeeds; +0.01 fails!
+      const okPreview = db.previewReserveRedemption({
+        clodOwner: 'alice',
+        shares: stateCapped.user.redeemableShares,
+        liveVaultBalance: 50_000_000,
+        now: tUnlocked,
+      });
+      assert.equal(okPreview.ok, true);
+      const overPreview = db.previewReserveRedemption({
+        clodOwner: 'alice',
+        shares: Math.round((stateCapped.user.redeemableShares + 0.01) * 100) / 100,
+        liveVaultBalance: 50_000_000,
+        now: tUnlocked,
+      });
+      assert.equal(overPreview.ok, false);
+      assert.ok(overPreview.error.includes('solvency cap'));
+
+      // When redemptions are paused (equity <= 30M floor), redeemableShares is 0
+      const statePaused = db.getReservePoolState(40_000_000, tUnlocked, 'alice');
+      assert.equal(statePaused.pool.redemptionsOpen, false);
+      assert.ok(statePaused.user);
+      assert.equal(statePaused.user.redeemableShares, 0);
+      assert.equal(statePaused.user.redeemableNetPayout, 0);
+      assert.equal(statePaused.user.redeemableCappedByPool, false);
+
+      // Direct helper sanity check
+      const helperZero = computeMaxRedeemableSharesUnits({
+        maxRedeemablePayout: 10_000_000,
+        sharePrice: 100,
+        maxSharesUnits: 40_000_000,
+        redemptionsOpen: false,
+      });
+      assert.deepEqual(helperZero, { sharesUnits: 0, shares: 0, netPayout: 0 });
     } finally {
       db.close();
     }

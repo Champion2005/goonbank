@@ -56,6 +56,7 @@ import {
   RESERVE_MIN_STAKE,
   RESERVE_REDEMPTION_FEE_BPS,
   RESERVE_SHARE_SPLIT_RATIO,
+  computeMaxRedeemableSharesUnits,
   sharesUnitsForTargetNetPayout,
   type BankRevenueSource,
   type ReservePoolSnapshot,
@@ -8002,6 +8003,9 @@ export class GoonBankDB {
       totalShares: number;
       unlockedShares: number;
       lockedShares: number;
+      redeemableShares: number;
+      redeemableNetPayout: number;
+      redeemableCappedByPool: boolean;
       currentValue: number;
       costBasis: number;
       unrealizedPnl: number;
@@ -8088,10 +8092,22 @@ export class GoonBankDB {
         created_at: string;
       }>;
 
+      const userRedeemable = computeMaxRedeemableSharesUnits({
+        maxRedeemablePayout: pool.maxRedeemablePayout,
+        sharePrice: pool.sharePrice,
+        feeBps: pool.redemptionFeeBps,
+        maxSharesUnits: unlockedSharesUnits,
+        redemptionsOpen: pool.redemptionsOpen,
+      });
+
       user = {
         totalShares,
         unlockedShares: fromUnits(unlockedSharesUnits),
         lockedShares: fromUnits(Math.max(0, totalSharesUnits - unlockedSharesUnits)),
+        redeemableShares: userRedeemable.shares,
+        redeemableNetPayout: userRedeemable.netPayout,
+        redeemableCappedByPool:
+          pool.redemptionsOpen && unlockedSharesUnits > 0 && userRedeemable.sharesUnits < unlockedSharesUnits,
         currentValue,
         costBasis,
         unrealizedPnl: Math.round((currentValue - costBasis) * 100) / 100,

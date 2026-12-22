@@ -842,12 +842,29 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       const redeemPreview = document.getElementById('resRedeemPreview');
       if (redeemPreview) {
         const shares = parseNumInput(redeemEl ? redeemEl.value : '');
+        const u = state.reserve?.user || null;
+        const p = state.reserve?.pool || null;
+        const unlockedShares = Number(u?.unlockedShares || 0);
+        const redeemableShares = typeof u?.redeemableShares === 'number'
+          ? u.redeemableShares
+          : (p?.redemptionsOpen ? unlockedShares : 0);
         if (Number.isFinite(shares) && shares > 0) {
-          const gross = shares * safePrice;
-          const fee = Math.round(gross * 0.005 * 100) / 100;
-          const net = Math.max(0, Math.round((gross - fee) * 100) / 100);
-          redeemPreview.textContent = 'Est. ' + fmtNumFixed(net, 2) + ' CC net payout · ' + fmtNumFixed(fee, 2) + ' CC fee';
-          redeemPreview.className = 'res-preview-line';
+          if (p && !p.redemptionsOpen) {
+            redeemPreview.textContent = p.redemptionGateReason || 'Redemptions are currently paused at the solvency floor';
+            redeemPreview.className = 'res-preview-line neg';
+          } else if (u && shares > unlockedShares + 1e-6) {
+            redeemPreview.textContent = 'Exceeds unlocked shares · max ' + fmtNum(unlockedShares) + ' unlocked';
+            redeemPreview.className = 'res-preview-line neg';
+          } else if (u && shares > redeemableShares + 1e-6) {
+            redeemPreview.textContent = 'Exceeds current pool cap · max ' + fmtNum(redeemableShares) + ' shares · ' + fmtNum(p?.maxRedeemablePayout || 0) + ' CC';
+            redeemPreview.className = 'res-preview-line neg';
+          } else {
+            const gross = shares * safePrice;
+            const fee = Math.round(gross * 0.005 * 100) / 100;
+            const net = Math.max(0, Math.round((gross - fee) * 100) / 100);
+            redeemPreview.textContent = 'Est. ' + fmtNumFixed(net, 2) + ' CC net payout · ' + fmtNumFixed(fee, 2) + ' CC fee';
+            redeemPreview.className = 'res-preview-line';
+          }
         } else {
           redeemPreview.textContent = 'Enter shares to preview payout';
           redeemPreview.className = 'res-preview-line muted';
@@ -878,6 +895,13 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       const totalSharesOwned = Number(u?.totalShares || 0);
       const unlockedShares = Number(u?.unlockedShares || 0);
       const lockedShares = Math.max(0, totalSharesOwned - unlockedShares);
+      const redeemableShares = typeof u?.redeemableShares === 'number'
+        ? u.redeemableShares
+        : (p.redemptionsOpen ? unlockedShares : 0);
+      const redeemableNetPayout = typeof u?.redeemableNetPayout === 'number'
+        ? u.redeemableNetPayout
+        : Math.max(0, Math.round(redeemableShares * sharePrice * 0.995 * 100) / 100);
+      const cappedByPool = Boolean(u?.redeemableCappedByPool) || (p.redemptionsOpen && unlockedShares > 0 && redeemableShares + 1e-6 < unlockedShares);
       const hasShares = totalSharesOwned > 0;
 
       document.getElementById('resPosEmpty')?.classList.toggle('hidden', hasShares);
@@ -904,8 +928,24 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         }
         setTxt('resMyCostBasis', 'Cost basis ' + fmtNum(costBasis) + ' CC');
 
-        setTxt('resMyUnlocked', fmtNum(unlockedShares) + ' shares');
-        setTxt('resMyLockedNote', lockedShares > 0 ? (fmtNum(lockedShares) + ' shares locked · 72h') : 'All shares unlocked');
+        const redValEl = document.getElementById('resMyUnlocked');
+        if (redValEl) {
+          redValEl.textContent = fmtNum(redeemableShares) + ' shares';
+          redValEl.className = 'v ' + (redeemableShares > 0 ? 'pos' : 'muted');
+        }
+        let lockedNote = 'No unlocked shares';
+        if (!p.redemptionsOpen) {
+          lockedNote = 'Pool redemptions paused · ' + fmtNum(unlockedShares) + ' unlocked';
+        } else if (cappedByPool) {
+          lockedNote = 'Est. ' + fmtNum(redeemableNetPayout) + ' CC net · Pool cap · ' + fmtNum(unlockedShares) + ' unlocked';
+        } else if (redeemableShares > 0 && lockedShares > 0) {
+          lockedNote = 'Est. ' + fmtNum(redeemableNetPayout) + ' CC net · ' + fmtNum(lockedShares) + ' locked 72h';
+        } else if (redeemableShares > 0) {
+          lockedNote = 'Est. ' + fmtNum(redeemableNetPayout) + ' CC net · All unlocked';
+        } else if (lockedShares > 0) {
+          lockedNote = fmtNum(lockedShares) + ' shares locked · 72h';
+        }
+        setTxt('resMyLockedNote', lockedNote);
       }
 
       setTxt('resSharePrice', fmtNumFixed(sharePrice, 2) + ' CC');
@@ -931,7 +971,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       setTxt(
         'resGateStatus',
         p.redemptionsOpen
-          ? ('Up to ' + fmtNum(p.maxRedeemablePayout) + ' CC')
+          ? ('Pool cap ' + fmtNum(p.maxRedeemablePayout) + ' CC' + (typeof p.maxRedeemableShares === 'number' ? ' · ' + fmtNum(p.maxRedeemableShares) + ' shares' : ''))
           : (p.redemptionGateReason || 'Solvency floor active'),
       );
 
@@ -1136,7 +1176,21 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
 
       const redeemBtn = document.getElementById('reserveRedeemBtn');
       if (redeemBtn) {
-        redeemBtn.disabled = !p.redemptionsOpen || !u || unlockedShares <= 0;
+        redeemBtn.disabled = !p.redemptionsOpen || !u || redeemableShares <= 0;
+      }
+      const redeemMaxBtn = document.getElementById('reserveRedeemMaxBtn');
+      if (redeemMaxBtn) {
+        redeemMaxBtn.disabled = !p.redemptionsOpen || !u || redeemableShares <= 0;
+      }
+      const redeemHelp = document.getElementById('resRedeemHelp');
+      if (redeemHelp) {
+        if (!p.redemptionsOpen) {
+          redeemHelp.textContent = 'Redemptions paused at solvency floor · 0.50% exit fee.';
+        } else if (hasShares && u) {
+          redeemHelp.textContent = 'Redeemable now: ' + fmtNum(redeemableShares) + ' shares · ' + fmtNum(redeemableNetPayout) + ' CC net · 0.50% fee.';
+        } else {
+          redeemHelp.textContent = '0.50% exit fee stays in the pool · Unlocked shares only.';
+        }
       }
       updateReservePreviews();
     }
@@ -1287,9 +1341,13 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
 
       document.getElementById('reserveRedeemMaxBtn')?.addEventListener('click', () => {
         const u = state.reserve?.user;
+        const p = state.reserve?.pool;
         const inp = document.getElementById('reserveRedeemShares');
-        if (u && inp && u.unlockedShares > 0) {
-          inp.value = formatNumForInput(u.unlockedShares);
+        const maxSh = typeof u?.redeemableShares === 'number'
+          ? u.redeemableShares
+          : (p?.redemptionsOpen ? (u?.unlockedShares || 0) : 0);
+        if (inp && maxSh > 0) {
+          inp.value = formatNumForInput(maxSh);
           updateReservePreviews();
         }
       });
@@ -1342,7 +1400,12 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         } catch (err) {
           showInlineStatus('reserveRedeemFeedback', err.message, 'error');
         } finally {
-          btn.disabled = !state.reserve?.pool?.redemptionsOpen || !state.reserve?.user || (state.reserve?.user?.unlockedShares || 0) <= 0;
+          const uNow = state.reserve?.user;
+          const pNow = state.reserve?.pool;
+          const maxShNow = typeof uNow?.redeemableShares === 'number'
+            ? uNow.redeemableShares
+            : (pNow?.redemptionsOpen ? (uNow?.unlockedShares || 0) : 0);
+          btn.disabled = !pNow?.redemptionsOpen || !uNow || maxShNow <= 0;
           updateReservePreviews();
         }
       });

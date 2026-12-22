@@ -57,6 +57,7 @@ export interface ReservePoolSnapshot {
   redemptionsOpen: boolean;
   redemptionGateReason: string | null;
   maxRedeemablePayout: number;
+  maxRedeemableShares: number;
   lockupHours: number;
   redemptionFeeBps: number;
   minRedemptionRatio: number;
@@ -232,6 +233,14 @@ export function computeReservePoolSnapshot(params: {
     }
   }
 
+  const maxRedeemableShares = computeMaxRedeemableSharesUnits({
+    maxRedeemablePayout,
+    sharePrice,
+    feeBps: RESERVE_REDEMPTION_FEE_BPS,
+    maxSharesUnits: Math.max(0, Math.round(totalSharesUnits)),
+    redemptionsOpen,
+  }).shares;
+
   return {
     vaultBalance,
     performingLoansPrincipal,
@@ -258,6 +267,7 @@ export function computeReservePoolSnapshot(params: {
     redemptionsOpen,
     redemptionGateReason,
     maxRedeemablePayout,
+    maxRedeemableShares,
     lockupHours: Math.round(RESERVE_LOCKUP_MS / (60 * 60 * 1000)),
     redemptionFeeBps: RESERVE_REDEMPTION_FEE_BPS,
     minRedemptionRatio: RESERVE_REDEMPTION_FLOOR_LIABILITIES_PCT,
@@ -310,4 +320,51 @@ export function sharesUnitsForTargetNetPayout(
   const keepFrac = Math.max(0.01, 1 - Math.max(0, feeBps) / 10_000);
   const grossUnits = Math.ceil(netUnits / keepFrac);
   return Math.max(1, Math.ceil(grossUnits / safePrice));
+}
+
+/**
+ * Finds the exact maximum share units (hundredths of a share) redeemable without
+ * exceeding `maxRedeemablePayout`, using the exact same quote math as redemption preview.
+ */
+export function computeMaxRedeemableSharesUnits(params: {
+  maxRedeemablePayout: number;
+  sharePrice: number;
+  feeBps?: number;
+  maxSharesUnits: number;
+  redemptionsOpen?: boolean;
+}): { sharesUnits: number; shares: number; netPayout: number } {
+  const feeBps = params.feeBps ?? RESERVE_REDEMPTION_FEE_BPS;
+  const safeMaxUnits = Math.max(0, Math.floor(params.maxSharesUnits));
+  const safePrice = Number.isFinite(params.sharePrice) && params.sharePrice > 0 ? params.sharePrice : 0;
+  const maxNetUnits = toUnits(params.maxRedeemablePayout);
+  if (params.redemptionsOpen === false || safeMaxUnits <= 0 || maxNetUnits <= 0 || safePrice <= 0) {
+    return { sharesUnits: 0, shares: 0, netPayout: 0 };
+  }
+
+  const fullQuote = computeRedemptionQuote(safeMaxUnits, safePrice, feeBps);
+  if (fullQuote.netPayoutUnits <= maxNetUnits) {
+    return {
+      sharesUnits: safeMaxUnits,
+      shares: fromUnits(safeMaxUnits),
+      netPayout: fullQuote.netPayout,
+    };
+  }
+
+  const keepFrac = Math.max(0.01, 1 - Math.max(0, feeBps) / 10_000);
+  let lo = 0;
+  let hi = Math.min(safeMaxUnits, Math.ceil(maxNetUnits / (safePrice * keepFrac)) + 2);
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi + 1) / 2);
+    if (computeRedemptionQuote(mid, safePrice, feeBps).netPayoutUnits <= maxNetUnits) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const quote = computeRedemptionQuote(lo, safePrice, feeBps);
+  return {
+    sharesUnits: lo,
+    shares: fromUnits(lo),
+    netPayout: quote.netPayout,
+  };
 }

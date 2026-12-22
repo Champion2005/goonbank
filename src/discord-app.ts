@@ -915,8 +915,12 @@ export async function handleGoonBankDiscordCommand(
       }
       if (u && Number(u.totalShares ?? 0) > 0) {
         const pnl = Number(u.unrealizedPnl ?? 0);
+        const redeemableNote =
+          typeof u.redeemableShares === 'number' && (u.redeemableCappedByPool || !pool.redemptionsOpen)
+            ? ` · redeemable now: ${fmt(u.redeemableShares)}`
+            : '';
         lines.push(
-          `Your Shares: **${fmt(u.totalShares)}** (unlocked: ${fmt(u.unlockedShares)}) · Value: **¢${fmt(u.currentValue)}** · P&L: ${pnl >= 0 ? '+' : '−'}¢${fmt(Math.abs(pnl))}`,
+          `Your Shares: **${fmt(u.totalShares)}** (unlocked: ${fmt(u.unlockedShares)}${redeemableNote}) · Value: **¢${fmt(u.currentValue)}** · P&L: ${pnl >= 0 ? '+' : '−'}¢${fmt(Math.abs(pnl))}`,
         );
       } else {
         lines.push('Your Shares: **0** (use `reserve stake <amount> [deposit|wallet]`)');
@@ -1002,12 +1006,16 @@ export async function handleGoonBankDiscordCommand(
           );
         }
         let sharesToRedeem = unlockedShares;
-        const sharePrice = Number(pool.sharePrice ?? 0);
-        const feeBps = Number(pool.redemptionFeeBps ?? 50);
-        const netPerShare = sharePrice * (1 - feeBps / 10_000);
-        if (typeof pool.maxRedeemablePayout === 'number' && Number.isFinite(pool.maxRedeemablePayout) && netPerShare > 0) {
-          const maxSharesByCap = floor2(pool.maxRedeemablePayout / netPerShare);
-          sharesToRedeem = Math.min(unlockedShares, maxSharesByCap);
+        if (typeof u.redeemableShares === 'number' && Number.isFinite(u.redeemableShares)) {
+          sharesToRedeem = floor2(u.redeemableShares);
+        } else {
+          const sharePrice = Number(pool.sharePrice ?? 0);
+          const feeBps = Number(pool.redemptionFeeBps ?? 50);
+          const netPerShare = sharePrice * (1 - feeBps / 10_000);
+          if (typeof pool.maxRedeemablePayout === 'number' && Number.isFinite(pool.maxRedeemablePayout) && netPerShare > 0) {
+            const maxSharesByCap = floor2(pool.maxRedeemablePayout / netPerShare);
+            sharesToRedeem = Math.min(unlockedShares, maxSharesByCap);
+          }
         }
         if (sharesToRedeem <= 0) {
           return reply(

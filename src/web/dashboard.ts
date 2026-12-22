@@ -618,17 +618,21 @@ ${API_DOCS_PAGE_HTML}
       const interestStatVal = isRepaid ? (loan.interestPaid ?? 0) : loan.accruedInterest;
       const fourthStatLabel = isRepaid ? 'Total Paid' : 'Current Payoff';
       const fourthStatVal = isRepaid ? (loan.totalRepaid ?? 0) : loan.totalOwed;
+      const detailAppliedRateBps = loan.status === 'defaulted' ? (loan.defaultDailyRateBps ?? 10000) : (loan.dailyRateBps ?? 0);
+      const detailAppliedRateNote = loan.status === 'defaulted'
+        ? ((detailAppliedRateBps / 100).toFixed(2) + '% / day · default rate')
+        : ((detailAppliedRateBps / 100).toFixed(2) + '% / day · locked');
 
       content.innerHTML = \`
         <div class="grid-4" style="margin-bottom:14px;">
           <div class="mini-stat"><div class="k">Original Principal</div><div class="v">\${fmtNum(loan.principal)}</div></div>
           <div class="mini-stat"><div class="k">Remaining Principal</div><div class="v">\${fmtNum(loan.remainingPrincipal)}</div></div>
-          <div class="mini-stat"><div class="k">\${interestStatLabel}</div><div class="v \${loan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(interestStatVal)}</div></div>
+          <div class="mini-stat"><div class="k">\${interestStatLabel}</div><div class="v \${loan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(interestStatVal)}</div>\${!isRepaid && loan.status !== 'rejected' ? '<div class="muted" style="font-size:11px;margin-top:4px;">' + esc(detailAppliedRateNote) + '</div>' : ''}</div>
           <div class="mini-stat"><div class="k">\${fourthStatLabel}</div><div class="v \${loan.status === 'defaulted' ? 'neg' : isRepaid ? 'pos' : 'gold'}">\${fmtNum(fourthStatVal)}</div></div>
         </div>
         <div class="metric-foot" style="margin-top:0;margin-bottom:14px;">
           <span>Deadline: <strong class="\${msLeft < 0 && !isRepaid ? 'neg' : ''}">\${esc(dueSummary)}</strong></span>
-          <span>Rate: <strong>\${(loan.dailyRateBps / 100).toFixed(2)}%/day</strong></span>
+          <span>Rate: <strong>\${(detailAppliedRateBps / 100).toFixed(2)}%/day</strong></span>
           <span>Collateral locked: <strong>\${fmtNum(loan.collateralRequired)}</strong></span>
           <span>Total repaid: <strong class="pos">\${fmtNum(loan.totalRepaid ?? 0)}</strong></span>
           \${!isRepaid && loan.status !== 'rejected' ? '<span>Est. 1h / 24h interest: <strong class="' + (loan.status === 'defaulted' ? 'neg' : 'gold') + '">+' + fmtNum(loan.nextHourInterest ?? 0) + ' / +' + fmtNum(loan.next24hInterest ?? loan.nextMidnightInterest ?? 0) + '</strong></span>' : ''}
@@ -787,10 +791,17 @@ ${API_DOCS_PAGE_HTML}
           return 'Repay from Clod wallet' + (typeof wb === 'number' ? ' · Balance ' + fmtNum(wb) + ' CC' : '') + '. Pay Full closes to 0.00 in one click.';
         };
 
+        const appliedRateBps = openLoan.status === 'defaulted'
+          ? (openLoan.defaultDailyRateBps ?? 10000)
+          : (openLoan.dailyRateBps ?? 0);
+        const appliedRateNote = openLoan.status === 'defaulted'
+          ? ((appliedRateBps / 100).toFixed(2) + '% / day · default rate')
+          : ((appliedRateBps / 100).toFixed(2) + '% / day · locked');
+
         body.innerHTML = \`
           <div class="grid-4" style="margin-bottom:14px;">
             <div class="mini-stat"><div class="k">Remaining Principal</div><div class="v">\${fmtNum(openLoan.remainingPrincipal)}</div></div>
-            <div class="mini-stat"><div class="k">Accrued Interest</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(openLoan.accruedInterest)}</div></div>
+            <div class="mini-stat"><div class="k">Accrued Interest</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(openLoan.accruedInterest)}</div><div class="muted" style="font-size:11px;margin-top:4px;">\${esc(appliedRateNote)}</div></div>
             <div class="mini-stat"><div class="k">Locked Collateral</div><div class="v \${openLoan.collateralRequired > 0 ? 'gold' : 'muted'}">\${fmtNum(openLoan.collateralRequired)}</div></div>
             <div class="mini-stat"><div class="k">Deadline</div><div class="v \${msLeft < 0 ? 'neg' : ''}" style="font-size:0.9rem;">\${esc(dueStr)}</div></div>
           </div>
