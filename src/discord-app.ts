@@ -30,7 +30,8 @@ export interface GoonBankDiscordDeps {
 
 const GOONPAY_OPTIONS = [
   { type: 3, name: 'recipient', description: 'Discord ID or @mention', required: true },
-  { type: 10, name: 'amount', description: 'Amount to send', required: true },
+  { type: 10, name: 'amount', description: 'Amount to send (or set full:true)', required: false },
+  { type: 5, name: 'full', description: 'Send max sendable balance from source', required: false },
   {
     type: 3,
     name: 'from',
@@ -72,6 +73,7 @@ const GOONBANK_SUBCOMMANDS = [
           ],
         },
         { type: 10, name: 'amount', description: 'Amount for deposit or withdraw', required: false },
+        { type: 5, name: 'full', description: 'Deposit full wallet or withdraw full withdrawable balance', required: false },
       ],
     },
     {
@@ -101,7 +103,7 @@ const GOONBANK_SUBCOMMANDS = [
             { name: 'deposits', value: 'deposits' },
           ],
         },
-        { type: 5, name: 'full', description: 'Repay full open loan balance', required: false },
+        { type: 5, name: 'full', description: 'Borrow max available or repay full open loan', required: false },
       ],
     },
     {
@@ -133,6 +135,7 @@ const GOONBANK_SUBCOMMANDS = [
           ],
         },
         { type: 10, name: 'amount', description: 'Principal amount (for buy)', required: false },
+        { type: 5, name: 'full', description: 'Use full withdrawable deposits (capped by daily quota)', required: false },
         { type: 4, name: 'id', description: 'Bond ID (for sell)', required: false },
       ],
     },
@@ -154,6 +157,7 @@ const GOONBANK_SUBCOMMANDS = [
         },
         { type: 10, name: 'amount', description: 'CC to stake, or target CC payout to redeem', required: false },
         { type: 10, name: 'shares', description: 'Number of Reserve Shares to redeem', required: false },
+        { type: 5, name: 'full', description: 'Stake max available or redeem all unlocked shares', required: false },
         {
           type: 3,
           name: 'source',
@@ -297,15 +301,15 @@ function renderGoonBankHelp(publicOrigin: string, verbose: boolean): string {
     '**GoonBank — Full Command Guide** (`/goonbank` = `/gb`, plus `/goonpay`)',
     '**Auth:** Any command triggers Clod Connect; APIs use `Authorization: Bearer <clod_api_key>`.',
     '',
-    '• **Wallet:** `/gb wallet [balance|deposit|withdraw] [amount]` — 0% yield, 1% vs 2% wealth tax cut >¢1M.',
-    '  Ex: `/gb wallet` · `/gb wallet action:deposit amount:50000`',
+    '• **Wallet:** `/gb wallet [balance|deposit|withdraw] [amount|full:true]` — 0% yield, 1% vs 2% wealth tax cut >¢1M.',
+    '  Ex: `/gb wallet` · `/gb wallet action:deposit full:true`',
     '• **Loans:** `/gb loan [status|borrow|repay] [amount] [source:wallet|deposits] [full:true]`',
-    '  Ex: `/gb loan action:borrow amount:25000` · `/gb loan action:repay full:true source:deposits`',
-    '• **Bonds:** `/gb bond [list|buy|sell] [term:1|3|7|30] [amount] [id]` — 1% daily wealth tax >¢1M combined.',
+    '  Ex: `/gb loan action:borrow full:true` · `/gb loan action:repay full:true source:deposits`',
+    '• **Bonds:** `/gb bond [list|buy|sell] [term:1|3|7|30] [amount|full:true] [id]` — 1% daily wealth tax >¢1M.',
     '  Ex: `/gb bond action:buy term:7 amount:10000` · `/gb bond action:sell id:12`',
-    '• **Reserve:** `/gb reserve [info|stake|redeem] [amount|shares] [source:deposit|wallet]`',
+    '• **Reserve:** `/gb reserve [info|stake|redeem] [amount|shares|full:true] [source:deposit|wallet]`',
     '  Ex: `/gb reserve action:stake amount:50000` (capped supply, 72h lock, 0.50% exit fee, max(¢30M, 5%) floor)',
-    '• **GoonPay™:** `/goonpay recipient:@user amount:10000 [from] [to] [note]` (¢0 bank-to-bank, ¢100k to wallet)',
+    '• **GoonPay™:** `/goonpay recipient:@user [amount|full:true] [from] [to] [note]` (¢0 bank-to-bank, ¢100k to wallet)',
     '• **XC:** `/gb xc [status|on|off]` — regime LTV 60%–85%, 0% yield forfeit.',
     '• **Leaderboard:** `/gb leaderboard [limit:10]` — live GoonWorth™ rankings (Discord only).',
     '• **Info:** `/gb info [rates|networth|leaderboard|activity|health] [range] [type] [page]`',
@@ -368,6 +372,22 @@ function parseTermDays(raw: unknown): number {
   return Number.isInteger(n) ? n : NaN;
 }
 
+function isFullKeyword(raw: unknown): boolean {
+  const s = String(raw ?? '').trim().toLowerCase();
+  return s === 'full' || s === 'max' || s === 'all';
+}
+
+function isFullOption(opts: Record<string, unknown>, extraField?: string): boolean {
+  if (opts.full === true || String(opts.full ?? '').trim().toLowerCase() === 'true') return true;
+  if (isFullKeyword(opts.amount)) return true;
+  if (extraField && isFullKeyword(opts[extraField])) return true;
+  return false;
+}
+
+function floor2(n: number): number {
+  return Math.floor(n * 100) / 100;
+}
+
 function asObj(val: unknown): Record<string, unknown> {
   return val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : {};
 }
@@ -427,7 +447,7 @@ export async function handleGoonBankDiscordCommand(
       } else if (a0 === 'repay') {
         const a1 = (rest[1] ?? '').toLowerCase();
         const a2 = (rest[2] ?? '').toLowerCase();
-        if (a1 === 'full') {
+        if (isFullKeyword(a1)) {
           opts = { action: 'repay', full: true, source: a2 === 'deposits' || a2 === 'deposit' ? 'deposits' : 'wallet' };
         } else {
           opts = { action: 'repay', amount: rest[1], source: a2 === 'deposits' || a2 === 'deposit' ? 'deposits' : 'wallet' };
@@ -483,7 +503,7 @@ export async function handleGoonBankDiscordCommand(
     } else if (cmd === 'repay') {
       const a0 = (rest[0] ?? '').toLowerCase();
       const a1 = (rest[1] ?? '').toLowerCase();
-      if (a0 === 'full') {
+      if (isFullKeyword(a0)) {
         opts = { full: true, source: a1 === 'deposits' || a1 === 'deposit' ? 'deposits' : 'wallet' };
       } else {
         opts = { amount: rest[0], source: a1 === 'deposits' || a1 === 'deposit' ? 'deposits' : 'wallet' };
@@ -611,8 +631,24 @@ export async function handleGoonBankDiscordCommand(
       );
     }
     if (action === 'deposit') {
-      const amount = Number(opts.amount);
-      if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `wallet deposit <amount>`', true);
+      let amount = Number(opts.amount);
+      if (isFullOption(opts)) {
+        const gpRes = await callV1({ method: 'GET', path: '/api/v1/goonpay' });
+        let walletBal: unknown = gpRes.status < 400 ? gpRes.data.walletBalance : null;
+        if (walletBal === null || walletBal === undefined || !Number.isFinite(Number(walletBal))) {
+          const balRes = await callV1({ method: 'GET', path: '/api/v1/balance' });
+          if (balRes.status < 400) walletBal = balRes.data.clodWalletBalance;
+        }
+        if (walletBal === null || walletBal === undefined || !Number.isFinite(Number(walletBal))) {
+          return reply('Unable to read your live Clod wallet balance right now. Please pass an explicit amount.', true);
+        }
+        amount = floor2(Number(walletBal));
+        if (amount <= 0) {
+          return reply('Your Clod wallet balance is **¢0** — nothing to deposit.', true);
+        }
+      } else if (!Number.isFinite(amount) || amount <= 0) {
+        return reply('Usage: `wallet deposit <amount|full>`', true);
+      }
       const res = await callV1({ method: 'POST', path: '/api/v1/deposit', body: { amount } });
       if (res.status >= 400) return reply(`Deposit failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
       if (res.status === 202 || res.data.queued === true) {
@@ -626,8 +662,18 @@ export async function handleGoonBankDiscordCommand(
       );
     }
     if (action === 'withdraw') {
-      const amount = Number(opts.amount);
-      if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `wallet withdraw <amount>`', true);
+      let amount = Number(opts.amount);
+      if (isFullOption(opts)) {
+        const balRes = await callV1({ method: 'GET', path: '/api/v1/balance' });
+        if (balRes.status >= 400) return reply(`Withdrawal failed: ${apiError(balRes.data, `HTTP ${balRes.status}`)}`, true);
+        const dep = asObj(balRes.data.deposits);
+        amount = floor2(Number(dep.withdrawable ?? 0));
+        if (!Number.isFinite(amount) || amount <= 0) {
+          return reply('You have **¢0** withdrawable deposits right now.', true);
+        }
+      } else if (!Number.isFinite(amount) || amount <= 0) {
+        return reply('Usage: `wallet withdraw <amount|full>`', true);
+      }
       const res = await callV1({ method: 'POST', path: '/api/v1/withdraw', body: { amount } });
       if (res.status >= 400) return reply(`Withdrawal failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
       if (res.status === 202 || res.data.queued === true) {
@@ -640,7 +686,7 @@ export async function handleGoonBankDiscordCommand(
         [{ id: 'refresh:balance', label: 'View Balance', style: 'secondary' }],
       );
     }
-    return reply('Usage: `wallet [balance|deposit|withdraw] [amount]`', true);
+    return reply('Usage: `wallet [balance|deposit|withdraw] [amount|full]`', true);
   }
 
   // 2. LOAN (status | borrow | repay)
@@ -672,8 +718,29 @@ export async function handleGoonBankDiscordCommand(
       return reply(lines.join('\n'), true, buttons);
     }
     if (action === 'borrow') {
-      const amount = Number(opts.amount);
-      if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `loan borrow <amount>`', true);
+      let amount = Number(opts.amount);
+      const borrowFull = isFullOption(opts);
+      if (borrowFull) {
+        const loanState = await callV1({ method: 'GET', path: '/api/v1/loans' });
+        if (loanState.status >= 400) {
+          return reply(`Loan rejected: ${apiError(loanState.data, `HTTP ${loanState.status}`)}`, true);
+        }
+        const openLoan = loanState.data.openLoan ? asObj(loanState.data.openLoan) : null;
+        if (openLoan) {
+          return reply('You already have an open loan. Repay it before borrowing again.', true);
+        }
+        const limits = asObj(loanState.data.limits);
+        const maxBorrowable = floor2(Number(limits.maxBorrowable ?? 0));
+        if (!Number.isFinite(maxBorrowable) || maxBorrowable <= 0) {
+          return reply(
+            'You have **¢0** max borrowable right now (deposit ClodCoins or improve GoonScore™ to unlock credit).',
+            true,
+          );
+        }
+        amount = maxBorrowable;
+      } else if (!Number.isFinite(amount) || amount <= 0) {
+        return reply('Usage: `loan borrow <amount|full>`', true);
+      }
       const res = await callV1({ method: 'POST', path: '/api/v1/loans/borrow', body: { amount } });
       if (res.status >= 400) return reply(`Loan rejected: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
       const loan = asObj(res.data.loan);
@@ -684,7 +751,7 @@ export async function handleGoonBankDiscordCommand(
       );
     }
     if (action === 'repay') {
-      const payFull = opts.full === true || String(opts.full ?? '').toLowerCase() === 'true';
+      const payFull = isFullOption(opts);
       const rawSource = String(opts.source ?? 'wallet').toLowerCase();
       const source = rawSource === 'deposits' || rawSource === 'deposit' ? 'deposits' : 'wallet';
       const payload: Record<string, unknown> = { source, payFull };
@@ -759,9 +826,41 @@ export async function handleGoonBankDiscordCommand(
     }
     if (action === 'buy') {
       const termDays = parseTermDays(opts.term);
-      const amount = Number(opts.amount);
-      if (![1, 3, 7, 30].includes(termDays) || !Number.isFinite(amount) || amount <= 0) {
-        return reply('Usage: `bond buy <1|3|7|30> <amount>`', true);
+      let amount = Number(opts.amount);
+      if (![1, 3, 7, 30].includes(termDays)) {
+        return reply('Usage: `bond buy <1|3|7|30> <amount|full>`', true);
+      }
+      if (isFullOption(opts)) {
+        const bRes = await callV1({ method: 'GET', path: '/api/v1/bonds' });
+        if (bRes.status >= 400) {
+          return reply(`Bond purchase failed: ${apiError(bRes.data, `HTTP ${bRes.status}`)}`, true);
+        }
+        const quotas = asObj(bRes.data.quotas);
+        if (quotas.paused) {
+          return reply(
+            `Bond purchase failed: ${String(quotas.pauseReason ?? 'New bond purchases are currently paused.')}`,
+            true,
+          );
+        }
+        const withdrawable = Number(asObj(bRes.data.balance).withdrawable ?? 0);
+        const terms = Array.isArray(quotas.terms) ? (quotas.terms as Array<Record<string, unknown>>) : [];
+        const termQuota = terms.find((t) => Number(t.termDays) === termDays);
+        const principalRemaining =
+          termQuota && typeof termQuota.principalRemaining === 'number' && Number.isFinite(termQuota.principalRemaining)
+            ? termQuota.principalRemaining
+            : null;
+        const rawMax = principalRemaining !== null ? Math.min(withdrawable, principalRemaining) : withdrawable;
+        amount = floor2(rawMax);
+        const minPrincipal = Number(asObj(bRes.data.bondRules).minPrincipal ?? 10);
+        if (!Number.isFinite(amount) || amount < minPrincipal) {
+          const quotaTxt = principalRemaining !== null ? ` · ${termDays}d quota remaining: **¢${fmt(principalRemaining)}**` : '';
+          return reply(
+            `Bond purchase failed: max buyable is **¢${fmt(Math.max(0, amount))}** (withdrawable: **¢${fmt(withdrawable)}**${quotaTxt}), below the **¢${fmt(minPrincipal)}** minimum.`,
+            true,
+          );
+        }
+      } else if (!Number.isFinite(amount) || amount <= 0) {
+        return reply('Usage: `bond buy <1|3|7|30> <amount|full>`', true);
       }
       const res = await callV1({ method: 'POST', path: '/api/v1/bonds/buy', body: { termDays, amount } });
       if (res.status >= 400) return reply(`Bond purchase failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
@@ -825,9 +924,50 @@ export async function handleGoonBankDiscordCommand(
       return reply(lines.join('\n'), true, [{ id: 'refresh:reserve', label: 'Refresh', style: 'secondary' }]);
     }
     if (action === 'stake') {
-      const amount = Number(opts.amount);
-      if (!Number.isFinite(amount) || amount <= 0) return reply('Usage: `reserve stake <amount> [deposit|wallet]`', true);
       const source = String(opts.source ?? 'deposit').toLowerCase() === 'wallet' ? 'wallet' : 'deposit';
+      let amount = Number(opts.amount);
+      if (isFullOption(opts)) {
+        const [rRes, balRes] = await Promise.all([
+          callV1({ method: 'GET', path: '/api/v1/reserve' }),
+          callV1({ method: 'GET', path: source === 'wallet' ? '/api/v1/goonpay' : '/api/v1/balance' }),
+        ]);
+        if (rRes.status >= 400) {
+          return reply(`Reserve stake failed: ${apiError(rRes.data, `HTTP ${rRes.status}`)}`, true);
+        }
+        const pool = asObj(rRes.data.pool);
+        if (pool.offeringOpen === false) {
+          return reply('Reserve stake failed: Reserve Share offering is currently full (¢0 capacity remaining).', true);
+        }
+        let sourceBal: number | null = null;
+        if (source === 'wallet') {
+          let wb: unknown = balRes.status < 400 ? balRes.data.walletBalance : null;
+          if (wb === null || wb === undefined || !Number.isFinite(Number(wb))) {
+            const fallbackBal = await callV1({ method: 'GET', path: '/api/v1/balance' });
+            if (fallbackBal.status < 400) wb = fallbackBal.data.clodWalletBalance;
+          }
+          if (wb !== null && wb !== undefined && Number.isFinite(Number(wb))) {
+            sourceBal = Number(wb);
+          }
+        } else {
+          if (balRes.status >= 400) {
+            return reply(`Reserve stake failed: ${apiError(balRes.data, `HTTP ${balRes.status}`)}`, true);
+          }
+          sourceBal = Number(asObj(balRes.data.deposits).withdrawable ?? 0);
+        }
+        if (sourceBal === null || !Number.isFinite(sourceBal)) {
+          return reply('Unable to read your live Clod wallet balance right now. Please pass an explicit amount.', true);
+        }
+        const cap = Number(pool.availableOfferingCapacity ?? 0);
+        amount = floor2(Math.min(sourceBal, cap));
+        if (!Number.isFinite(amount) || amount < 10) {
+          return reply(
+            `Reserve stake failed: max stakeable is **¢${fmt(Math.max(0, amount))}** (${source}: **¢${fmt(sourceBal)}** · offering left: **¢${fmt(cap)}**), below the **¢10** minimum.`,
+            true,
+          );
+        }
+      } else if (!Number.isFinite(amount) || amount <= 0) {
+        return reply('Usage: `reserve stake <amount|full> [deposit|wallet]`', true);
+      }
       const res = await callV1({ method: 'POST', path: '/api/v1/reserve/stake', body: { source, amount } });
       if (res.status >= 400) return reply(`Reserve stake failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
       return reply(
@@ -837,15 +977,55 @@ export async function handleGoonBankDiscordCommand(
       );
     }
     if (action === 'redeem') {
-      const shares = Number(opts.shares);
-      const amount = Number(opts.amount);
       const bodyPayload: Record<string, unknown> = {};
-      if (Number.isFinite(shares) && shares > 0) {
-        bodyPayload.shares = shares;
-      } else if (Number.isFinite(amount) && amount > 0) {
-        bodyPayload.amount = amount;
+      if (isFullOption(opts, 'shares')) {
+        const rRes = await callV1({ method: 'GET', path: '/api/v1/reserve' });
+        if (rRes.status >= 400) {
+          return reply(`Reserve redemption failed: ${apiError(rRes.data, `HTTP ${rRes.status}`)}`, true);
+        }
+        const pool = asObj(rRes.data.pool);
+        const u = asObj(rRes.data.user);
+        if (!pool.redemptionsOpen) {
+          return reply(
+            `Reserve redemption failed: ${String(pool.redemptionGateReason ?? 'Reserve redemptions are currently paused.')}`,
+            true,
+          );
+        }
+        const unlockedShares = floor2(Number(u.unlockedShares ?? 0));
+        const totalShares = Number(u.totalShares ?? 0);
+        if (!Number.isFinite(unlockedShares) || unlockedShares <= 0) {
+          return reply(
+            totalShares > 0
+              ? 'You have **0** unlocked Reserve Shares to redeem (recent stakes have a 72h lockup).'
+              : 'You have **0** Reserve Shares to redeem.',
+            true,
+          );
+        }
+        let sharesToRedeem = unlockedShares;
+        const sharePrice = Number(pool.sharePrice ?? 0);
+        const feeBps = Number(pool.redemptionFeeBps ?? 50);
+        const netPerShare = sharePrice * (1 - feeBps / 10_000);
+        if (typeof pool.maxRedeemablePayout === 'number' && Number.isFinite(pool.maxRedeemablePayout) && netPerShare > 0) {
+          const maxSharesByCap = floor2(pool.maxRedeemablePayout / netPerShare);
+          sharesToRedeem = Math.min(unlockedShares, maxSharesByCap);
+        }
+        if (sharesToRedeem <= 0) {
+          return reply(
+            `Reserve redemption failed: ${String(pool.redemptionGateReason ?? 'Reserve redemption cap reached.')}`,
+            true,
+          );
+        }
+        bodyPayload.shares = sharesToRedeem;
       } else {
-        return reply('Usage: `reserve redeem <shares>` (or pass `amount` for target CC payout)', true);
+        const shares = Number(opts.shares);
+        const amount = Number(opts.amount);
+        if (Number.isFinite(shares) && shares > 0) {
+          bodyPayload.shares = shares;
+        } else if (Number.isFinite(amount) && amount > 0) {
+          bodyPayload.amount = amount;
+        } else {
+          return reply('Usage: `reserve redeem <shares|full>` (or pass `amount` for target CC payout)', true);
+        }
       }
       const res = await callV1({ method: 'POST', path: '/api/v1/reserve/redeem', body: bodyPayload });
       if (res.status >= 400) return reply(`Reserve redemption failed: ${apiError(res.data, `HTTP ${res.status}`)}`, true);
@@ -861,13 +1041,46 @@ export async function handleGoonBankDiscordCommand(
   // 5. GOONPAY
   if (cmd === 'goonpay') {
     const recipientId = stripMention(String(opts.recipient ?? ''));
-    const amount = Number(opts.amount);
-    if (!recipientId || !Number.isFinite(amount) || amount <= 0) {
-      return reply('Usage: `goonpay <@user|id> <amount> [wallet|deposit] [wallet|deposit] [note]`', true);
-    }
     const fromSource = String(opts.from ?? 'wallet').toLowerCase() === 'deposit' ? 'deposit' : 'wallet';
     const toSource = String(opts.to ?? 'wallet').toLowerCase() === 'deposit' ? 'deposit' : 'wallet';
     const note = typeof opts.note === 'string' && opts.note.trim() ? opts.note.trim() : undefined;
+    if (!recipientId) {
+      return reply('Usage: `goonpay <@user|id> <amount|full> [wallet|deposit] [wallet|deposit] [note]`', true);
+    }
+    let amount = Number(opts.amount);
+    if (isFullOption(opts)) {
+      const gpRes = await callV1({ method: 'GET', path: '/api/v1/goonpay' });
+      if (gpRes.status >= 400) {
+        return reply(`GoonPay™ failed: ${apiError(gpRes.data, `HTTP ${gpRes.status}`)}`, true);
+      }
+      const flatFee = Number(gpRes.data.flatFee ?? 100_000);
+      const feeWaivedThreshold = Boolean(gpRes.data.feeWaived);
+      const fee =
+        fromSource === 'deposit' && toSource === 'deposit'
+          ? 0
+          : toSource === 'wallet'
+            ? flatFee
+            : feeWaivedThreshold
+              ? 0
+              : flatFee;
+      const rawSourceBal =
+        fromSource === 'deposit' ? gpRes.data.withdrawableDeposits : gpRes.data.walletBalance;
+      if (rawSourceBal === null || rawSourceBal === undefined || !Number.isFinite(Number(rawSourceBal))) {
+        return reply('Unable to read your live Clod wallet balance right now. Please pass an explicit amount.', true);
+      }
+      const sourceBal = Number(rawSourceBal);
+      amount = floor2(sourceBal - fee);
+      if (!Number.isFinite(amount) || amount <= 0) {
+        return reply(
+          fee > 0
+            ? `GoonPay™ failed: insufficient ${fromSource} balance (**¢${fmt(sourceBal)}**) to cover the **¢${fmt(fee)}** fee.`
+            : `GoonPay™ failed: you have **¢0** available in your ${fromSource} to send.`,
+          true,
+        );
+      }
+    } else if (!Number.isFinite(amount) || amount <= 0) {
+      return reply('Usage: `goonpay <@user|id> <amount|full> [wallet|deposit] [wallet|deposit] [note]`', true);
+    }
     const res = await callV1({
       method: 'POST',
       path: '/api/v1/goonpay/send',

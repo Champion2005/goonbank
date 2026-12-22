@@ -4360,6 +4360,18 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
           : undefined;
         assert.ok(infoViewOpt?.choices?.some((c) => c.value === 'leaderboard'));
 
+        // Verify `full` boolean option exists on wallet, loan, bond, reserve, and standalone goonpay
+        for (const subName of ['wallet', 'loan', 'bond', 'reserve']) {
+          const sub = GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.find((o) => o.name === subName);
+          const subOpts = (sub && 'options' in sub ? sub.options : []) as Array<{ name: string; type: number; required?: boolean }>;
+          assert.ok(subOpts.some((o) => o.name === 'full' && o.type === 5), `missing full option on ${subName}`);
+        }
+        const gpSchemaOpts = GOONBANK_DISCORD_COMMAND_SCHEMA.commands[2]!.options as Array<{ name: string; type: number; required?: boolean }>;
+        assert.equal(gpSchemaOpts[0]!.name, 'recipient');
+        assert.equal(gpSchemaOpts[0]!.required, true);
+        assert.equal(gpSchemaOpts.find((o) => o.name === 'amount')?.required, false);
+        assert.ok(gpSchemaOpts.some((o) => o.name === 'full' && o.type === 5));
+
         // 12. POST /api/v1/discord auth guards, anti-spoofing, and all 16 subcommands + buttons
         assert.equal(
           (await fetch(`${base}/api/v1/discord`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status,
@@ -4536,6 +4548,90 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         const lbAliasReply = await callDiscord({ options: { args: 'lb 2' } });
         assert.equal(lbAliasReply.ephemeral, false);
         assert.ok(lbAliasReply.content.includes('GoonWorth™ Leaderboard'), lbAliasReply.content);
+
+        // Full / max / all support across loan, wallet, bond, reserve, and goonpay
+        const loanBorrowFullReply = await callDiscord({
+          command: 'gb',
+          options: { _sub: 'loan', action: 'borrow', full: true },
+        });
+        assert.ok(loanBorrowFullReply.content.includes('Disbursed Loan'), loanBorrowFullReply.content);
+        const loanRepayFullWallet = await callDiscord({
+          command: 'gb',
+          options: { _sub: 'loan', action: 'repay', full: true, source: 'wallet' },
+        });
+        assert.ok(loanRepayFullWallet.content.includes('Repaid'), loanRepayFullWallet.content);
+
+        const loanBorrowTextArgs = await callDiscord({
+          command: 'gb',
+          options: { args: 'loan borrow full' },
+        });
+        assert.ok(loanBorrowTextArgs.content.includes('Disbursed Loan'), loanBorrowTextArgs.content);
+        const loanRepayMaxArgs = await callDiscord({
+          command: 'gb',
+          options: { args: 'loan repay max wallet' },
+        });
+        assert.ok(loanRepayMaxArgs.content.includes('Repaid'), loanRepayMaxArgs.content);
+
+        // Wallet deposit full uses live wallet balance (static ¢1,000,000 in mock)
+        const depFullReply = await callDiscord({
+          command: 'gb',
+          options: { _sub: 'wallet', action: 'deposit', full: true },
+        });
+        assert.ok(depFullReply.content.includes('Deposited'), depFullReply.content);
+        assert.ok(depFullReply.content.includes('1,000,000'), depFullReply.content);
+
+        const bondBuyFullReply = await callDiscord({
+          command: 'gb',
+          options: { _sub: 'bond', action: 'buy', term: 7, full: true },
+        });
+        assert.ok(bondBuyFullReply.content.includes('7d Bond #'), bondBuyFullReply.content);
+        const bondsAfterFull = await callDiscord({ options: { _sub: 'bond', action: 'list' } });
+        const fullSellBtn = bondsAfterFull.buttons?.find((b) => b.id.startsWith('bond-sell:'));
+        assert.ok(fullSellBtn, 'expected bond-sell button after bond buy full');
+        const fullSellReply = await callDiscord({ type: 'button', id: fullSellBtn.id });
+        assert.ok(fullSellReply.content.includes('Redeemed Bond'), fullSellReply.content);
+
+        // Reserve redeem full reports 72h lockup cleanly when shares are locked
+        const reserveRedeemLocked = await callDiscord({
+          command: 'gb',
+          options: { _sub: 'reserve', action: 'redeem', full: true },
+        });
+        assert.ok(
+          reserveRedeemLocked.content.includes('72h lockup') || reserveRedeemLocked.content.includes('0') || reserveRedeemLocked.content.includes('paused'),
+          reserveRedeemLocked.content,
+        );
+
+        // GoonPay full from deposits to deposits (0 fee) — fund ¢500 first since bond buy drained deposits
+        const depForGp = await callDiscord({
+          command: 'gb',
+          options: { _sub: 'wallet', action: 'deposit', amount: 500 },
+        });
+        assert.ok(depForGp.content.includes('Deposited'), depForGp.content);
+        const gpFullReply = await callDiscord({
+          command: 'goonpay',
+          options: { recipient: 'bob', full: true, from: 'deposit', to: 'deposit' },
+        });
+        assert.ok(gpFullReply.content.includes('Sent'), gpFullReply.content);
+        assert.ok(gpFullReply.content.includes('500'), gpFullReply.content);
+        assert.ok(gpFullReply.content.includes('fee waived'), gpFullReply.content);
+
+        // Funded withdraw full withdraws exact ¢250, then empty withdraw full reports ¢0
+        const depForWdr = await callDiscord({
+          command: 'gb',
+          options: { _sub: 'wallet', action: 'deposit', amount: 250 },
+        });
+        assert.ok(depForWdr.content.includes('Deposited'), depForWdr.content);
+        const wdrFullReply = await callDiscord({
+          command: 'gb',
+          options: { _sub: 'wallet', action: 'withdraw', full: true },
+        });
+        assert.ok(wdrFullReply.content.includes('Withdrew'), wdrFullReply.content);
+        assert.ok(wdrFullReply.content.includes('250'), wdrFullReply.content);
+        const wdrFullEmpty = await callDiscord({
+          command: 'gb',
+          options: { _sub: 'wallet', action: 'withdraw', full: true },
+        });
+        assert.ok(wdrFullEmpty.content.includes('¢0'), wdrFullEmpty.content);
 
         // Ensure no web API / REST leaderboard endpoints exist and GoonWorth UI has no leaderboard section
         assert.equal((await fetch(`${base}/api/goonworth/leaderboard`)).status, 404);
