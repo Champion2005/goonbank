@@ -134,8 +134,18 @@ const MAX_BODY_BYTES = 16 * 1024;
 
 const VALID_ACTIVITY_TYPES = new Set<ActivityFilterType>([
   'all',
+  'cash',
+  'goonpay',
+  'reserve',
+  'bonds',
+  'loans',
+  'other',
   'deposit',
   'withdrawal',
+  'goonpay_sent',
+  'goonpay_received',
+  'reserve_stake',
+  'reserve_redeem',
   'borrow',
   'repayment',
   'collateral_seizure',
@@ -470,7 +480,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         now,
         liveVaultBalance: vaultState.vaultBalance,
         poolUtilizationCap: config.loans.poolUtilizationCap,
-      }).baseDailyRateBps,
+      }).policyDailyRateBps,
       utilizationPct: loanPool.utilizationPct,
     };
     const goonScore = db.getGoonScore(session.discordId, config.loans, now, effectiveRateContext);
@@ -1640,7 +1650,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             config.loans.poolUtilizationCap,
           );
           const rateContext: LoanRateContext = {
-            fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+            fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
             utilizationPct: loanPool.utilizationPct,
           };
           const ownerDisplayMap = db.getKnownOwnersMap();
@@ -1662,7 +1672,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               loans: snap.myLoans,
               tiers: getLoanTiers(config.loans, rateContext),
               loanPricing: {
-                fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+                fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
                 utilizationPct: loanPool.utilizationPct,
                 utilizationSurchargeBps: computeLoanUtilizationSurchargeBps(loanPool.utilizationPct),
               },
@@ -2747,7 +2757,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           config.loans.poolUtilizationCap,
         );
         const rateContext: LoanRateContext = {
-          fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+          fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
           utilizationPct: loanPool.utilizationPct,
         };
         const utilizationSurchargeBps = computeLoanUtilizationSurchargeBps(loanPool.utilizationPct);
@@ -2920,7 +2930,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           poolUtilizationCap: config.loans.poolUtilizationCap,
         });
         const rateContext: LoanRateContext = {
-          fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+          fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
           utilizationPct: loanPool.utilizationPct,
         };
         const utilizationSurchargeBps = computeLoanUtilizationSurchargeBps(loanPool.utilizationPct);
@@ -2947,7 +2957,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             terms: config.loans,
             tiers: getLoanTiers(config.loans, rateContext),
             loanPricing: {
-              fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+              fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
               utilizationPct: loanPool.utilizationPct,
               utilizationSurchargeBps,
             },
@@ -3289,7 +3299,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         });
         const breakdown = db.getBalanceBreakdown(resolvedOwner, now);
         const goonScore = db.getGoonScore(resolvedOwner, config.loans, now, {
-          fedBaseDailyRateBps: fedDecision.baseDailyRateBps,
+          fedBaseDailyRateBps: fedDecision.policyDailyRateBps,
           utilizationPct: loanPool.utilizationPct,
         });
         const openLoan = db.getOpenLoanByOwner(resolvedOwner);

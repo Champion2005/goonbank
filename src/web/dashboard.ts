@@ -228,6 +228,21 @@ ${API_DOCS_PAGE_HTML}
     </section>
   </div>
 
+  <!-- Borrow Confirmation Modal -->
+  <div id="borrowConfirmModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="borrowConfirmHeading">
+    <section class="modal-dialog" id="borrowConfirmBox" style="max-width:560px;">
+      <div class="section-head">
+        <h2 class="section-title" id="borrowConfirmHeading">Confirm Loan</h2>
+        <button type="button" id="closeBorrowConfirmBtn" class="btn ghost" aria-label="Close confirmation">Close</button>
+      </div>
+      <div id="borrowConfirmBody"></div>
+      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:18px;flex-wrap:wrap;">
+        <button type="button" id="cancelBorrowConfirmBtn" class="btn ghost">Cancel</button>
+        <button type="button" id="confirmBorrowSubmitBtn" class="btn">Confirm &amp; Borrow</button>
+      </div>
+    </section>
+  </div>
+
   <script>
     const state = {
       data: null,
@@ -925,26 +940,119 @@ ${API_DOCS_PAGE_HTML}
           });
         });
 
-        document.getElementById('borrowLoanForm').addEventListener('submit', async (e) => {
+        document.getElementById('borrowLoanForm').addEventListener('submit', (e) => {
           e.preventDefault();
-          const btn = document.getElementById('borrowLoanBtn');
           const amt = parseNumInput(document.getElementById('borrowLoanAmount').value);
           if (!Number.isFinite(amt) || amt < 1) {
             showInlineStatus('loanActionFeedback', 'Enter a valid loan amount.', 'error');
             return;
           }
-          btn.disabled = true;
-          try {
-            const res = await apiMutate('POST', '/api/actions/borrow', { amount: amt });
-            showInlineStatus('loanActionFeedback', 'Loan #' + res.loan.id + ' for ' + fmtNum(amt) + ' CC disbursed to your Clod wallet.', 'ok');
-            await load();
-          } catch (err) {
-            showInlineStatus('loanActionFeedback', err.message, 'error');
-          } finally {
-            btn.disabled = false;
+          if (amt > maxB + 0.0001) {
+            showInlineStatus('loanActionFeedback', 'Amount exceeds your max borrowable limit of ' + fmtNum(maxB) + ' CC.', 'error');
+            return;
           }
+          openBorrowConfirmModal(amt);
         });
       }
+    }
+
+    let pendingBorrowAmount = null;
+
+    function closeBorrowConfirmModal() {
+      pendingBorrowAmount = null;
+      document.getElementById('borrowConfirmModal')?.classList.remove('open');
+    }
+
+    function openBorrowConfirmModal(amt) {
+      const d = state.data;
+      if (!d || !d.me) return;
+      const acct = d.me.account;
+      const lt = d.config?.loans ?? { termDays: 7, defaultDailyRateBps: 10000, poolUtilizationCap: 0.75 };
+      const termDays = Number(lt.termDays || 7);
+      const tier = acct.goonScore?.tier || getLoanTiers()[1] || getLoanTiers()[0];
+      const lpPricing = d.config?.loanPricing || { fedBaseDailyRateBps: d.fed?.policyDailyRateBps ?? 100, utilizationSurchargeBps: 0 };
+      const fedBps = typeof tier.fedBaseDailyRateBps === 'number' ? tier.fedBaseDailyRateBps : (lpPricing.fedBaseDailyRateBps ?? 100);
+      const spreadBps = typeof tier.spreadOverFedBps === 'number' ? tier.spreadOverFedBps : Math.max(0, tier.dailyRateBps - fedBps);
+
+      // Compute mid-utilization surcharge matching underwriteAndReserveLoan
+      const pool = d.loanPool;
+      let surchargeBps = typeof tier.utilizationSurchargeBps === 'number' ? tier.utilizationSurchargeBps : (lpPricing.utilizationSurchargeBps ?? 0);
+      if (pool && pool.totalLoanPool > 0) {
+        const preUtil = Number(pool.utilizationPct || 0);
+        const postUtil = ((Number(pool.outstandingPrincipal || 0) + amt) / pool.totalLoanPool) * 100;
+        const midUtil = (preUtil + postUtil) / 2;
+        surchargeBps = midUtil > 50 ? Math.min(250, Math.round((midUtil - 50) * 10)) : 0;
+      }
+
+      const effRateBps = fedBps + spreadBps + surchargeBps;
+      const effRate = effRateBps / 10000;
+      const rateFormula = 'Fed Policy ' + (fedBps / 100).toFixed(2) + '% + ' + (spreadBps / 100).toFixed(0) + '% spread' +
+        (surchargeBps > 0 ? (' + ' + (surchargeBps / 100).toFixed(2) + '% utilization') : '');
+
+      const earnedUncol = Number(acct.earnedUncollateralizedCap || 0);
+      const totalPool = Number(pool?.totalLoanPool || 0);
+      const maxUnsecured = totalPool > 0 ? Math.max(earnedUncol, Math.floor(totalPool * 0.25)) : earnedUncol;
+      const mult = Number(tier.collateralMultiplier || 5);
+      const collateralReq = amt <= earnedUncol
+        ? 0
+        : Math.max(Math.ceil((amt / mult) * 100) / 100, Math.max(0, Math.round((amt - maxUnsecured) * 100) / 100));
+
+      const day1Total = Math.round(amt * (1 + effRate) * 100) / 100;
+      const day1Int = Math.max(0, Math.round((day1Total - amt) * 100) / 100);
+      const fullTotal = Math.round(amt * Math.pow(1 + effRate, termDays) * 100) / 100;
+      const fullInt = Math.max(0, Math.round((fullTotal - amt) * 100) / 100);
+      const dueIso = new Date(Date.now() + termDays * 86400000).toISOString();
+
+      pendingBorrowAmount = amt;
+      const body = document.getElementById('borrowConfirmBody');
+      const submitBtn = document.getElementById('confirmBorrowSubmitBtn');
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Confirm & Borrow ' + fmtNum(amt) + ' CC';
+      }
+      if (body) {
+        body.innerHTML =
+          '<div class="grid-2" style="margin-bottom:14px;">' +
+            '<div class="mini-stat">' +
+              '<div class="k">Borrow Amount</div>' +
+              '<div class="v gold">' + fmtNum(amt) + ' CC</div>' +
+              '<div class="muted" style="font-size:11px;margin-top:4px;">Sent to your Clod wallet</div>' +
+            '</div>' +
+            '<div class="mini-stat">' +
+              '<div class="k">Locked Daily Rate</div>' +
+              '<div class="v">' + (effRateBps / 100).toFixed(2) + '% / day</div>' +
+              '<div class="muted" style="font-size:11px;margin-top:4px;">' + esc(rateFormula) + '</div>' +
+            '</div>' +
+            '<div class="mini-stat">' +
+              '<div class="k">Collateral Locked</div>' +
+              '<div class="v ' + (collateralReq > 0 ? 'gold' : 'pos') + '">' + (collateralReq > 0 ? fmtNum(collateralReq) + ' CC' : '0 CC · Uncollateralized') + '</div>' +
+              '<div class="muted" style="font-size:11px;margin-top:4px;">' + (collateralReq > 0 ? 'Frozen until paid in full' : 'Within earned uncollateralized cap') + '</div>' +
+            '</div>' +
+            '<div class="mini-stat">' +
+              '<div class="k">Term &amp; Due Date</div>' +
+              '<div class="v">' + termDays + ' days</div>' +
+              '<div class="muted" style="font-size:11px;margin-top:4px;">' + esc(fmtUtc(dueIso)) + '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="grid-2" style="margin-bottom:14px;">' +
+            '<div class="mini-stat">' +
+              '<div class="k">Est. 1-Day Payoff</div>' +
+              '<div class="v">' + fmtNum(day1Total) + ' CC</div>' +
+              '<div class="muted" style="font-size:11px;margin-top:4px;">+' + fmtNum(day1Int) + ' CC interest</div>' +
+            '</div>' +
+            '<div class="mini-stat">' +
+              '<div class="k">Est. ' + termDays + '-Day Full-Term Payoff</div>' +
+              '<div class="v gold">' + fmtNum(fullTotal) + ' CC</div>' +
+              '<div class="muted" style="font-size:11px;margin-top:4px;">+' + fmtNum(fullInt) + ' CC interest</div>' +
+            '</div>' +
+          '</div>' +
+          '<ul class="muted" style="font-size:12px;line-height:1.6;padding-left:18px;margin:0;display:flex;flex-direction:column;gap:4px;">' +
+            '<li>Interest compounds continuously from disbursement. You can repay early anytime from Wallet or GoonBank deposits.</li>' +
+            '<li>Locked collateral stays frozen in GoonBank until the loan is paid in full.</li>' +
+            '<li>If unpaid after ' + termDays + ' days, the loan defaults at ' + (lt.defaultDailyRateBps / 100) + '%/day, locked collateral is seized, and future deposits are garnished.</li>' +
+          '</ul>';
+      }
+      document.getElementById('borrowConfirmModal')?.classList.add('open');
     }
 
     async function inspectLoanById(loanId) {
@@ -1646,8 +1754,40 @@ ${API_DOCS_CLIENT_SCRIPT}
       }
     });
 
+    document.getElementById('closeBorrowConfirmBtn')?.addEventListener('click', closeBorrowConfirmModal);
+    document.getElementById('cancelBorrowConfirmBtn')?.addEventListener('click', closeBorrowConfirmModal);
+    document.getElementById('borrowConfirmModal')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) closeBorrowConfirmModal();
+    });
+    document.getElementById('confirmBorrowSubmitBtn')?.addEventListener('click', async () => {
+      const amt = pendingBorrowAmount;
+      if (!Number.isFinite(amt) || amt < 1) {
+        closeBorrowConfirmModal();
+        return;
+      }
+      const btn = document.getElementById('confirmBorrowSubmitBtn');
+      const formBtn = document.getElementById('borrowLoanBtn');
+      if (btn) btn.disabled = true;
+      if (formBtn) formBtn.disabled = true;
+      try {
+        const res = await apiMutate('POST', '/api/actions/borrow', { amount: amt });
+        closeBorrowConfirmModal();
+        showInlineStatus('loanActionFeedback', 'Loan #' + res.loan.id + ' for ' + fmtNum(amt) + ' CC disbursed to your Clod wallet.', 'ok');
+        await load();
+      } catch (err) {
+        closeBorrowConfirmModal();
+        showInlineStatus('loanActionFeedback', err.message, 'error');
+      } finally {
+        if (btn) btn.disabled = false;
+        if (formBtn) formBtn.disabled = false;
+      }
+    });
+
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeLoanDetailModal();
+      if (e.key === 'Escape') {
+        closeLoanDetailModal();
+        closeBorrowConfirmModal();
+      }
     });
 
     document.getElementById('page-account')?.addEventListener('click', (e) => {

@@ -288,13 +288,55 @@ ${BONDS_SUBPAGE_HTML}
             </div>
           </section>
 
-          <!-- Section D: Collapsed Pool Internals & 7-Day Revenue -->
+          <!-- Section D: Collapsed Pool Internals & Daily P/L -->
           <details class="acct-drawer" id="resInternalsDrawer">
             <summary class="acct-drawer-summary">
-              <span>Pool Internals &amp; 7-Day Revenue</span>
-              <span class="acct-drawer-chevron" aria-hidden="true">▸</span>
+              <span>Pool Internals &amp; Daily P/L</span>
+              <span style="display:inline-flex;align-items:center;gap:12px;">
+                <span class="mono muted" id="resDrawerPnlPreview" style="font-size:12px;font-weight:400;">Syncing daily P/L...</span>
+                <span class="acct-drawer-chevron" aria-hidden="true">▸</span>
+              </span>
             </summary>
             <div class="acct-drawer-body stack">
+              <div class="grid-4" style="margin-bottom:0;">
+                <div class="mini-stat">
+                  <div class="k">Net Daily Pool P/L</div>
+                  <div class="v" id="resDailyNetPnl">—</div>
+                  <div class="muted" style="font-size:11px;margin-top:4px;" id="resDailyNetPct">—</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="k" id="resUserDailyPnlLabel">Est. Daily per 100k CC</div>
+                  <div class="v" id="resUserDailyPnl">—</div>
+                  <div class="muted" style="font-size:11px;margin-top:4px;" id="resUserDailyPnlSub">At current 7d run rate</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="k">Daily Fee Revenue</div>
+                  <div class="v pos" id="resDailyRev">—</div>
+                  <div class="muted" style="font-size:11px;margin-top:4px;" id="resRev24h">Last 24h —</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="k">Daily Pool Costs</div>
+                  <div class="v neg" id="resDailyCosts">—</div>
+                  <div class="muted" style="font-size:11px;margin-top:4px;" id="resDailyCostsSub">Bonds — · Tax —</div>
+                </div>
+              </div>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>7-Day Pool P/L Item</th>
+                      <th class="num">Daily Avg</th>
+                      <th class="num">Last 7 Days</th>
+                      <th class="num">Lifetime</th>
+                    </tr>
+                  </thead>
+                  <tbody id="reserveRevenueBody">
+                    <tr><td colspan="4" class="empty">No revenue recorded yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
               <div class="grid-4" style="margin-bottom:0;">
                 <div class="mini-stat">
                   <div class="k">Pool Equity</div>
@@ -314,28 +356,21 @@ ${BONDS_SUBPAGE_HTML}
                 </div>
               </div>
 
-              <div class="muted" id="resInternalsNote" style="font-size:12px;line-height:1.55;">
-                Est. 7d fee yield: — · Pool capital also pays Clod&rsquo;s 1% daily wealth tax.
-              </div>
-
-              <div class="muted mono" id="resNavBreakdown" style="font-size:11.5px;line-height:1.6;">
-                Vault + Loans + ClodStreet Backing − Deposits − Active Bonds = Reserve Equity
-              </div>
-
               <div class="table-wrap">
                 <table>
                   <thead>
                     <tr>
-                      <th>Revenue Source</th>
-                      <th class="num">Last 7 Days</th>
-                      <th class="num">Lifetime</th>
+                      <th>Share Price Math</th>
+                      <th class="num">Value</th>
                     </tr>
                   </thead>
-                  <tbody id="reserveRevenueBody">
-                    <tr><td colspan="3" class="empty">No revenue recorded yet.</td></tr>
+                  <tbody id="resNavBody">
+                    <tr><td colspan="2" class="empty">Syncing balance sheet...</td></tr>
                   </tbody>
                 </table>
               </div>
+
+              <p class="muted" style="font-size:12px;line-height:1.55;">Your share count stays fixed unless you stake or redeem. Pool profits and costs move the Share Price instead.</p>
             </div>
           </details>
         </div>
@@ -565,23 +600,45 @@ ${ACTIVITY_SUBPAGE_HTML}
           </section>
 
           <section class="card">
-            <div class="section-head">
+            <div class="section-head" style="margin-bottom:10px;">
               <h2 class="section-title">All Transactions</h2>
               <div class="filter-bar">
                 <select id="adminActivityTypeFilter" class="select" aria-label="Filter all activity by type">
-                  <option value="all" selected>All types</option>
-                  <option value="deposit">Deposits</option>
-                  <option value="withdrawal">Withdrawals</option>
-                  <option value="borrow">Loan: Borrow</option>
-                  <option value="repayment">Loan: Repayment</option>
-                  <option value="collateral_seizure">Collateral Seizure</option>
-                  <option value="bond_buy">GoonBank Bond: Buy</option>
-                  <option value="bond_mature">GoonBank Bond: Matured</option>
-                  <option value="bond_redeem">GoonBank Bond: Early Sell</option>
-                  <option value="cross_collateral_seizure">Cross-Collateral Seizure</option>
-                  <option value="wealth_tax">Wealth Tax</option>
-                  <option value="interest">Interest</option>
-                  <option value="seed">Seeds</option>
+                  <option value="all" selected>All transactions</option>
+                  <optgroup label="Cash">
+                    <option value="cash">All Cash</option>
+                    <option value="deposit">Deposits</option>
+                    <option value="withdrawal">Withdrawals</option>
+                  </optgroup>
+                  <optgroup label="GoonPay™">
+                    <option value="goonpay">All GoonPay™</option>
+                    <option value="goonpay_sent">Sent</option>
+                    <option value="goonpay_received">Received</option>
+                  </optgroup>
+                  <optgroup label="Reserve Pool">
+                    <option value="reserve">All Reserve Pool</option>
+                    <option value="reserve_stake">Stake</option>
+                    <option value="reserve_redeem">Redeem</option>
+                    <option value="seed">Legacy Seeds</option>
+                  </optgroup>
+                  <optgroup label="Bonds">
+                    <option value="bonds">All Bonds</option>
+                    <option value="bond_buy">Buy</option>
+                    <option value="bond_mature">Matured</option>
+                    <option value="bond_redeem">Early Sell</option>
+                  </optgroup>
+                  <optgroup label="Loans">
+                    <option value="loans">All Loans</option>
+                    <option value="borrow">Borrow</option>
+                    <option value="repayment">Repayment</option>
+                    <option value="collateral_seizure">Collateral Seizure</option>
+                  </optgroup>
+                  <optgroup label="Tax &amp; Other">
+                    <option value="other">All Tax &amp; Other</option>
+                    <option value="wealth_tax">Wealth Tax</option>
+                    <option value="cross_collateral_seizure">XC Seizure</option>
+                    <option value="interest">Interest</option>
+                  </optgroup>
                 </select>
                 <select id="adminActivityOwnerFilter" class="select" aria-label="Filter all activity by person">
                   <option value="all" selected>All people</option>
@@ -592,6 +649,16 @@ ${ACTIVITY_SUBPAGE_HTML}
                   <option value="100">100 / page</option>
                 </select>
               </div>
+            </div>
+
+            <div class="tabs" id="adminActivityCatTabs" role="tablist" aria-label="Filter all transactions by category" style="margin-bottom:14px;">
+              <button type="button" class="tab active" data-act-cat="all">All</button>
+              <button type="button" class="tab" data-act-cat="cash">Cash</button>
+              <button type="button" class="tab" data-act-cat="goonpay">GoonPay™</button>
+              <button type="button" class="tab" data-act-cat="reserve">Reserve Pool</button>
+              <button type="button" class="tab" data-act-cat="bonds">Bonds</button>
+              <button type="button" class="tab" data-act-cat="loans">Loans</button>
+              <button type="button" class="tab" data-act-cat="other">Tax &amp; Other</button>
             </div>
             <div class="table-wrap">
               <table>
@@ -877,24 +944,95 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       setTxt('resAuthorizedShares', fmtNum(p.authorizedShares ?? p.totalShares ?? 0));
       setTxt('resPoolEquity', p.reserveEquity !== null && p.reserveEquity !== undefined ? (fmtNum(p.reserveEquity) + ' CC') : '—');
 
-      const internalsNote = document.getElementById('resInternalsNote');
-      if (internalsNote) {
-        const grossYield = Number(p.estDailyRevenueYieldPct || 0).toFixed(2);
-        internalsNote.textContent =
-          'Est. 7d fee yield: ' + grossYield + '%/d gross · Pool capital also pays Clod\u2019s 1% daily wealth tax.';
+      const pnlObj = data.pnl || {
+        revenue24h: 0,
+        dailyRevenue7dAvg: (rev.total7d || 0) / 7,
+        dailyGrossYieldPct: p.estDailyRevenueYieldPct || 0,
+        dailyBondCost: (rev.estBondYield7d || 0) / 7,
+        dailyOperatingProfit: (rev.operatingProfit7d || 0) / 7,
+        dailyWealthTax: (rev.wealthTaxReserveAbsorbed7d || 0) / 7,
+        wealthTaxSource: (rev.wealthTaxReserveAbsorbed7d || 0) > 0 ? 'observed_7d_avg' : 'estimated_1pct',
+        wealthTax7dEffective: rev.wealthTaxReserveAbsorbed7d || 0,
+        dailyNetPnl: 0,
+        dailyNetYieldPct: p.estRealDailyRevenueYieldPct || 0,
+        weeklyNetPnl: 0,
+        userEstDailyPnl: null,
+        per100kEstDailyPnl: 0,
+      };
+      const fmtSignedCc = (v) => {
+        const n = Number(v || 0);
+        return (n > 0 ? '+' : n < 0 ? '−' : '') + fmtNum(Math.abs(n)) + ' CC';
+      };
+      const fmtSignedPct = (v) => {
+        const n = Number(v || 0);
+        return (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(n).toFixed(2) + '%';
+      };
+
+      const dailyNet = Number(pnlObj.dailyNetPnl || 0);
+      const dailyNetPct = Number(pnlObj.dailyNetYieldPct || 0);
+      const netTone = dailyNet > 0 ? 'pos' : dailyNet < 0 ? 'neg' : 'muted';
+      const drawerPrevEl = document.getElementById('resDrawerPnlPreview');
+      if (drawerPrevEl) {
+        drawerPrevEl.textContent = 'Net daily ' + fmtSignedCc(dailyNet) + ' · ' + fmtSignedPct(dailyNetPct) + '/d';
+        drawerPrevEl.className = 'mono ' + netTone;
       }
 
-      const navEl = document.getElementById('resNavBreakdown');
-      if (navEl) {
-        const vb = fmtNum(p.vaultBalance || 0);
-        const lp = fmtNum(p.performingLoansPrincipal || 0);
-        const csb = fmtNum(p.clodStreetBacking || 0);
-        const dep = fmtNum(p.totalDeposits || 0);
-        const bnd = fmtNum(p.activeBondsBookValue || 0);
-        const eq = p.reserveEquity !== null && p.reserveEquity !== undefined ? fmtNum(p.reserveEquity) : '—';
-        navEl.textContent =
-          'Vault ' + vb + ' + Loans ' + lp + ' + ClodStreet Backing ' + csb +
-          ' − Deposits ' + dep + ' − Active Bonds ' + bnd + ' = Reserve Equity ' + eq + ' CC';
+      const netPnlEl = document.getElementById('resDailyNetPnl');
+      if (netPnlEl) {
+        netPnlEl.textContent = fmtSignedCc(dailyNet) + '/d';
+        netPnlEl.className = 'v ' + netTone;
+      }
+      setTxt('resDailyNetPct', fmtSignedPct(dailyNetPct) + ' per day');
+
+      const userPnlLabelEl = document.getElementById('resUserDailyPnlLabel');
+      const userPnlEl = document.getElementById('resUserDailyPnl');
+      const userPnlSubEl = document.getElementById('resUserDailyPnlSub');
+      if (hasShares && u && pnlObj.userEstDailyPnl !== null) {
+        const uDaily = Number(pnlObj.userEstDailyPnl || 0);
+        if (userPnlLabelEl) userPnlLabelEl.textContent = 'Your Est. Daily P/L';
+        if (userPnlEl) {
+          userPnlEl.textContent = fmtSignedCc(uDaily) + '/d';
+          userPnlEl.className = 'v ' + (uDaily > 0 ? 'pos' : uDaily < 0 ? 'neg' : 'muted');
+        }
+        const ownershipPct = typeof u.ownershipPct === 'number' ? u.ownershipPct : 0;
+        if (userPnlSubEl) userPnlSubEl.textContent = 'Based on ' + ownershipPct.toFixed(2) + '% ownership';
+      } else {
+        const p100k = Number(pnlObj.per100kEstDailyPnl || 0);
+        if (userPnlLabelEl) userPnlLabelEl.textContent = 'Est. Daily per 100k CC';
+        if (userPnlEl) {
+          userPnlEl.textContent = fmtSignedCc(p100k) + '/d';
+          userPnlEl.className = 'v ' + (p100k > 0 ? 'pos' : p100k < 0 ? 'neg' : 'muted');
+        }
+        if (userPnlSubEl) userPnlSubEl.textContent = 'At current 7d run rate';
+      }
+
+      const dRev = Number(pnlObj.dailyRevenue7dAvg || 0);
+      const dBond = Number(pnlObj.dailyBondCost || 0);
+      const dTax = Number(pnlObj.dailyWealthTax || 0);
+      const dCosts = dBond + dTax;
+      setTxt('resDailyRev', '+' + fmtNum(dRev) + ' CC/d');
+      setTxt('resRev24h', 'Last 24h +' + fmtNum(pnlObj.revenue24h || 0) + ' CC');
+      setTxt('resDailyCosts', '−' + fmtNum(dCosts) + ' CC/d');
+      setTxt('resDailyCostsSub', 'Bonds −' + fmtNum(dBond) + ' · Tax −' + fmtNum(dTax));
+
+      const navBody = document.getElementById('resNavBody');
+      if (navBody) {
+        const navRows = [
+          ['Vault Cash', fmtNum(p.vaultBalance || 0) + ' CC', 'pos', '+'],
+          ['Performing Loans', fmtNum(p.performingLoansPrincipal || 0) + ' CC', 'pos', '+'],
+          ['ClodStreet Backing', fmtNum(p.clodStreetBacking || 0) + ' CC', 'pos', '+'],
+          ['Customer Deposits', fmtNum(p.totalDeposits || 0) + ' CC', 'neg', '−'],
+          ['Active Bonds', fmtNum(p.activeBondsBookValue || 0) + ' CC', 'neg', '−'],
+          ['Reserve Equity', (p.reserveEquity !== null && p.reserveEquity !== undefined ? fmtNum(p.reserveEquity) : '—') + ' CC', 'gold', '='],
+          ['Circulating Shares', fmtNum(p.totalShares || 0) + ' shares', 'muted', '÷'],
+          ['Share Price', fmtNumFixed(sharePrice, 2) + ' CC', 'gold', '='],
+        ];
+        navBody.innerHTML = navRows.map((r, i) => (
+          '<tr' + (i === 5 || i === 7 ? ' style="border-top:1px solid var(--border-gold);font-weight:600;"' : '') + '>' +
+            '<td>' + esc(r[0]) + '</td>' +
+            '<td class="num ' + r[2] + '">' + r[3] + ' ' + esc(r[1]) + '</td>' +
+          '</tr>'
+        )).join('');
       }
 
       const cs = data.clodStreetTreasury || null;
@@ -932,23 +1070,41 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         const bondSellLife = Number(rev.bySourceLifetime?.bond_sell_spread || 0);
         const gp7d = Number(rev.bySource7d?.goonpay_fee || 0);
         const gpLife = Number(rev.bySourceLifetime?.goonpay_fee || 0);
-        const tot7d = cs7d + loan7d + bondBuy7d + bondSell7d + gp7d;
-        const totLife = csLife + loanLife + bondBuyLife + bondSellLife + gpLife;
+        const totRev7d = cs7d + loan7d + bondBuy7d + bondSell7d + gp7d;
+        const totRevLife = csLife + loanLife + bondBuyLife + bondSellLife + gpLife;
+        const bondCost7d = Number(rev.estBondYield7d || 0);
+        const wt7d = Number(pnlObj.wealthTax7dEffective || 0);
+        const wtSub = pnlObj.wealthTaxSource === 'observed_7d_avg' ? 'Observed 7d avg' : 'Estimated 1% daily';
+        const net7d = totRev7d - bondCost7d - wt7d;
+        const netDaily = Number(pnlObj.dailyNetPnl || (net7d / 7));
+
         const rows = [
-          ['ClodStreet fee share · 75%', cs7d, csLife, false],
-          ['Loan interest', loan7d, loanLife, false],
-          ['Bond buy spreads', bondBuy7d, bondBuyLife, false],
-          ['Bond early-exit spreads', bondSell7d, bondSellLife, false],
-          ['GoonPay fees', gp7d, gpLife, false],
-          ['Total', tot7d, totLife, true],
+          { label: 'ClodStreet Fee Share · 75%', sub: null, d: cs7d / 7, w: cs7d, l: csLife, cls: 'pos', sign: '+', bold: false, sep: false },
+          { label: 'Loan Interest', sub: null, d: loan7d / 7, w: loan7d, l: loanLife, cls: 'pos', sign: '+', bold: false, sep: false },
+          { label: 'Bond Buy Spreads', sub: null, d: bondBuy7d / 7, w: bondBuy7d, l: bondBuyLife, cls: 'pos', sign: '+', bold: false, sep: false },
+          { label: 'Bond Early-Exit Spreads', sub: null, d: bondSell7d / 7, w: bondSell7d, l: bondSellLife, cls: 'pos', sign: '+', bold: false, sep: false },
+          { label: 'GoonPay Fees', sub: null, d: gp7d / 7, w: gp7d, l: gpLife, cls: 'pos', sign: '+', bold: false, sep: false },
+          { label: 'Total Fee Revenue', sub: null, d: totRev7d / 7, w: totRev7d, l: totRevLife, cls: 'pos', sign: '+', bold: true, sep: true },
+          { label: 'Bond Interest Accrued', sub: 'Cost', d: bondCost7d / 7, w: bondCost7d, l: null, cls: 'neg', sign: '−', bold: false, sep: false },
+          { label: 'Wealth Tax on Pool · 1%', sub: wtSub, d: wt7d / 7, w: wt7d, l: null, cls: 'neg', sign: '−', bold: false, sep: false },
+          { label: 'Net Pool P/L', sub: null, d: netDaily, w: net7d, l: null, cls: netDaily > 0 ? 'pos' : netDaily < 0 ? 'neg' : 'muted', sign: netDaily > 0 ? '+' : netDaily < 0 ? '−' : '', bold: true, sep: true },
         ];
-        revBody.innerHTML = rows.map((r) => (
-          '<tr' + (r[3] ? ' style="border-top:1px solid var(--border-gold);font-weight:600;"' : '') + '>' +
-            '<td>' + esc(r[0]) + '</td>' +
-            '<td class="num ' + (r[3] ? 'gold' : 'pos') + '">+' + fmtNum(r[1]) + '</td>' +
-            '<td class="num' + (r[3] ? ' gold' : '') + '">' + fmtNum(r[2]) + '</td>' +
-          '</tr>'
-        )).join('');
+        revBody.innerHTML = rows.map((r) => {
+          const styleAttr = r.sep ? ' style="border-top:1px solid var(--border-gold);font-weight:600;"' : (r.bold ? ' style="font-weight:600;"' : '');
+          const subHtml = r.sub ? '<div class="muted" style="font-size:11px;font-weight:400;">' + esc(r.sub) + '</div>' : '';
+          const dVal = r.label === 'Net Pool P/L' ? Math.abs(r.d) : r.d;
+          const wSign = r.label === 'Net Pool P/L' ? (r.w > 0 ? '+' : r.w < 0 ? '−' : '') : r.sign;
+          const wVal = r.label === 'Net Pool P/L' ? Math.abs(r.w) : r.w;
+          const wCls = r.label === 'Net Pool P/L' ? (r.w > 0 ? 'pos' : r.w < 0 ? 'neg' : 'muted') : r.cls;
+          return (
+            '<tr' + styleAttr + '>' +
+              '<td><div>' + esc(r.label) + '</div>' + subHtml + '</td>' +
+              '<td class="num ' + r.cls + '">' + r.sign + fmtNum(dVal) + '</td>' +
+              '<td class="num ' + wCls + '">' + wSign + fmtNum(wVal) + '</td>' +
+              '<td class="num">' + (r.l === null ? '—' : fmtNum(r.l)) + '</td>' +
+            '</tr>'
+          );
+        }).join('');
       }
 
       const lotsBody = document.getElementById('reserveLotsBody');

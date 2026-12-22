@@ -293,7 +293,11 @@ export interface HistoryItem {
     | 'bond_mature'
     | 'bond_redeem'
     | 'cross_collateral_seizure'
-    | 'wealth_tax';
+    | 'wealth_tax'
+    | 'reserve_stake'
+    | 'reserve_redeem'
+    | 'goonpay_sent'
+    | 'goonpay_received';
   id: string;
   clodOwner: string;
   amount: number;
@@ -312,6 +316,14 @@ export interface HistoryItem {
   detail?: string | null;
 }
 
+export type ActivityCategoryFilter =
+  | 'cash'
+  | 'goonpay'
+  | 'reserve'
+  | 'bonds'
+  | 'loans'
+  | 'other';
+
 export type ActivityItemType =
   | 'deposit'
   | 'withdrawal'
@@ -324,9 +336,22 @@ export type ActivityItemType =
   | 'bond_mature'
   | 'bond_redeem'
   | 'cross_collateral_seizure'
-  | 'wealth_tax';
+  | 'wealth_tax'
+  | 'reserve_stake'
+  | 'reserve_redeem'
+  | 'goonpay_sent'
+  | 'goonpay_received';
 
-export type ActivityFilterType = 'all' | ActivityItemType;
+export const ACTIVITY_CATEGORY_TYPES: Record<ActivityCategoryFilter, ActivityItemType[]> = {
+  cash: ['deposit', 'withdrawal'],
+  goonpay: ['goonpay_sent', 'goonpay_received'],
+  reserve: ['reserve_stake', 'reserve_redeem', 'seed'],
+  bonds: ['bond_buy', 'bond_mature', 'bond_redeem'],
+  loans: ['borrow', 'repayment', 'collateral_seizure'],
+  other: ['wealth_tax', 'cross_collateral_seizure', 'interest'],
+};
+
+export type ActivityFilterType = 'all' | ActivityCategoryFilter | ActivityItemType;
 
 export interface ActivityRecord {
   type: ActivityItemType;
@@ -5139,6 +5164,59 @@ export class GoonBankDB {
     };
   }
 
+  private formatActivityDetail(type: string, rawDetail: string | null): string | null {
+    if (!rawDetail) return null;
+    if (type === 'reserve_stake' || type === 'reserve_redeem') {
+      const parts = rawDetail.split('|');
+      if (parts.length < 4) return rawDetail;
+      const shares = fromUnits(Number(parts[0]) || 0);
+      const price = Math.round(((Number(parts[1]) || 0) / 10_000) * 100) / 100;
+      const fee = fromUnits(Number(parts[2]) || 0);
+      const note = parts.slice(3).join('|').trim();
+      const fmtFixed = (n: number) =>
+        n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const fmtClean = (n: number) => {
+        const hasFrac = Math.round(n * 100) % 100 !== 0;
+        return n.toLocaleString('en-US', {
+          minimumFractionDigits: hasFrac ? 2 : 0,
+          maximumFractionDigits: 2,
+        });
+      };
+      const out: string[] = [`${fmtClean(shares)} shares at ${fmtFixed(price)} CC`];
+      if (type === 'reserve_stake') {
+        if (/wallet/i.test(note)) out.push('From wallet');
+        else if (/deposit/i.test(note)) out.push('From deposits');
+      } else if (fee > 0) {
+        out.push(`${fmtClean(fee)} CC fee`);
+      }
+      return out.join(' · ');
+    }
+    if (type === 'goonpay_sent' || type === 'goonpay_received') {
+      const parts = rawDetail.split('|');
+      if (parts.length < 6) return rawDetail;
+      const peerLabel = parts[0]!.trim();
+      const fromSrc = parts[1] === 'deposit' ? 'Deposits' : 'Wallet';
+      const toSrc = parts[2] === 'deposit' ? 'Deposits' : 'Wallet';
+      const fee = fromUnits(Number(parts[3]) || 0);
+      const feeWaived = parts[4] === '1';
+      const memo = parts.slice(5).join('|').trim();
+      const fmtClean = (n: number) => {
+        const hasFrac = Math.round(n * 100) % 100 !== 0;
+        return n.toLocaleString('en-US', {
+          minimumFractionDigits: hasFrac ? 2 : 0,
+          maximumFractionDigits: 2,
+        });
+      };
+      const out: string[] = [peerLabel, `${fromSrc} → ${toSrc}`];
+      if (type === 'goonpay_sent' && !feeWaived && fee > 0) {
+        out.push(`${fmtClean(fee)} CC fee`);
+      }
+      if (memo) out.push(memo);
+      return out.join(' · ');
+    }
+    return rawDetail;
+  }
+
   public getUserHistory(clodOwner: string, limit = 25): HistoryItem[] {
     const rows = this.sqlite
       .prepare(
@@ -5161,7 +5239,7 @@ export class GoonBankDB {
              amount,
              status,
              created_at,
-             NULL AS detail
+             CASE WHEN clod_request_id LIKE 'br-wdr-%' THEN 'To ClodStreet' ELSE NULL END AS detail
            FROM withdrawals
            WHERE clod_owner = ?
            UNION ALL
@@ -5194,7 +5272,7 @@ export class GoonBankDB {
              principal AS amount,
              status,
              purchased_at AS created_at,
-             term_days || 'd @ ' || printf('%.2f', locked_daily_rate_bps / 100.0) || '%/d' AS detail
+             term_days || 'd · ' || printf('%.2f', locked_daily_rate_bps / 100.0) || '%/d' AS detail
            FROM bonds
            WHERE clod_owner = ?
            UNION ALL
@@ -5227,7 +5305,7 @@ export class GoonBankDB {
              interest_amount AS amount,
              'completed' AS status,
              created_at,
-             'Direct to wallet (' || run_date || ')' AS detail
+             'Direct to wallet · ' || run_date AS detail
            FROM interest_payouts
            WHERE clod_owner = ? AND status = 'sent'
            UNION ALL
@@ -5238,14 +5316,56 @@ export class GoonBankDB {
              deducted_amount AS amount,
              'completed' AS status,
              created_at,
-             '1% Clod wealth tax pass-through' AS detail
+             CASE
+               WHEN bond_deducted_amount > 0 AND bond_deducted_amount >= deducted_amount THEN '1% wealth tax · bonds'
+               WHEN bond_deducted_amount > 0 THEN '1% wealth tax · deposits + bonds'
+               ELSE '1% wealth tax · deposits'
+             END AS detail
            FROM wealth_tax_deductions
            WHERE clod_owner = ? AND deducted_amount > 0
+           UNION ALL
+           SELECT
+             CASE event_type WHEN 'stake' THEN 'reserve_stake' ELSE 'reserve_redeem' END AS type,
+             COALESCE(clod_entry_id, 'RES-' || id) AS id,
+             clod_owner,
+             amount_units AS amount,
+             'completed' AS status,
+             created_at,
+             CAST(ABS(shares_delta) AS TEXT) || '|' || CAST(share_price_e4 AS TEXT) || '|' || CAST(fee_units AS TEXT) || '|' || COALESCE(detail, '') AS detail
+           FROM reserve_share_events
+           WHERE clod_owner = ? AND event_type IN ('stake', 'redeem')
+           UNION ALL
+           SELECT
+             'goonpay_sent' AS type,
+             'GP-OUT-' || g.id AS id,
+             g.sender_id AS clod_owner,
+             g.amount AS amount,
+             'completed' AS status,
+             g.created_at,
+             'To ' || COALESCE(NULLIF(TRIM(ko.display_name), ''), g.recipient_id) || '|' || g.from_source || '|' || g.to_source || '|' || CAST(g.fee AS TEXT) || '|' || CAST(g.fee_waived AS TEXT) || '|' || COALESCE(g.memo, '') AS detail
+           FROM goonpay_transfers g
+           LEFT JOIN known_owners ko ON ko.clod_owner = g.recipient_id
+           WHERE g.sender_id = ?
+           UNION ALL
+           SELECT
+             'goonpay_received' AS type,
+             'GP-IN-' || g.id AS id,
+             g.recipient_id AS clod_owner,
+             g.amount AS amount,
+             'completed' AS status,
+             g.created_at,
+             'From ' || COALESCE(NULLIF(TRIM(ko.display_name), ''), g.sender_id) || '|' || g.from_source || '|' || g.to_source || '|' || CAST(g.fee AS TEXT) || '|' || CAST(g.fee_waived AS TEXT) || '|' || COALESCE(g.memo, '') AS detail
+           FROM goonpay_transfers g
+           LEFT JOIN known_owners ko ON ko.clod_owner = g.sender_id
+           WHERE g.recipient_id = ?
          )
          ORDER BY created_at DESC
          LIMIT ?`,
       )
       .all(
+        clodOwner,
+        clodOwner,
+        clodOwner,
         clodOwner,
         clodOwner,
         clodOwner,
@@ -5273,7 +5393,7 @@ export class GoonBankDB {
       amount: fromUnits(Number(r.amount)),
       status: r.status,
       createdAt: r.created_at,
-      detail: r.detail,
+      detail: this.formatActivityDetail(r.type, r.detail),
     }));
   }
 
@@ -5445,7 +5565,7 @@ export class GoonBankDB {
           amount,
           status,
           created_at,
-          NULL AS detail
+          CASE WHEN clod_request_id LIKE 'br-wdr-%' THEN 'To ClodStreet' ELSE NULL END AS detail
         FROM withdrawals
         UNION ALL
         SELECT
@@ -5485,7 +5605,7 @@ export class GoonBankDB {
           principal AS amount,
           status,
           purchased_at AS created_at,
-          term_days || 'd @ ' || printf('%.2f', locked_daily_rate_bps / 100.0) || '%/d' AS detail
+          term_days || 'd · ' || printf('%.2f', locked_daily_rate_bps / 100.0) || '%/d' AS detail
         FROM bonds
         UNION ALL
         SELECT
@@ -5516,7 +5636,7 @@ export class GoonBankDB {
           interest_amount AS amount,
           'completed' AS status,
           created_at,
-          'Direct to wallet (' || run_date || ')' AS detail
+          'Direct to wallet · ' || run_date AS detail
         FROM interest_payouts
         WHERE status = 'sent'
         UNION ALL
@@ -5527,9 +5647,46 @@ export class GoonBankDB {
           deducted_amount AS amount,
           'completed' AS status,
           created_at,
-          '1% Clod wealth tax pass-through' AS detail
+          CASE
+            WHEN bond_deducted_amount > 0 AND bond_deducted_amount >= deducted_amount THEN '1% wealth tax · bonds'
+            WHEN bond_deducted_amount > 0 THEN '1% wealth tax · deposits + bonds'
+            ELSE '1% wealth tax · deposits'
+          END AS detail
         FROM wealth_tax_deductions
         WHERE deducted_amount > 0
+        UNION ALL
+        SELECT
+          CASE event_type WHEN 'stake' THEN 'reserve_stake' ELSE 'reserve_redeem' END AS type,
+          COALESCE(clod_entry_id, 'RES-' || id) AS id,
+          clod_owner,
+          amount_units AS amount,
+          'completed' AS status,
+          created_at,
+          CAST(ABS(shares_delta) AS TEXT) || '|' || CAST(share_price_e4 AS TEXT) || '|' || CAST(fee_units AS TEXT) || '|' || COALESCE(detail, '') AS detail
+        FROM reserve_share_events
+        WHERE event_type IN ('stake', 'redeem')
+        UNION ALL
+        SELECT
+          'goonpay_sent' AS type,
+          'GP-OUT-' || g.id AS id,
+          g.sender_id AS clod_owner,
+          g.amount AS amount,
+          'completed' AS status,
+          g.created_at,
+          'To ' || COALESCE(NULLIF(TRIM(ko.display_name), ''), g.recipient_id) || '|' || g.from_source || '|' || g.to_source || '|' || CAST(g.fee AS TEXT) || '|' || CAST(g.fee_waived AS TEXT) || '|' || COALESCE(g.memo, '') AS detail
+        FROM goonpay_transfers g
+        LEFT JOIN known_owners ko ON ko.clod_owner = g.recipient_id
+        UNION ALL
+        SELECT
+          'goonpay_received' AS type,
+          'GP-IN-' || g.id AS id,
+          g.recipient_id AS clod_owner,
+          g.amount AS amount,
+          'completed' AS status,
+          g.created_at,
+          'From ' || COALESCE(NULLIF(TRIM(ko.display_name), ''), g.sender_id) || '|' || g.from_source || '|' || g.to_source || '|' || CAST(g.fee AS TEXT) || '|' || CAST(g.fee_waived AS TEXT) || '|' || COALESCE(g.memo, '') AS detail
+        FROM goonpay_transfers g
+        LEFT JOIN known_owners ko ON ko.clod_owner = g.sender_id
       )
     `;
 
@@ -5550,8 +5707,14 @@ export class GoonBankDB {
       whereParams.push(effectiveOwner);
     }
     if (typeFilter) {
-      whereClauses.push('type = ?');
-      whereParams.push(typeFilter);
+      if (typeFilter in ACTIVITY_CATEGORY_TYPES) {
+        const members = ACTIVITY_CATEGORY_TYPES[typeFilter as ActivityCategoryFilter];
+        whereClauses.push(`type IN (${members.map(() => '?').join(', ')})`);
+        whereParams.push(...members);
+      } else {
+        whereClauses.push('type = ?');
+        whereParams.push(typeFilter);
+      }
     }
     const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
 
@@ -5597,7 +5760,7 @@ export class GoonBankDB {
         amount: fromUnits(Number(r.amount)),
         status: r.status,
         createdAt: r.created_at,
-        detail: r.detail,
+        detail: this.formatActivityDetail(r.type, r.detail),
       })),
       uniqueOwners,
     };
@@ -7795,6 +7958,46 @@ export class GoonBankDB {
     const realDailyYieldPct = estDailyYieldPct - 1.0;
     const clodStreetTreasury = this.getClodStreetBackingState(15);
 
+    const cutoff24hIso = new Date(now.getTime() - DAY_MS).toISOString();
+    const rev24hRow = this.sqlite
+      .prepare(`SELECT COALESCE(SUM(amount_units), 0) AS total FROM bank_revenue_events WHERE created_at >= ?`)
+      .get(cutoff24hIso) as { total: number };
+    const revenue24h = fromUnits(Number(rev24hRow.total));
+    const round2Local = (v: number) => {
+      const r = Math.round(v * 100) / 100;
+      return r === 0 ? 0 : r;
+    };
+    const dailyRevenue7dAvg = round2Local(revenue.avgDaily7d);
+    const dailyGrossYieldPct =
+      pool.reserveEquity && pool.reserveEquity > 0
+        ? round2Local((dailyRevenue7dAvg / pool.reserveEquity) * 100)
+        : 0;
+    const dailyBondCost = round2Local(bondAccrualDaily);
+    const dailyOperatingProfit = round2Local(dailyRevenue7dAvg - dailyBondCost);
+    const observedDailyWealthTax = round2Local(wealthTaxReserveAbsorbed7d / 7);
+    const estDailyWealthTax =
+      pool.reserveEquity && pool.reserveEquity > 0
+        ? round2Local(pool.reserveEquity * 0.01)
+        : 0;
+    const wealthTaxSource: 'observed_7d_avg' | 'estimated_1pct' =
+      wealthTaxReserveAbsorbed7d > 0 ? 'observed_7d_avg' : 'estimated_1pct';
+    const dailyWealthTax =
+      wealthTaxSource === 'observed_7d_avg' ? observedDailyWealthTax : estDailyWealthTax;
+    const wealthTax7dEffective =
+      wealthTaxSource === 'observed_7d_avg'
+        ? wealthTaxReserveAbsorbed7d
+        : round2Local(estDailyWealthTax * 7);
+    const dailyNetPnl = round2Local(dailyOperatingProfit - dailyWealthTax);
+    const dailyNetYieldPct =
+      pool.reserveEquity && pool.reserveEquity > 0
+        ? round2Local((dailyNetPnl / pool.reserveEquity) * 100)
+        : 0;
+    const weeklyNetPnl = round2Local(operatingProfit7d - wealthTax7dEffective);
+    const per100kEstDailyPnl =
+      pool.reserveEquity && pool.reserveEquity > 0
+        ? round2Local((dailyNetPnl / pool.reserveEquity) * 100_000)
+        : 0;
+
     let user: {
       totalShares: number;
       unlockedShares: number;
@@ -7907,11 +8110,30 @@ export class GoonBankDB {
       };
     }
 
+    const userEstDailyPnl = user
+      ? round2Local(dailyNetPnl * (user.ownershipPct / 100))
+      : null;
+
     return {
       pool: {
         ...pool,
         estDailyRevenueYieldPct: Math.round(estDailyYieldPct * 100) / 100,
         estRealDailyRevenueYieldPct: Math.round(realDailyYieldPct * 100) / 100,
+      },
+      pnl: {
+        revenue24h,
+        dailyRevenue7dAvg,
+        dailyGrossYieldPct,
+        dailyBondCost,
+        dailyOperatingProfit,
+        dailyWealthTax,
+        wealthTaxSource,
+        wealthTax7dEffective,
+        dailyNetPnl,
+        dailyNetYieldPct,
+        weeklyNetPnl,
+        userEstDailyPnl,
+        per100kEstDailyPnl,
       },
       revenue: {
         ...revenue,

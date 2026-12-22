@@ -2509,6 +2509,12 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(accountSection.includes('id="resStakePreview"'));
     assert.ok(accountSection.includes('id="resRedeemPreview"'));
     assert.ok(accountSection.includes('id="resInternalsDrawer"'));
+    assert.ok(accountSection.includes('id="resDrawerPnlPreview"'));
+    assert.ok(accountSection.includes('id="resDailyNetPnl"'));
+    assert.ok(accountSection.includes('id="resUserDailyPnl"'));
+    assert.ok(accountSection.includes('id="activityCatTabs"'));
+    assert.ok(accountSection.includes('id="adminActivityCatTabs"'));
+    assert.ok(html.includes('id="borrowConfirmModal"'));
     assert.ok(html.includes("{ key: 'reserveShares', label: 'Reserve Pool Shares'"));
     assert.ok(accountSection.includes('data-comma-num="1"'));
     assert.ok(!accountSection.includes('type="number"'));
@@ -5615,5 +5621,182 @@ describe('Reserve Redesign, 0% Yield, Bond Wealth Tax & ClodStreet Auto-Treasury
       }).maxBorrowable,
       0,
     );
+  });
+
+  it('includes Reserve Pool & GoonPay events in Activity with category filters, computes Reserve daily P/L, and uses policyDailyRateBps in loan pricing APIs', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const t0 = new Date('2026-12-10T12:00:00.000Z');
+      db.saveVaultSnapshot({
+        vaultBalance: 100_000_000,
+        walletFound: true,
+        walletDisplay: 'goonbank@champion',
+        accountUsername: 'Champion',
+        syncedAt: t0.toISOString(),
+      });
+      db.upsertKnownOwners(
+        [
+          { clodOwner: 'alice', displayName: 'Alice', walletBalance: 500_000 },
+          { clodOwner: 'bob', displayName: 'Bob', walletBalance: 200_000 },
+        ],
+        t0,
+      );
+      db.insertDepositIfNew({
+        clodOwner: 'alice',
+        clodEntryId: 'act-dep-a',
+        amount: 500_000,
+        createdAt: t0,
+      });
+      db.insertDepositIfNew({
+        clodOwner: 'bob',
+        clodEntryId: 'act-dep-b',
+        amount: 50_000,
+        createdAt: t0,
+      });
+
+      // Reserve stake & redeem (seed 50M vault < 60M target equity so offering is open)
+      db.saveVaultSnapshot({
+        vaultBalance: 50_000_000,
+        walletFound: true,
+        walletDisplay: 'goonbank@champion',
+        accountUsername: 'Champion',
+        syncedAt: t0.toISOString(),
+      });
+      db.ensureReserveSharesBootstrapped(50_000_000, t0);
+      const stakeRes = db.stakeReserveSharesFromDeposit({
+        clodOwner: 'alice',
+        amount: 10_000,
+        liveVaultBalance: 50_000_000,
+        now: t0,
+      });
+      assert.equal(stakeRes.ok, true, stakeRes.ok ? '' : stakeRes.error);
+
+      const tRedeem = new Date(t0.getTime() + 73 * 3600 * 1000);
+      const quote = db.previewReserveRedemption({
+        clodOwner: 'alice',
+        shares: 10,
+        liveVaultBalance: 50_000_000,
+        now: tRedeem,
+      });
+      assert.equal(quote.ok, true, quote.ok ? '' : quote.error);
+      if (quote.ok) {
+        db.finalizeReserveRedemption({
+          clodOwner: 'alice',
+          sharesToBurnUnits: quote.sharesToBurnUnits,
+          grossAmountUnits: Math.round(quote.grossAmount * 100),
+          feeUnits: quote.feeUnits,
+          netPayoutUnits: quote.netPayoutUnits,
+          sharePrice: quote.sharePrice,
+          clodEntryId: 'res-red-1',
+          now: tRedeem,
+        });
+      }
+
+      // GoonPay transfer (internal deposit -> deposit)
+      const gpRes = await executeGoonPaySend({
+        db,
+        userClod: createMockClod(),
+        config: { bankClodOwner: 'champion', bankWalletName: 'goonbank', withdrawalOrder: 'LIFO' },
+        senderId: 'alice',
+        recipientId: 'bob',
+        amount: 5_000,
+        fromSource: 'deposit',
+        toSource: 'deposit',
+        note: 'rent',
+        now: tRedeem,
+      });
+      assert.equal(gpRes.ok, true, gpRes.ok ? '' : gpRes.error);
+
+      // Verify Activity returns Reserve Pool + GoonPay events with clean details (no parens)
+      const resCat = db.getPaginatedActivity({ scopedOwner: 'alice', type: 'reserve', perPage: 25 });
+      assert.equal(resCat.total, 2);
+      assert.ok(resCat.items.some((i) => i.type === 'reserve_stake' && i.detail && i.detail.includes('shares at') && !i.detail.includes('(')));
+      assert.ok(resCat.items.some((i) => i.type === 'reserve_redeem' && i.detail && i.detail.includes('fee') && !i.detail.includes('(')));
+
+      const gpSent = db.getPaginatedActivity({ scopedOwner: 'alice', type: 'goonpay_sent', perPage: 25 });
+      assert.equal(gpSent.total, 1);
+      assert.ok(gpSent.items[0]!.detail?.includes('To Bob'), gpSent.items[0]!.detail ?? '');
+      assert.ok(gpSent.items[0]!.detail?.includes('rent'), gpSent.items[0]!.detail ?? '');
+      assert.ok(!gpSent.items[0]!.detail?.includes('('));
+
+      const gpRecv = db.getPaginatedActivity({ scopedOwner: 'bob', type: 'goonpay', perPage: 25 });
+      assert.equal(gpRecv.total, 1);
+      assert.equal(gpRecv.items[0]!.type, 'goonpay_received');
+      assert.ok(gpRecv.items[0]!.detail?.includes('From Alice'), gpRecv.items[0]!.detail ?? '');
+
+      const cashCat = db.getPaginatedActivity({ scopedOwner: 'alice', type: 'cash', perPage: 25 });
+      assert.equal(cashCat.total, 1);
+      assert.equal(cashCat.items[0]!.type, 'deposit');
+
+      // Record bank revenue and verify Reserve Pool daily P/L math
+      db.recordBankRevenueEvent({
+        source: 'clodstreet_revenue_share',
+        amountUnits: 700_000 * 100, // 700k CC
+        clodEntryId: 'cs-pnl-rev-1',
+        detail: 'Batch 1',
+        now: tRedeem,
+      });
+      const rState = db.getReservePoolState(100_000_000, tRedeem, 'alice');
+      assert.equal(rState.pnl.revenue24h, 700_000);
+      assert.equal(rState.pnl.dailyRevenue7dAvg, 100_000);
+      assert.equal(rState.pnl.wealthTaxSource, 'estimated_1pct');
+      assert.ok(rState.pnl.dailyWealthTax > 0);
+      assert.equal(
+        rState.pnl.dailyNetPnl,
+        Math.round((rState.pnl.dailyRevenue7dAvg - rState.pnl.dailyBondCost - rState.pnl.dailyWealthTax) * 100) / 100,
+      );
+      assert.equal(typeof rState.pnl.userEstDailyPnl, 'number');
+
+      // Verify /api/overview and /api/loans report policyDailyRateBps (NOT 0!)
+      const cfg = {
+        ...loadConfig({
+          NODE_ENV: 'test',
+          DB_PATH: ':memory:',
+          BANK_CLOD_OWNER: 'champion',
+          BANK_WALLET_NAME: 'goonbank',
+        }),
+        port: 0,
+      };
+      const fedCur = db.ensureFedDecisionForDate({ now: tRedeem, liveVaultBalance: 100_000_000 });
+      assert.ok(fedCur.policyDailyRateBps > 0);
+      assert.equal(fedCur.baseDailyRateBps, 0);
+
+      const handle = await startWebServer({
+        db,
+        clod: null,
+        authCrypto: new AuthCrypto('test-secret-fed-rate-check'),
+        config: cfg,
+        getDepositWorker: () => null,
+        getWithdrawalWorker: () => null,
+        getOutboxWorker: () => null,
+        getInterestScheduler: () => null,
+        getInitialClodAccount: () => 'Champion',
+      });
+      try {
+        const addr = handle.server.address();
+        assert.ok(addr && typeof addr === 'object');
+        const base = `http://127.0.0.1:${addr.port}`;
+        const ovRes = await fetch(`${base}/api/overview`);
+        assert.equal(ovRes.status, 200);
+        const ov = (await ovRes.json()) as {
+          config: { loanPricing: { fedBaseDailyRateBps: number }; loanTiers: Array<{ fedBaseDailyRateBps: number }> };
+        };
+        assert.equal(ov.config.loanPricing.fedBaseDailyRateBps, fedCur.policyDailyRateBps);
+        assert.equal(ov.config.loanTiers[0]!.fedBaseDailyRateBps, fedCur.policyDailyRateBps);
+
+        const loansRes = await fetch(`${base}/api/loans`);
+        assert.equal(loansRes.status, 200);
+        const loansJson = (await loansRes.json()) as {
+          loanPricing: { fedBaseDailyRateBps: number };
+          tiers: Array<{ fedBaseDailyRateBps: number }>;
+        };
+        assert.equal(loansJson.loanPricing.fedBaseDailyRateBps, fedCur.policyDailyRateBps);
+        assert.equal(loansJson.tiers[0]!.fedBaseDailyRateBps, fedCur.policyDailyRateBps);
+      } finally {
+        await handle.stop();
+      }
+    } finally {
+      db.close();
+    }
   });
 });
