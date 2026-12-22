@@ -20,7 +20,11 @@ import {
   GOONPAY_FLAT_FEE,
   setGoonPayFavorite,
 } from '../goonpay.js';
-import { computeGoonWorth, normalizeGoonWorthRange } from '../goonworth.js';
+import {
+  computeGoonWorth,
+  computeGoonWorthLeaderboard,
+  normalizeGoonWorthRange,
+} from '../goonworth.js';
 import type { MacroTelemetrySnapshot } from '../macro.js';
 import {
   ClodApiError,
@@ -1274,7 +1278,20 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             return { status: subRes.status, data: parsed };
           };
           const discordReply = await handleGoonBankDiscordCommand(
-            { callV1, publicOrigin: expectedOrigin },
+            {
+              callV1,
+              publicOrigin: expectedOrigin,
+              getGoonWorthLeaderboard: ({ limit, callerDiscordId }) =>
+                computeGoonWorthLeaderboard({
+                  db,
+                  clod,
+                  bridgeSecret: config.bridgeSecret,
+                  treasuryOwners: config.treasuryOwners,
+                  poolUtilizationCap: config.loans.poolUtilizationCap,
+                  limit,
+                  callerDiscordId,
+                }),
+            },
             apiUser,
             body,
           );

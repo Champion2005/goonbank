@@ -608,3 +608,406 @@ export async function computeGoonWorth(params: ComputeGoonWorthParams): Promise<
     history,
   };
 }
+
+export interface GoonWorthLeaderboardEntry {
+  rank: number;
+  clodOwner: string;
+  displayName: string;
+  netWorth: number;
+  totalAssets: number;
+  totalLiabilities: number;
+  wallet: number;
+  deposits: number;
+  bonds: number;
+  reserveShares: number;
+  clodStreet: number;
+  loans: number;
+}
+
+export interface GoonWorthLeaderboardPayload {
+  capturedAt: string;
+  totalRanked: number;
+  entries: GoonWorthLeaderboardEntry[];
+  callerEntry: GoonWorthLeaderboardEntry | null;
+  walletLive: boolean;
+  clodStreetConnected: boolean;
+}
+
+export interface ComputeGoonWorthLeaderboardParams {
+  db: GoonBankDB;
+  clod?: ClodClientLike | null;
+  bridgeSecret?: string | null;
+  clodStreetBaseUrl?: string | null;
+  treasuryOwners?: string[];
+  poolUtilizationCap?: number;
+  limit?: number;
+  callerDiscordId?: string | null;
+  now?: Date;
+  fetchImpl?: typeof fetch;
+}
+
+export interface ClodStreetBatchEquityResult {
+  connected: boolean;
+  notFound?: boolean;
+  byOwner: Map<string, { netClodStreetEquity: number; displayName: string | null }>;
+}
+
+const MAX_FALLBACK_CANDIDATES = 30;
+const FALLBACK_CONCURRENCY = 6;
+
+async function fetchClodStreetEquitiesFallback(params: {
+  candidateIds: string[];
+  baseUrl: string;
+  bridgeSecret: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<{ connected: boolean; byOwner: Map<string, { netClodStreetEquity: number; displayName: string | null }> }> {
+  const byOwner = new Map<string, { netClodStreetEquity: number; displayName: string | null }>();
+  const targets = params.candidateIds.slice(0, MAX_FALLBACK_CANDIDATES);
+  if (targets.length === 0) return { connected: false, byOwner };
+
+  let anyConnected = false;
+  let nextIdx = 0;
+  const workerCount = Math.min(FALLBACK_CONCURRENCY, targets.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextIdx < targets.length) {
+      const idx = nextIdx++;
+      const discordId = targets[idx]!;
+      const res = await fetchClodStreetUserEquity({
+        discordId,
+        baseUrl: params.baseUrl,
+        bridgeSecret: params.bridgeSecret,
+        timeoutMs: params.timeoutMs,
+        fetchImpl: params.fetchImpl,
+      });
+      if (res.connected) {
+        anyConnected = true;
+        byOwner.set(discordId, {
+          netClodStreetEquity: res.netClodStreetEquity,
+          displayName: null,
+        });
+      }
+    }
+  });
+  await Promise.all(workers);
+  return { connected: anyConnected, byOwner };
+}
+
+export async function fetchAllClodStreetEquities(params: {
+  baseUrl?: string | null;
+  bridgeSecret?: string | null;
+  candidateIds?: string[];
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<ClodStreetBatchEquityResult> {
+  const empty: ClodStreetBatchEquityResult = {
+    connected: false,
+    byOwner: new Map(),
+  };
+
+  const secret = (params.bridgeSecret ?? process.env.GOONBANK_BRIDGE_SECRET ?? '').trim();
+  const baseUrl = (params.baseUrl ?? process.env.CLODSTREET_BASE_URL ?? DEFAULT_CLODSTREET_BASE_URL)
+    .trim()
+    .replace(/\/+$/, '');
+
+  if (!secret || !baseUrl) {
+    return empty;
+  }
+
+  const doFetch = params.fetchImpl ?? fetch;
+  const timeoutMs = params.timeoutMs ?? 4_000;
+  const endpoint = `${baseUrl}/api/internal/users-equity`;
+
+  try {
+    const res = await doFetch(endpoint, {
+      method: 'GET',
+      headers: {
+        'X-Bridge-Secret': secret,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (res.status === 404) {
+      if (params.candidateIds && params.candidateIds.length > 0) {
+        const fb = await fetchClodStreetEquitiesFallback({
+          candidateIds: params.candidateIds,
+          baseUrl,
+          bridgeSecret: secret,
+          timeoutMs,
+          fetchImpl: doFetch,
+        });
+        return { connected: fb.connected, notFound: true, byOwner: fb.byOwner };
+      }
+      return { connected: false, notFound: true, byOwner: new Map() };
+    }
+
+    if (!res.ok) return empty;
+    const raw = (await res.json()) as Record<string, unknown> | null;
+    if (!raw || raw.ok !== true || !Array.isArray(raw.users)) return empty;
+
+    const byOwner = new Map<string, { netClodStreetEquity: number; displayName: string | null }>();
+    for (const item of raw.users) {
+      if (!item || typeof item !== 'object') continue;
+      const row = item as Record<string, unknown>;
+      const discordId = typeof row.discordId === 'string' ? row.discordId.trim() : '';
+      if (!discordId) continue;
+      const eqRaw = Number(row.netClodStreetEquity);
+      const netClodStreetEquity = Number.isFinite(eqRaw) ? round2(eqRaw) : 0;
+      const displayName =
+        typeof row.displayName === 'string' && row.displayName.trim()
+          ? row.displayName.trim()
+          : null;
+      byOwner.set(discordId, { netClodStreetEquity, displayName });
+    }
+
+    return { connected: true, byOwner };
+  } catch {
+    return empty;
+  }
+}
+
+export async function computeGoonWorthLeaderboard(
+  params: ComputeGoonWorthLeaderboardParams,
+): Promise<GoonWorthLeaderboardPayload> {
+  const {
+    db,
+    clod = null,
+    bridgeSecret = null,
+    clodStreetBaseUrl = null,
+    treasuryOwners = [],
+    poolUtilizationCap,
+    callerDiscordId = null,
+    now = new Date(),
+    fetchImpl,
+  } = params;
+
+  initGoonWorthTables(db.sqlite);
+
+  const rawLimit = Number(params.limit);
+  const limit = Number.isInteger(rawLimit)
+    ? Math.max(1, Math.min(20, rawLimit))
+    : Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.max(1, Math.min(20, Math.floor(rawLimit)))
+      : 10;
+
+  // NEVER exclude bankClodOwner — Champion is a real player whose personal 'wallet' is distinct from 'goonbank'.
+  const excludedOwners = new Set(
+    treasuryOwners.map((o) => o.trim().toLowerCase()).filter(Boolean),
+  );
+
+  const resolvedClodStreetUrl = (
+    clodStreetBaseUrl ??
+    process.env.CLODSTREET_BASE_URL ??
+    DEFAULT_CLODSTREET_BASE_URL
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  const fetchAllPersonalWallets = async (): Promise<{
+    walletMap: Map<string, number>;
+    liveDisplayMap: Map<string, string>;
+    walletLive: boolean;
+  }> => {
+    const walletMap = new Map<string, number>();
+    const liveDisplayMap = new Map<string, string>();
+
+    if (clod && clod.getHealth?.().circuitState !== 'open') {
+      try {
+        const wallets = await clod.getWallets();
+        for (const w of wallets) {
+          const owner = (w.owner ?? '').trim();
+          if (!owner) continue;
+          const isPersonalWallet = (w.name ?? '').trim().toLowerCase() === 'wallet';
+          const label = (w.username ?? w.display ?? '').trim();
+          if (label && (isPersonalWallet || !liveDisplayMap.has(owner))) {
+            liveDisplayMap.set(owner, label);
+          }
+          if (isPersonalWallet && typeof w.balance === 'number' && Number.isFinite(w.balance)) {
+            walletMap.set(owner, round2(w.balance));
+          }
+        }
+        return { walletMap, liveDisplayMap, walletLive: true };
+      } catch {
+        // Fall through to cached known_owners balances.
+      }
+    }
+
+    const cachedRows = db.sqlite
+      .prepare(
+        `SELECT clod_owner, display_name, wallet_balance
+         FROM known_owners
+         WHERE wallet_balance IS NOT NULL`,
+      )
+      .all() as Array<{ clod_owner: string; display_name: string; wallet_balance: number }>;
+    for (const r of cachedRows) {
+      const owner = (r.clod_owner ?? '').trim();
+      if (!owner) continue;
+      if (r.display_name && r.display_name.trim()) {
+        liveDisplayMap.set(owner, r.display_name.trim());
+      }
+      walletMap.set(owner, fromUnits(Number(r.wallet_balance)));
+    }
+    return { walletMap, liveDisplayMap, walletLive: false };
+  };
+
+  const [walletRes, initialCsRes] = await Promise.all([
+    fetchAllPersonalWallets(),
+    fetchAllClodStreetEquities({
+      baseUrl: resolvedClodStreetUrl,
+      bridgeSecret,
+      fetchImpl,
+    }),
+  ]);
+
+  const { walletMap, liveDisplayMap, walletLive } = walletRes;
+  let csRes = initialCsRes;
+
+  // Assemble candidate owners from all asset/liability sources.
+  const candidates = new Set<string>();
+  const addCandidate = (rawOwner: string | null | undefined) => {
+    const owner = (rawOwner ?? '').trim();
+    if (!owner) return;
+    if (excludedOwners.has(owner.toLowerCase())) return;
+    candidates.add(owner);
+  };
+
+  for (const owner of walletMap.keys()) addCandidate(owner);
+
+  const depositOwners = db.sqlite
+    .prepare(`SELECT DISTINCT clod_owner FROM deposits WHERE remaining_amount > 0`)
+    .all() as Array<{ clod_owner: string }>;
+  for (const r of depositOwners) addCandidate(r.clod_owner);
+
+  const bondOwners = db.sqlite
+    .prepare(`SELECT DISTINCT clod_owner FROM bonds WHERE status = 'active'`)
+    .all() as Array<{ clod_owner: string }>;
+  for (const r of bondOwners) addCandidate(r.clod_owner);
+
+  const loanOwners = db.sqlite
+    .prepare(`SELECT DISTINCT clod_owner FROM loans WHERE status IN ('active', 'defaulted')`)
+    .all() as Array<{ clod_owner: string }>;
+  for (const r of loanOwners) addCandidate(r.clod_owner);
+
+  const reserveRows = db.sqlite
+    .prepare(
+      `SELECT clod_owner, COALESCE(SUM(shares_units), 0) AS total
+       FROM reserve_share_lots
+       WHERE shares_units > 0
+       GROUP BY clod_owner`,
+    )
+    .all() as Array<{ clod_owner: string; total: number }>;
+  for (const r of reserveRows) addCandidate(r.clod_owner);
+
+  for (const [owner, info] of csRes.byOwner.entries()) {
+    if (info.netClodStreetEquity !== 0) {
+      addCandidate(owner);
+    }
+  }
+
+  // Graceful fallback when ClodStreet doesn't expose /api/internal/users-equity yet (404).
+  if (csRes.notFound && candidates.size > 0) {
+    csRes = await fetchAllClodStreetEquities({
+      baseUrl: resolvedClodStreetUrl,
+      bridgeSecret,
+      candidateIds: Array.from(candidates),
+      fetchImpl,
+    });
+  }
+
+  // Shared bank state computed once outside the per-owner loop.
+  const vaultSnap = db.getVaultSnapshot();
+  const fedDecision = db.ensureFedDecisionForDate({
+    now,
+    liveVaultBalance: vaultSnap.vaultBalance,
+    poolUtilizationCap,
+  });
+  const reserveSnap = db.getReservePoolSnapshotOnly(vaultSnap.vaultBalance, now);
+  const knownOwnersMap = db.getKnownOwnersMap();
+
+  const reserveSharesUnitsMap = new Map<string, number>();
+  for (const r of reserveRows) {
+    const sharesUnits = Number(r.total);
+    if (sharesUnits > 0) {
+      reserveSharesUnitsMap.set(r.clod_owner, Math.round(sharesUnits * reserveSnap.sharePrice));
+    }
+  }
+
+  const ranked: GoonWorthLeaderboardEntry[] = [];
+  for (const clodOwner of candidates) {
+    const walletUnits = toSignedUnits(walletMap.get(clodOwner) ?? 0);
+    const depositsUnits = toSignedUnits(db.getBalanceBreakdown(clodOwner, now).total);
+
+    const activeBonds = db
+      .getBondsByOwner(clodOwner, fedDecision, now)
+      .filter((b) => b.status === 'active');
+    let bondsMtmUnits = 0;
+    for (const b of activeBonds) {
+      bondsMtmUnits += toSignedUnits(b.valuation.fairMarkToMarket);
+    }
+
+    const reserveSharesUnits = reserveSharesUnitsMap.get(clodOwner) ?? 0;
+    const csEntry = csRes.byOwner.get(clodOwner);
+    const clodStreetUnits = toSignedUnits(csEntry?.netClodStreetEquity ?? 0);
+
+    const openLoans = db
+      .getLoansByOwner(clodOwner, 100)
+      .filter((l) => l.status === 'active' || l.status === 'defaulted');
+    let loansUnits = 0;
+    for (const l of openLoans) {
+      loansUnits += toSignedUnits(l.remainingPrincipal) + toSignedUnits(l.accruedInterest);
+    }
+
+    const totalAssetsUnits =
+      walletUnits + depositsUnits + bondsMtmUnits + reserveSharesUnits + clodStreetUnits;
+    const totalLiabilitiesUnits = loansUnits;
+    if (totalAssetsUnits === 0 && totalLiabilitiesUnits === 0) continue;
+
+    const netWorthUnits = totalAssetsUnits - totalLiabilitiesUnits;
+    const displayName =
+      liveDisplayMap.get(clodOwner) ??
+      knownOwnersMap.get(clodOwner) ??
+      csEntry?.displayName ??
+      clodOwner;
+
+    ranked.push({
+      rank: 0,
+      clodOwner,
+      displayName,
+      netWorth: fromUnits(netWorthUnits),
+      totalAssets: fromUnits(totalAssetsUnits),
+      totalLiabilities: fromUnits(totalLiabilitiesUnits),
+      wallet: fromUnits(walletUnits),
+      deposits: fromUnits(depositsUnits),
+      bonds: fromUnits(bondsMtmUnits),
+      reserveShares: fromUnits(reserveSharesUnits),
+      clodStreet: fromUnits(clodStreetUnits),
+      loans: fromUnits(loansUnits),
+    });
+  }
+
+  ranked.sort(
+    (a, b) =>
+      b.netWorth - a.netWorth ||
+      b.totalAssets - a.totalAssets ||
+      a.displayName.localeCompare(b.displayName),
+  );
+
+  for (let i = 0; i < ranked.length; i++) {
+    ranked[i]!.rank = i + 1;
+  }
+
+  const entries = ranked.slice(0, limit);
+  const callerEntry = callerDiscordId
+    ? ranked.find((e) => e.clodOwner === callerDiscordId) ?? null
+    : null;
+
+  return {
+    capturedAt: now.toISOString(),
+    totalRanked: ranked.length,
+    entries,
+    callerEntry,
+    walletLive,
+    clodStreetConnected: csRes.connected,
+  };
+}

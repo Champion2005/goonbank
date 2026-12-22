@@ -1,4 +1,5 @@
 import type { ApiAuthUser } from './api-auth.js';
+import type { GoonWorthLeaderboardPayload } from './goonworth.js';
 
 export interface DiscordButton {
   id: string;
@@ -21,6 +22,10 @@ export type GoonBankV1Caller = (req: {
 export interface GoonBankDiscordDeps {
   callV1: GoonBankV1Caller;
   publicOrigin: string;
+  getGoonWorthLeaderboard?: (opts: {
+    limit?: number;
+    callerDiscordId: string;
+  }) => Promise<GoonWorthLeaderboardPayload>;
 }
 
 const GOONPAY_OPTIONS = [
@@ -188,7 +193,7 @@ const GOONBANK_SUBCOMMANDS = [
     {
       type: 1,
       name: 'info',
-      description: 'Live rates, GoonWorth™, activity, health, or help',
+      description: 'Live rates, GoonWorth™, leaderboard, activity, health, or help',
       options: [
         {
           type: 3,
@@ -198,6 +203,7 @@ const GOONBANK_SUBCOMMANDS = [
           choices: [
             { name: 'rates', value: 'rates' },
             { name: 'networth', value: 'networth' },
+            { name: 'leaderboard', value: 'leaderboard' },
             { name: 'activity', value: 'activity' },
             { name: 'health', value: 'health' },
             { name: 'help', value: 'help' },
@@ -217,6 +223,19 @@ const GOONBANK_SUBCOMMANDS = [
         },
         { type: 3, name: 'type', description: 'Filter type (for activity)', required: false },
         { type: 4, name: 'page', description: 'Page number (for activity)', required: false },
+      ],
+    },
+    {
+      type: 1,
+      name: 'leaderboard',
+      description: 'GoonWorth™ net worth leaderboard (Discord only)',
+      options: [
+        {
+          type: 4,
+          name: 'limit',
+          description: 'Number of players to show (1-20, default 10)',
+          required: false,
+        },
       ],
     },
     {
@@ -267,6 +286,7 @@ function renderGoonBankHelp(publicOrigin: string, verbose: boolean): string {
       '`/gb reserve` — Reserve Pool share price, stake, or redeem',
       '`/goonpay` — instant P2P transfer (¢0 bank-to-bank, flat ¢100k to wallets)',
       '`/gb xc` — ClodStreet Cross-Collateral status, on, or off',
+      '`/gb leaderboard` — GoonWorth™ net worth rankings (Discord only)',
       '`/gb info` — live rates, GoonWorth™, activity, or admin health',
       '',
       `**Web UI:** <${base}> · [Wallet](<${base}/account/wallet>) · [GoonPay™](<${base}/account/goonpay>) · [Loans](<${base}/account/loans>) · [Bonds](<${base}/account/bonds>) · [Reserve](<${base}/account/reserve>) · [Fed](<${base}/fed>) · [Guide](<${base}/guide>)`,
@@ -274,21 +294,21 @@ function renderGoonBankHelp(publicOrigin: string, verbose: boolean): string {
     ].join('\n');
   }
   return [
-    '**GoonBank — Full Command Guide** (`/goonbank` = `/gb`, plus standalone `/goonpay`)',
-    '**Auth:** Run any command to get a one-click Clod Connect link, or connect once at your Wallet page. Programmatic APIs use `Authorization: Bearer <clod_api_key>`.',
+    '**GoonBank — Full Command Guide** (`/goonbank` = `/gb`, plus `/goonpay`)',
+    '**Auth:** Any command triggers Clod Connect; APIs use `Authorization: Bearer <clod_api_key>`.',
     '',
-    '• **Wallet:** `/gb wallet [action:balance|deposit|withdraw] [amount]` — 0% yield, 1% vs 2% wealth tax cut above ¢1M.',
+    '• **Wallet:** `/gb wallet [balance|deposit|withdraw] [amount]` — 0% yield, 1% vs 2% wealth tax cut >¢1M.',
     '  Ex: `/gb wallet` · `/gb wallet action:deposit amount:50000`',
-    '• **Loans:** `/gb loan [action:status|borrow|repay] [amount] [source:wallet|deposits] [full:true]`',
+    '• **Loans:** `/gb loan [status|borrow|repay] [amount] [source:wallet|deposits] [full:true]`',
     '  Ex: `/gb loan action:borrow amount:25000` · `/gb loan action:repay full:true source:deposits`',
-    '• **Bonds:** `/gb bond [action:list|buy|sell] [term:1|3|7|30] [amount] [id]` — active bonds pay 1% daily wealth tax above ¢1M combined.',
+    '• **Bonds:** `/gb bond [list|buy|sell] [term:1|3|7|30] [amount] [id]` — 1% daily wealth tax >¢1M combined.',
     '  Ex: `/gb bond action:buy term:7 amount:10000` · `/gb bond action:sell id:12`',
-    '• **Reserve Pool:** `/gb reserve [action:info|stake|redeem] [amount|shares] [source:deposit|wallet]`',
-    '  Ex: `/gb reserve action:stake amount:50000 source:deposit` (capped share supply, 72h lock, 0.50% exit fee, max(¢30M, 5% liabilities) floor)',
-    '• **GoonPay™:** `/goonpay recipient:@user amount:10000 [from:wallet|deposit] [to:wallet|deposit] [note]`',
-    '  ¢0 bank-to-bank & >¢10M wallet-to-deposit; flat ¢100k fee on wallet deliveries.',
-    '• **Cross-Collateral:** `/gb xc [mode:status|on|off]` — regime LTV (60%–85%); 0% deposit yield so no forfeited-yield penalty.',
-    '• **Info:** `/gb info [view:rates|networth|activity|health] [range:1d|7d|30d|all] [type] [page]`',
+    '• **Reserve:** `/gb reserve [info|stake|redeem] [amount|shares] [source:deposit|wallet]`',
+    '  Ex: `/gb reserve action:stake amount:50000` (capped supply, 72h lock, 0.50% exit fee, max(¢30M, 5%) floor)',
+    '• **GoonPay™:** `/goonpay recipient:@user amount:10000 [from] [to] [note]` (¢0 bank-to-bank, ¢100k to wallet)',
+    '• **XC:** `/gb xc [status|on|off]` — regime LTV 60%–85%, 0% yield forfeit.',
+    '• **Leaderboard:** `/gb leaderboard [limit:10]` — live GoonWorth™ rankings (Discord only).',
+    '• **Info:** `/gb info [rates|networth|leaderboard|activity|health] [range] [type] [page]`',
     '',
     `**Web UI:** <${base}>`,
     `Wallet: <${base}/account/wallet> · GoonPay™: <${base}/account/goonpay> · GoonWorth™: <${base}/account/worth>`,
@@ -448,11 +468,16 @@ export async function handleGoonBankDiscordCommand(
       const v = (rest[0] ?? 'rates').toLowerCase();
       if (v === 'networth' || v === 'nw' || v === 'worth') {
         opts = { view: 'networth', range: rest[1] };
+      } else if (v === 'leaderboard' || v === 'lb' || v === 'top') {
+        opts = { view: 'leaderboard', limit: rest[1] };
       } else if (v === 'activity') {
         opts = { view: 'activity', type: rest[1], page: rest[2] };
       } else {
         opts = { view: v };
       }
+    } else if (cmd === 'leaderboard' || cmd === 'lb' || cmd === 'top' || cmd === 'worth-lb' || cmd === 'goonworth-lb' || cmd === 'networth-lb') {
+      cmd = 'leaderboard';
+      opts = { limit: rest[0] };
     } else if (cmd === 'deposit' || cmd === 'dep' || cmd === 'withdraw' || cmd === 'wdr' || cmd === 'borrow') {
       opts = { amount: rest[0] };
     } else if (cmd === 'repay') {
@@ -510,11 +535,49 @@ export async function handleGoonBankDiscordCommand(
   } else if (cmd === 'networth' || cmd === 'nw' || cmd === 'worth') {
     opts = { ...opts, view: 'networth' };
     cmd = 'info';
+  } else if (cmd === 'lb' || cmd === 'top' || cmd === 'worth-lb' || cmd === 'goonworth-lb' || cmd === 'networth-lb') {
+    cmd = 'leaderboard';
   }
+
+  const renderLeaderboard = async (rawLimit: unknown): Promise<DiscordReply> => {
+    if (!deps.getGoonWorthLeaderboard) {
+      return reply('GoonWorth™ leaderboard is unavailable.', true);
+    }
+    const parsedLimit = Number(rawLimit);
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0
+      ? Math.max(1, Math.min(20, Math.floor(parsedLimit)))
+      : 10;
+    const lb = await deps.getGoonWorthLeaderboard({ limit, callerDiscordId: user.discordId });
+    if (lb.entries.length === 0) {
+      return reply('**GoonWorth™ Leaderboard**\nNo ranked accounts yet.', false);
+    }
+    const fmtWorth = (val: number) => `${val < 0 ? '−' : ''}¢${fmt(Math.abs(val))}`;
+    const header = `**GoonWorth™ Leaderboard** (Top ${lb.entries.length}${lb.totalRanked > lb.entries.length ? ` of ${lb.totalRanked}` : ''})`;
+    const lines = lb.entries.map((e) => `${e.rank}. **${e.displayName}** — **${fmtWorth(e.netWorth)}**`);
+    if (lb.callerEntry && !lb.entries.some((e) => e.clodOwner === lb.callerEntry!.clodOwner)) {
+      lines.push('...');
+      lines.push(`${lb.callerEntry.rank}. **${lb.callerEntry.displayName}** (you) — **${fmtWorth(lb.callerEntry.netWorth)}**`);
+    }
+    let footer: string;
+    if (lb.walletLive && lb.clodStreetConnected) {
+      footer = '_Wallet + Deposits + Bonds + Reserve Shares + ClodStreet − Loans_';
+    } else {
+      const notes: string[] = [];
+      if (!lb.walletLive) notes.push('Clod wallets cached');
+      if (!lb.clodStreetConnected) notes.push('ClodStreet offline');
+      footer = `_Note: ${notes.join(' / ')} — showing available balances._`;
+    }
+    return reply([header, ...lines, footer].join('\n'), false);
+  };
 
   // 0. Dedicated HELP command (compact by default, verbose:true for full syntax & examples)
   if (cmd === 'help') {
     return reply(renderGoonBankHelp(publicOrigin, Boolean(opts.verbose)), true);
+  }
+
+  // 0b. Discord-only GoonWorth Leaderboard
+  if (cmd === 'leaderboard') {
+    return renderLeaderboard(opts.limit);
   }
 
   // 1. WALLET (balance | deposit | withdraw)
@@ -854,6 +917,9 @@ export async function handleGoonBankDiscordCommand(
     const view = String(opts.view ?? 'rates').toLowerCase();
     if (view === 'help') {
       return reply(renderGoonBankHelp(publicOrigin, Boolean(opts.verbose)), true);
+    }
+    if (view === 'leaderboard' || view === 'lb' || view === 'top') {
+      return renderLeaderboard(opts.limit);
     }
     if (view === 'rates') {
       const res = await callV1({ method: 'GET', path: '/api/v1/rates' });

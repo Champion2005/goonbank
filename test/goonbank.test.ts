@@ -13,7 +13,7 @@ import {
   getGoonPayDirectory,
   setGoonPayFavorite,
 } from '../src/goonpay.js';
-import { computeGoonWorth } from '../src/goonworth.js';
+import { computeGoonWorth, computeGoonWorthLeaderboard } from '../src/goonworth.js';
 import { classifyEconomyWallet, computeEconomyTelemetry, computeMacroSnapshot } from '../src/macro.js';
 import { computeBondCurveRates, computeFedDecision, computeSavingsReserveMultiplier, getXcLtvPctForStance } from '../src/fed.js';
 import { computeReservePoolSnapshot } from '../src/reserve.js';
@@ -4311,7 +4311,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         assert.ok(html.includes('POST https://clod.boratto.ca/api/apps'));
         assert.ok(html.includes('POST /api/v1/discord'));
         assert.ok(html.includes('id="gbDiscordSchemaPre"'));
-        assert.ok(html.includes('/goonbank (shorthand /gb, 8 subcommands) + standalone /goonpay'));
+        assert.ok(html.includes('/goonbank (shorthand /gb, 9 subcommands) + standalone /goonpay'));
         assert.ok(html.includes('<span class="api-path">/api/v1/reserve</span>'));
         assert.ok(html.includes('/api/v1/reserve/stake'));
         assert.ok(html.includes('/api/v1/reserve/redeem'));
@@ -4323,17 +4323,23 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         const guideSlice = html.slice(html.indexOf('id="page-guide"'), html.indexOf('id="page-api-docs"'));
         assert.ok(guideSlice.includes('href="/api-docs"'));
 
-        // Verify schema has goonbank, gb shorthand (8 subcommands incl. help), and standalone goonpay
+        // Verify schema has goonbank, gb shorthand (9 subcommands incl. leaderboard & help), and standalone goonpay
         assert.equal(GOONBANK_DISCORD_COMMAND_SCHEMA.name, 'goonbank');
         assert.deepEqual(
           GOONBANK_DISCORD_COMMAND_SCHEMA.commands.map((c) => c.name),
           ['goonbank', 'gb', 'goonpay'],
         );
-        assert.equal(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.length, 8);
-        assert.equal(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[1]!.options.length, 8);
+        assert.equal(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.length, 9);
+        assert.equal(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[1]!.options.length, 9);
         assert.ok(!GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.some((o) => o.name === 'seed'));
         assert.ok(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.some((o) => o.name === 'reserve'));
         assert.ok(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.some((o) => o.name === 'help'));
+        assert.ok(GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.some((o) => o.name === 'leaderboard'));
+        const infoSub = GOONBANK_DISCORD_COMMAND_SCHEMA.commands[0]!.options.find((o) => o.name === 'info');
+        const infoViewOpt = infoSub && 'options' in infoSub
+          ? (infoSub.options as Array<{ name: string; choices?: Array<{ value: string }> }>).find((o) => o.name === 'view')
+          : undefined;
+        assert.ok(infoViewOpt?.choices?.some((c) => c.value === 'leaderboard'));
 
         // 12. POST /api/v1/discord auth guards, anti-spoofing, and all 16 subcommands + buttons
         assert.equal(
@@ -4490,6 +4496,39 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
         const adminHealth = await callDiscord({ options: { _sub: 'info', view: 'health' } }, adminHeaders);
         assert.ok(adminHealth.content.includes('GoonBank Health'), adminHealth.content);
         assert.ok(adminHealth.content.includes('Runway:'), adminHealth.content);
+
+        // Discord-only GoonWorth Leaderboard commands
+        const lbReply = await callDiscord({ command: 'goonbank', options: { _sub: 'leaderboard' } });
+        assert.equal(lbReply.ephemeral, false);
+        assert.ok(lbReply.content.includes('GoonWorth™ Leaderboard'), lbReply.content);
+
+        const gbLbReply = await callDiscord({ command: 'gb', options: { _sub: 'leaderboard' } });
+        assert.equal(gbLbReply.ephemeral, false);
+        assert.ok(gbLbReply.content.includes('GoonWorth™ Leaderboard'), gbLbReply.content);
+
+        const lbLimitReply = await callDiscord({ command: 'gb', options: { _sub: 'leaderboard', limit: 1 } });
+        assert.equal(lbLimitReply.ephemeral, false);
+        assert.ok(lbLimitReply.content.includes('Top 1'), lbLimitReply.content);
+
+        const lbInfoReply = await callDiscord({ options: { _sub: 'info', view: 'leaderboard' } });
+        assert.equal(lbInfoReply.ephemeral, false);
+        assert.ok(lbInfoReply.content.includes('GoonWorth™ Leaderboard'), lbInfoReply.content);
+
+        const lbAliasReply = await callDiscord({ options: { args: 'lb 2' } });
+        assert.equal(lbAliasReply.ephemeral, false);
+        assert.ok(lbAliasReply.content.includes('GoonWorth™ Leaderboard'), lbAliasReply.content);
+
+        // Ensure no web API / REST leaderboard endpoints exist and GoonWorth UI has no leaderboard section
+        assert.equal((await fetch(`${base}/api/goonworth/leaderboard`)).status, 404);
+        assert.equal(
+          (await fetch(`${base}/api/v1/goonworth/leaderboard`, { headers: aliceHeaders })).status,
+          404,
+        );
+        const worthPageHtml = await (await fetch(`${base}/`)).text();
+        const gwSectionStart = worthPageHtml.indexOf('id="sub-goonworth"');
+        assert.ok(gwSectionStart >= 0);
+        const gwSectionSlice = worthPageHtml.slice(gwSectionStart, gwSectionStart + 12_000);
+        assert.ok(!gwSectionSlice.toLowerCase().includes('leaderboard'));
       } finally {
         await handle.stop();
       }
@@ -5298,6 +5337,196 @@ describe('Reserve Redesign, 0% Yield, Bond Wealth Tax & ClodStreet Auto-Treasury
       assert.equal(rev.bySource7d.xc_fee_share, 6_000_000);
       assert.equal(rev.total7d, 6_000_000); // NO double-counting!
       assert.equal(db.getTotalLiabilities(t0).depositsTotal, 0);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('computes GoonWorth leaderboard accurately across assets/liabilities, excludes non-personal & treasury wallets, ranks Champion, and supports 404 fallback', async () => {
+    const db = new GoonBankDB(':memory:');
+    try {
+      const t0 = new Date('2026-12-01T12:00:00.000Z');
+      db.saveVaultSnapshot({
+        vaultBalance: 50_000_000,
+        walletFound: true,
+        walletDisplay: 'goonbank@champion-id',
+        accountUsername: 'Champion',
+        syncedAt: t0.toISOString(),
+      });
+      db.ensureFedDecisionForDate({ now: t0, liveVaultBalance: 50_000_000 });
+
+      // Seed Champion (bankClodOwner) with a personal deposit — must STILL be ranked!
+      db.insertDepositIfNew({
+        clodOwner: 'champion-id',
+        clodEntryId: 'champ-dep-1',
+        amount: 20_000,
+        createdAt: new Date(t0.getTime() - 2 * 86_400_000),
+      });
+
+      // Seed Alice with deposit + active bond + reserve shares
+      db.insertDepositIfNew({
+        clodOwner: 'alice-id',
+        clodEntryId: 'alice-dep-1',
+        amount: 100_000,
+        createdAt: new Date(t0.getTime() - 2 * 86_400_000),
+      });
+      const bondRes = db.purchaseBond({
+        clodOwner: 'alice-id',
+        termDays: 7,
+        amount: 10_000,
+        liveVaultBalance: 50_000_000,
+        now: t0,
+      });
+      assert.equal(bondRes.ok, true);
+      db.ensureReserveSharesBootstrapped(50_000_000, t0);
+      const stakeRes = db.stakeReserveSharesFromDeposit({
+        clodOwner: 'alice-id',
+        amount: 5_000,
+        liveVaultBalance: 50_000_000,
+        now: t0,
+      });
+      assert.equal(stakeRes.ok, true, stakeRes.ok ? '' : stakeRes.error);
+
+      // Seed Bob with a deposit and an active loan (reduces net worth)
+      db.insertDepositIfNew({
+        clodOwner: 'bob-id',
+        clodEntryId: 'bob-dep-1',
+        amount: 5_000,
+        createdAt: new Date(t0.getTime() - 2 * 86_400_000),
+      });
+      const loanRes = db.underwriteAndReserveLoan({
+        clodRequestId: 'bob-loan-1',
+        clodOwner: 'bob-id',
+        amount: 4_000,
+        liveVaultBalance: 50_000_000,
+        loanConfig: DEFAULT_LOAN_CONFIG,
+        createdAt: t0,
+        now: t0,
+      });
+      assert.equal(loanRes.action, 'reserved');
+      db.activatePendingLoan('bob-loan-1', t0);
+
+      // Seed Treasury owner — must be EXCLUDED from leaderboard!
+      db.insertDepositIfNew({
+        clodOwner: 'treasury-id',
+        clodEntryId: 'treas-dep-1',
+        amount: 999_999,
+        createdAt: t0,
+      });
+
+      const clod = createMockClod({
+        async getWallets() {
+          return [
+            { name: 'wallet', owner: 'champion-id', username: 'Champion', balance: 50_000 },
+            { name: 'goonbank', owner: 'champion-id', username: 'Champion', balance: 50_000_000 }, // excluded non-personal
+            { name: 'clodstreet', owner: 'champion-id', username: 'Champion', balance: 30_000_000 }, // excluded non-personal
+            { name: 'treasury', owner: 'treasury-id', username: 'Treasury', balance: 100_000_000 }, // excluded
+            { name: 'wallet', owner: 'treasury-id', username: 'Treasury', balance: 500_000 }, // excluded treasuryOwner
+            { name: 'miner', owner: 'sys-miner', username: 'Miner', balance: 25_000_000 }, // excluded non-personal
+            { name: 'tax', owner: 'sys-tax', username: 'Tax', balance: 5_000_000 }, // excluded non-personal
+            { name: 'god', owner: 'sys-god', username: 'God', balance: 999_999_999 }, // excluded non-personal
+            { name: 'pokerbank', owner: 'sys-poker', username: 'Poker', balance: 1_000_000 }, // excluded non-personal
+            { name: 'wallet', owner: 'alice-id', username: 'Alice', balance: 1_000 },
+            { name: 'wallet', owner: 'bob-id', username: 'Bob', balance: 200 },
+            { name: 'wallet', owner: 'ghost-id', username: 'Ghost', balance: 0 }, // zero-worth -> skipped
+          ];
+        },
+      });
+
+      // 1) Primary batch endpoint (/api/internal/users-equity)
+      const batchFetch: typeof fetch = async (input) => {
+        const url = String(input);
+        assert.ok(url.endsWith('/api/internal/users-equity'), `unexpected url: ${url}`);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            users: [
+              { discordId: 'champion-id', displayName: 'Champion', netClodStreetEquity: 10_000 },
+              { discordId: 'alice-id', displayName: 'Alice', netClodStreetEquity: 0 },
+              { discordId: 'charlie-id', displayName: 'Charlie', netClodStreetEquity: 12_000 },
+              { discordId: 'ghost-id', displayName: 'Ghost', netClodStreetEquity: 0 },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      };
+
+      const lb = await computeGoonWorthLeaderboard({
+        db,
+        clod,
+        bridgeSecret: 'secret',
+        clodStreetBaseUrl: 'https://cs.test',
+        treasuryOwners: ['treasury-id'],
+        limit: 2,
+        callerDiscordId: 'bob-id',
+        now: t0,
+        fetchImpl: batchFetch,
+      });
+
+      assert.equal(lb.walletLive, true);
+      assert.equal(lb.clodStreetConnected, true);
+      assert.equal(lb.totalRanked, 4); // Alice, Champion, Charlie, Bob (treasury & ghost excluded)
+      assert.equal(lb.entries.length, 2);
+      assert.equal(lb.entries[0]!.displayName, 'Alice');
+      assert.equal(lb.entries[0]!.rank, 1);
+      assert.ok(lb.entries[0]!.bonds > 0);
+      assert.ok(lb.entries[0]!.reserveShares > 0);
+      assert.equal(lb.entries[1]!.displayName, 'Champion');
+      assert.equal(lb.entries[1]!.rank, 2);
+      assert.equal(lb.entries[1]!.wallet, 50_000); // personal wallet only, NOT 50M vault!
+      assert.equal(lb.entries[1]!.deposits, 20_000);
+      assert.equal(lb.entries[1]!.clodStreet, 10_000);
+      assert.equal(lb.entries[1]!.netWorth, 80_000);
+
+      // Caller outside top 2 is returned via callerEntry
+      assert.ok(lb.callerEntry);
+      assert.equal(lb.callerEntry.clodOwner, 'bob-id');
+      assert.equal(lb.callerEntry.rank, 4);
+      assert.equal(lb.callerEntry.loans, 4_000);
+      assert.equal(lb.callerEntry.netWorth, 1_200); // 200 wallet + 5,000 deposit - 4,000 loan
+
+      // No snapshots persisted during leaderboard reads
+      const snapCount = db.sqlite
+        .prepare('SELECT COUNT(*) AS c FROM net_worth_snapshots')
+        .get() as { c: number };
+      assert.equal(Number(snapCount.c), 0);
+
+      // 2) Graceful fallback when /api/internal/users-equity returns 404
+      const fallbackCalls: string[] = [];
+      const fallbackFetch: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url.endsWith('/api/internal/users-equity')) {
+          return new Response('Not Found', { status: 404 });
+        }
+        const m = /\/api\/internal\/user-equity\/([^/?]+)$/.exec(url);
+        if (m) {
+          const id = decodeURIComponent(m[1]!);
+          fallbackCalls.push(id);
+          const eq = id === 'champion-id' ? 25_000 : id === 'bob-id' ? 500 : 0;
+          return new Response(
+            JSON.stringify({ ok: true, netClodStreetEquity: eq }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('Unexpected', { status: 500 });
+      };
+
+      const lbFallback = await computeGoonWorthLeaderboard({
+        db,
+        clod,
+        bridgeSecret: 'secret',
+        clodStreetBaseUrl: 'https://cs.test',
+        treasuryOwners: ['treasury-id'],
+        limit: 10,
+        now: t0,
+        fetchImpl: fallbackFetch,
+      });
+      assert.equal(lbFallback.clodStreetConnected, true);
+      assert.ok(fallbackCalls.includes('champion-id'));
+      const champFb = lbFallback.entries.find((e) => e.clodOwner === 'champion-id');
+      assert.ok(champFb);
+      assert.equal(champFb.clodStreet, 25_000);
+      assert.equal(champFb.netWorth, 95_000);
     } finally {
       db.close();
     }

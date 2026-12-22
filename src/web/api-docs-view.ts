@@ -754,7 +754,7 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
         <section class="card">
           <div class="section-head" style="margin-bottom:10px;">
             <h2 class="section-title">Discord <span class="mono" style="font-size:15px;">/apps</span> Slash Commands</h2>
-            <span class="mono muted" style="font-size:12px;">/goonbank (shorthand /gb, 8 subcommands) + standalone /goonpay</span>
+            <span class="mono muted" style="font-size:12px;">/goonbank (shorthand /gb, 9 subcommands) + standalone /goonpay</span>
           </div>
           <div class="table-wrap">
             <table>
@@ -774,7 +774,8 @@ export const API_DOCS_PAGE_HTML = `    <!-- PAGE 6: GOONBANK API DOCUMENTATION (
                 <tr><td class="mono gold">/gb reserve</td><td class="muted">action: info | stake | redeem · amount, shares, source</td><td class="mono">/api/v1/reserve, /reserve/stake, /reserve/redeem</td><td class="muted">Bearer</td></tr>
                 <tr><td class="mono gold">/goonpay</td><td class="muted">standalone (also /gb goonpay) · recipient, amount, from, to, note</td><td class="mono">POST /api/v1/goonpay/send</td><td class="muted">Bearer</td></tr>
                 <tr><td class="mono gold">/gb xc</td><td class="muted">mode: status | on | off</td><td class="mono">GET/POST /api/v1/cross-collateral</td><td class="muted">Bearer</td></tr>
-                <tr><td class="mono gold">/gb info</td><td class="muted">view: rates | networth | activity | help</td><td class="mono">/rates, /goonworth, /activity</td><td class="muted">Mixed</td></tr>
+                <tr><td class="mono gold">/gb leaderboard</td><td class="muted">limit?: integer (1–20, Discord only)</td><td class="mono">POST /api/v1/discord</td><td class="muted">Bearer</td></tr>
+                <tr><td class="mono gold">/gb info</td><td class="muted">view: rates | networth | leaderboard | activity | help</td><td class="mono">/rates, /goonworth, /activity</td><td class="muted">Mixed</td></tr>
               </tbody>
             </table>
           </div>
