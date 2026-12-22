@@ -801,13 +801,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       const body = document.getElementById('gpTransfersBody');
       if (countEl) countEl.textContent = items.length + (items.length === 1 ? ' transfer' : ' transfers');
       if (!body) return;
-
-      if (items.length === 0) {
-        body.innerHTML = '<tr><td colspan="7" class="empty">No GoonPay™ transfers yet.</td></tr>';
-        return;
-      }
-
-      body.innerHTML = items.map((t) => {
+      renderPaginatedTable('gpTransfers', 'gpTransfersBody', items, (t) => {
         const isSent = t.direction === 'sent';
         const dirCls = isSent ? 'gold' : 'pos';
         const dirLabel = isSent ? 'Sent' : 'Received';
@@ -833,7 +827,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
             '<td class="num muted">' + fmtUtc(t.createdAt) + '</td>' +
           '</tr>'
         );
-      }).join('');
+      }, { colSpan: 7, emptyText: 'No GoonPay™ transfers yet.', noun: 'transfers' });
     }
 
     function renderGoonPay(gp) {

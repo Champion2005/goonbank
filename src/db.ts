@@ -5537,10 +5537,10 @@ export class GoonBankDB {
     page?: number;
     perPage?: number;
   } = {}): PaginatedActivityResult {
-    const perPage: 10 | 25 | 100 =
-      params.perPage === 10 || params.perPage === 25 || params.perPage === 100
+    const perPage: 10 | 25 | 50 | 100 =
+      params.perPage === 10 || params.perPage === 25 || params.perPage === 50 || params.perPage === 100
         ? params.perPage
-        : 25;
+        : 10;
 
     const scopedOwner = (params.scopedOwner ?? params.clodOwner ?? null)?.trim() || null;
     const filterOwner = params.filterOwner?.trim() || null;

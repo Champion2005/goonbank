@@ -185,10 +185,10 @@ function verifySameOriginBrowserRequest(
   return { ok: true };
 }
 
-function normalizeActivityPerPage(raw: string | null): 10 | 25 | 100 {
+function normalizeActivityPerPage(raw: string | null): 10 | 25 | 50 | 100 {
   const n = Number(raw);
-  if (n === 10 || n === 25 || n === 100) return n;
-  return 25;
+  if (n === 10 || n === 25 || n === 50 || n === 100) return n;
+  return 10;
 }
 
 function sendJson(
@@ -528,7 +528,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
       breakdown.activeLoanStatus === 'defaulted'
         ? 0
         : Math.max(0, Math.round((breakdown.total - breakdown.collateralLocked) * 100) / 100);
-    const myLoans = db.getLoansByOwner(session.discordId, 25).map((l) => ({
+    const myLoans = db.getLoansByOwner(session.discordId, 200).map((l) => ({
       ...l,
       displayName: ownerDisplayMap.get(l.clodOwner) ?? session.username,
     }));
@@ -2501,8 +2501,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           });
           const bondMarket = db.getBondMarketSummary();
           const liabilities = db.getTotalLiabilities(now);
-          const interestRuns = db.getInterestRuns(30);
-          const wealthTaxRuns = db.getWealthTaxRuns(14);
+          const interestRuns = db.getInterestRuns(200);
+          const wealthTaxRuns = db.getWealthTaxRuns(200);
           const counters = db.getSummaryCounters();
           const loanPool = db.getLoanPoolMetrics(
             vaultState.vaultBalance,
@@ -2690,8 +2690,8 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         });
         const bondMarket = db.getBondMarketSummary();
         const liabilities = db.getTotalLiabilities(now);
-        const interestRuns = db.getInterestRuns(30);
-        const wealthTaxRuns = db.getWealthTaxRuns(14);
+        const interestRuns = db.getInterestRuns(200);
+        const wealthTaxRuns = db.getWealthTaxRuns(200);
         const counters = db.getSummaryCounters();
         const loanPool = db.getLoanPoolMetrics(
           vaultState.vaultBalance,
@@ -2750,7 +2750,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         const bondMarket = db.getBondMarketSummary();
         const ownerDisplayMap = db.getKnownOwnersMap();
         const liabilities = db.getTotalLiabilities(now);
-        const interestRuns = db.getInterestRuns(30);
+        const interestRuns = db.getInterestRuns(200);
         const counters = db.getSummaryCounters();
         const loanPool = db.getLoanPoolMetrics(
           vaultState.vaultBalance,
@@ -2781,7 +2781,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               ...a,
               displayName: ownerDisplayMap.get(a.clodOwner) ?? a.clodOwner,
             }));
-            loans = db.getAllLoans(50).map((l) => ({
+            loans = db.getAllLoans(200).map((l) => ({
               ...l,
               displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
             }));
@@ -2795,7 +2795,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             }));
           } else {
             accounts = [me.account];
-            loans = db.getLoansByOwner(session.discordId, 25).map((l) => ({
+            loans = db.getLoansByOwner(session.discordId, 200).map((l) => ({
               ...l,
               displayName: ownerDisplayMap.get(l.clodOwner) ?? session.username,
             }));
@@ -2813,7 +2813,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
             ...a,
             displayName: ownerDisplayMap.get(a.clodOwner) ?? a.clodOwner,
           }));
-          loans = db.getAllLoans(50).map((l) => ({
+          loans = db.getAllLoans(200).map((l) => ({
             ...l,
             displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
           }));
@@ -2829,7 +2829,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
 
         const depositorShare = db.getDepositorShareSummary(now, fedDecision.policyDailyRateBps);
         const estNextTotalInterest = depositorShare.todayPool;
-        const wealthTaxRuns = canSeeAdmin ? db.getWealthTaxRuns(14) : [];
+        const wealthTaxRuns = canSeeAdmin ? db.getWealthTaxRuns(200) : [];
         const adminHealth = canSeeAdmin
           ? computeBankHealth({
               vaultBalance: vaultState.vaultBalance,
@@ -2936,14 +2936,14 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         const utilizationSurchargeBps = computeLoanUtilizationSurchargeBps(loanPool.utilizationPct);
         const loansList = session
           ? (session.isAdmin
-              ? db.getAllLoans(100)
-              : db.getLoansByOwner(session.discordId, 50)
+              ? db.getAllLoans(200)
+              : db.getLoansByOwner(session.discordId, 200)
             ).map((l) => ({
               ...l,
               displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
             }))
           : !oauthEnabled
-            ? db.getAllLoans(100).map((l) => ({
+            ? db.getAllLoans(200).map((l) => ({
                 ...l,
                 displayName: ownerDisplayMap.get(l.clodOwner) ?? l.clodOwner,
               }))
@@ -3037,7 +3037,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
           poolUtilizationCap: config.loans.poolUtilizationCap,
           now,
         });
-        const history = db.listFedDecisions(30);
+        const history = db.listFedDecisions(200);
         const bondMarket = db.getBondMarketSummary();
         const ownerDisplayMap = db.getKnownOwnersMap();
 
@@ -3304,7 +3304,7 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         });
         const openLoan = db.getOpenLoanByOwner(resolvedOwner);
         const openLoanDetail = openLoan ? db.getLoanDetail(openLoan.id) : null;
-        const loans = db.getLoansByOwner(resolvedOwner, 25);
+        const loans = db.getLoansByOwner(resolvedOwner, 200);
         const history = db.getUserHistory(resolvedOwner, 25);
         const cc = db.getCrossCollateralState(resolvedOwner);
         const unlockedDeposits = Math.max(0, breakdown.total - breakdown.collateralLocked - cc.pledgedAmount);

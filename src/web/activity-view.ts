@@ -42,8 +42,9 @@ export const ACTIVITY_SUBPAGE_HTML = `      <!-- SUBPAGE: PERSONAL ACTIVITY (/ac
                 </optgroup>
               </select>
               <select id="activityPerPage" class="select" aria-label="Records per page">
-                <option value="10">10 / page</option>
-                <option value="25" selected>25 / page</option>
+                <option value="10" selected>10 / page</option>
+                <option value="25">25 / page</option>
+                <option value="50">50 / page</option>
                 <option value="100">100 / page</option>
               </select>
             </div>
@@ -88,7 +89,7 @@ export const ACTIVITY_SUBPAGE_HTML = `      <!-- SUBPAGE: PERSONAL ACTIVITY (/ac
 export const ACTIVITY_CLIENT_SCRIPT = `    if (!state.activity) {
       state.activity = {
         page: 1,
-        perPage: 25,
+        perPage: 10,
         type: 'all',
         total: 0,
         totalPages: 1,
@@ -99,7 +100,7 @@ export const ACTIVITY_CLIENT_SCRIPT = `    if (!state.activity) {
     if (!state.adminActivity) {
       state.adminActivity = {
         page: 1,
-        perPage: 25,
+        perPage: 10,
         type: 'all',
         owner: 'all',
         total: 0,
@@ -210,7 +211,7 @@ export const ACTIVITY_CLIENT_SCRIPT = `    if (!state.activity) {
       const total = Number(a.total) || 0;
       const totalPages = Math.max(1, Number(a.totalPages) || 1);
       const page = Math.min(Math.max(1, Number(a.page) || 1), totalPages);
-      const perPage = Number(a.perPage) || 25;
+      const perPage = Number(a.perPage) || 10;
       const itemCount = Array.isArray(a.items) ? a.items.length : 0;
 
       if (pageInfo) {
@@ -347,7 +348,7 @@ export const ACTIVITY_CLIENT_SCRIPT = `    if (!state.activity) {
         void loadActivity();
       });
       document.getElementById('activityPerPage')?.addEventListener('change', (e) => {
-        state.activity.perPage = Number(e.target.value) || 25;
+        state.activity.perPage = Number(e.target.value) || 10;
         state.activity.page = 1;
         void loadActivity();
       });
@@ -387,7 +388,7 @@ export const ACTIVITY_CLIENT_SCRIPT = `    if (!state.activity) {
         void loadAdminActivity();
       });
       document.getElementById('adminActivityPerPage')?.addEventListener('change', (e) => {
-        state.adminActivity.perPage = Number(e.target.value) || 25;
+        state.adminActivity.perPage = Number(e.target.value) || 10;
         state.adminActivity.page = 1;
         void loadAdminActivity();
       });

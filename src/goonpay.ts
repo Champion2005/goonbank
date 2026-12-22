@@ -504,7 +504,7 @@ export async function getGoonPayOverview(params: {
     sqlite: db.sqlite,
     clodOwner: discordId,
     knownOwners: transferNameMap,
-    limit: 50,
+    limit: 200,
   });
 
   return {

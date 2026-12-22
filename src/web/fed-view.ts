@@ -675,25 +675,21 @@ export const FED_CLIENT_SCRIPT = `    if (!state.fed) {
 
       const histBody = document.getElementById('fedHistoryBody');
       const history = Array.isArray(data.history) ? data.history : [];
-      renderFedHistoryChart(history);
+      renderFedHistoryChart(history.slice(0, 30));
       renderEconomyComponentsChart(data.economy || null);
       if (histBody) {
-        if (history.length === 0) {
-          histBody.innerHTML = '<tr><td colspan="8" class="empty">No policy history yet.</td></tr>';
-        } else {
-          histBody.innerHTML = history.map((h) => (
-            '<tr>' +
-              '<td class="mono">' + esc(h.runDate) + '</td>' +
-              '<td class="num gold"><strong>' + fedFmtPct2(h.policyDailyRateBps ?? h.baseDailyRateBps) + '</strong></td>' +
-              '<td class="num muted">' + fedFmtPct2(h.savingsDailyRateBps ?? 0) + '</td>' +
-              '<td class="num">' + fedFmtPct2(h.bond1dRateBps) + '</td>' +
-              '<td class="num">' + fedFmtPct2(h.bond3dRateBps) + '</td>' +
-              '<td class="num">' + fedFmtPct2(h.bond7dRateBps) + '</td>' +
-              '<td class="num">' + fedFmtPct2(h.bond30dRateBps) + '</td>' +
-              '<td class="mono muted">' + esc(h.curveShape) + '</td>' +
-            '</tr>'
-          )).join('');
-        }
+        renderPaginatedTable('fedHistory', 'fedHistoryBody', history, (h) => (
+          '<tr>' +
+            '<td class="mono">' + esc(h.runDate) + '</td>' +
+            '<td class="num gold"><strong>' + fedFmtPct2(h.policyDailyRateBps ?? h.baseDailyRateBps) + '</strong></td>' +
+            '<td class="num muted">' + fedFmtPct2(h.savingsDailyRateBps ?? 0) + '</td>' +
+            '<td class="num">' + fedFmtPct2(h.bond1dRateBps) + '</td>' +
+            '<td class="num">' + fedFmtPct2(h.bond3dRateBps) + '</td>' +
+            '<td class="num">' + fedFmtPct2(h.bond7dRateBps) + '</td>' +
+            '<td class="num">' + fedFmtPct2(h.bond30dRateBps) + '</td>' +
+            '<td class="mono muted">' + esc(h.curveShape) + '</td>' +
+          '</tr>'
+        ), { colSpan: 8, emptyText: 'No policy history yet.', noun: 'decisions' });
       }
 
       if (typeof renderBondsPage === 'function') {

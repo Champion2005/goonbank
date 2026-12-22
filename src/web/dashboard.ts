@@ -255,7 +255,120 @@ ${API_DOCS_PAGE_HTML}
       calcTierEdited: false,
       tokenRevealed: false,
       repaySource: null,
+      tablePages: {},
     };
+
+    const TABLE_PG_REGISTRY = {};
+    let tablePgEventsBound = false;
+
+    function getTablePageState(key, resetPage) {
+      if (!state.tablePages) state.tablePages = {};
+      if (!state.tablePages[key]) {
+        state.tablePages[key] = { page: 1, perPage: 10 };
+      }
+      if (resetPage) state.tablePages[key].page = 1;
+      return state.tablePages[key];
+    }
+
+    function bindTablePaginationEvents() {
+      if (tablePgEventsBound) return;
+      tablePgEventsBound = true;
+
+      document.addEventListener('change', (e) => {
+        const sel = e.target.closest('select[data-pg-size]');
+        if (!sel) return;
+        const key = sel.dataset.pgSize;
+        const st = getTablePageState(key, false);
+        const val = Number(sel.value);
+        st.perPage = (val === 10 || val === 25 || val === 50 || val === 100) ? val : 10;
+        st.page = 1;
+        const rerender = TABLE_PG_REGISTRY[key];
+        if (typeof rerender === 'function') rerender();
+      });
+
+      document.addEventListener('click', (e) => {
+        const prevBtn = e.target.closest('button[data-pg-prev]');
+        if (prevBtn) {
+          const key = prevBtn.dataset.pgPrev;
+          const st = getTablePageState(key, false);
+          if (st.page > 1) {
+            st.page -= 1;
+            const rerender = TABLE_PG_REGISTRY[key];
+            if (typeof rerender === 'function') rerender();
+          }
+          return;
+        }
+        const nextBtn = e.target.closest('button[data-pg-next]');
+        if (nextBtn) {
+          const key = nextBtn.dataset.pgNext;
+          const st = getTablePageState(key, false);
+          st.page += 1;
+          const rerender = TABLE_PG_REGISTRY[key];
+          if (typeof rerender === 'function') rerender();
+        }
+      });
+    }
+
+    function renderPaginatedTable(key, tbodyId, items, renderRow, opts) {
+      bindTablePaginationEvents();
+      const tbody = document.getElementById(tbodyId);
+      if (!tbody) return;
+      const list = Array.isArray(items) ? items : [];
+      const cfg = opts || {};
+      const colSpan = Number(cfg.colSpan) || 1;
+      const noun = cfg.noun || 'rows';
+      const emptyText = cfg.emptyText || ('No ' + noun + '.');
+      const st = getTablePageState(key, Boolean(cfg.resetPage));
+
+      const draw = () => {
+        const total = list.length;
+        const perPage = (st.perPage === 10 || st.perPage === 25 || st.perPage === 50 || st.perPage === 100) ? st.perPage : 10;
+        st.perPage = perPage;
+        const totalPages = Math.max(1, Math.ceil(total / perPage));
+        const page = Math.min(Math.max(1, Number(st.page) || 1), totalPages);
+        st.page = page;
+
+        const startIdx = (page - 1) * perPage;
+        const endIdx = Math.min(total, startIdx + perPage);
+        const slice = list.slice(startIdx, endIdx);
+
+        if (total === 0) {
+          tbody.innerHTML = '<tr><td colspan="' + colSpan + '" class="empty">' + esc(emptyText) + '</td></tr>';
+        } else {
+          tbody.innerHTML = slice.map((item, localIdx) => renderRow(item, startIdx + localIdx)).join('');
+        }
+
+        const wrap = tbody.closest('.table-wrap');
+        if (!wrap || !wrap.parentNode) return;
+        let bar = wrap.parentNode.querySelector('.pagination-bar[data-pg-bar="' + key + '"]');
+        if (!bar) {
+          bar = document.createElement('div');
+          bar.className = 'pagination-bar';
+          bar.setAttribute('data-pg-bar', key);
+          wrap.insertAdjacentElement('afterend', bar);
+        }
+
+        const infoTxt = total === 0
+          ? ('0 ' + noun)
+          : ('Showing ' + fmtNum(startIdx + 1) + '–' + fmtNum(endIdx) + ' of ' + fmtNum(total));
+        bar.innerHTML =
+          '<span class="muted">' + esc(infoTxt) + '</span>' +
+          '<div class="pagination-controls">' +
+            '<select class="select" data-pg-size="' + esc(key) + '" aria-label="Rows per page" style="width:auto;padding:4px 8px;font-size:12px;">' +
+              '<option value="10"' + (perPage === 10 ? ' selected' : '') + '>10 / page</option>' +
+              '<option value="25"' + (perPage === 25 ? ' selected' : '') + '>25 / page</option>' +
+              '<option value="50"' + (perPage === 50 ? ' selected' : '') + '>50 / page</option>' +
+              '<option value="100"' + (perPage === 100 ? ' selected' : '') + '>100 / page</option>' +
+            '</select>' +
+            '<button type="button" class="btn ghost" data-pg-prev="' + esc(key) + '"' + (page <= 1 ? ' disabled' : '') + '>Prev</button>' +
+            '<span class="mono">Page ' + page + ' / ' + totalPages + '</span>' +
+            '<button type="button" class="btn ghost" data-pg-next="' + esc(key) + '"' + (page >= totalPages ? ' disabled' : '') + '>Next</button>' +
+          '</div>';
+      };
+
+      TABLE_PG_REGISTRY[key] = draw;
+      draw();
+    }
 
     const ROUTES = {
       '/': { page: 'page-overview', nav: '/' },
@@ -497,11 +610,7 @@ ${API_DOCS_PAGE_HTML}
         const q = state.search.toLowerCase();
         return a.clodOwner.toLowerCase().includes(q) || (a.displayName && a.displayName.toLowerCase().includes(q));
       });
-      if (rows.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" class="empty">No deposits yet.</td></tr>';
-        return;
-      }
-      tbody.innerHTML = rows.map((a) => \`
+      renderPaginatedTable('accounts', 'accountsBody', rows, (a) => \`
         <tr>
           <td class="mono" title="\${esc(a.clodOwner)}">\${esc(a.displayName || a.clodOwner)}</td>
           <td class="num"><strong>\${fmtNum(a.total)}</strong></td>
@@ -510,44 +619,46 @@ ${API_DOCS_PAGE_HTML}
           <td class="num muted">\${a.collateralLocked > 0 ? fmtNum(a.collateralLocked) : '—'}</td>
           <td class="num \${a.activeLoanStatus === 'defaulted' ? 'neg' : a.activeLoanOwed > 0 ? 'gold' : 'muted'}">\${a.activeLoanOwed > 0 ? fmtNum(a.activeLoanOwed) : '—'}</td>
         </tr>
-      \`).join('');
+      \`, { colSpan: 6, emptyText: 'No deposits yet.', noun: 'accounts' });
     }
 
-    function renderLoanRows(loans, includeBorrower) {
-      const cols = includeBorrower ? 8 : 7;
-      if (!Array.isArray(loans) || loans.length === 0) {
-        return '<tr><td colspan="' + cols + '" class="empty">No loans yet.</td></tr>';
-      }
-      return loans.map((l) => {
-        const isRepaid = l.status === 'repaid';
-        const interestDisplay = isRepaid ? (l.interestPaid ?? 0) : l.accruedInterest;
-        const totalDisplay = isRepaid ? (l.totalRepaid ?? (l.principal + (l.interestPaid ?? 0))) : l.totalOwed;
-        const totalLabel = isRepaid ? (fmtNum(totalDisplay) + ' <span class="muted" style="font-size:11px;">paid</span>') : fmtNum(totalDisplay);
-        const statusCls = loanStatusTone(l.status);
-        return \`
-          <tr class="clickable \${state.selectedLoanId === l.id ? 'selected-row' : ''}" data-loan-id="\${l.id}">
-            <td class="mono muted">#\${l.id}</td>
-            \${includeBorrower ? '<td class="mono" title="' + esc(l.clodOwner) + '">' + esc(l.displayName || l.clodOwner) + '</td>' : ''}
-            <td class="num">\${fmtNum(l.principal)}</td>
-            <td class="num \${l.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(interestDisplay)}</td>
-            <td class="num"><strong>\${totalLabel}</strong></td>
-            <td class="num muted">\${l.collateralRequired > 0 ? fmtNum(l.collateralRequired) : '—'}</td>
-            <td class="mono \${statusCls}" title="\${esc(l.rejectionReason || '')}">\${esc(l.status)}\${l.rejectionReason ? ' <span class="muted" style="font-size:11px">· ' + esc(l.rejectionReason) + '</span>' : ''}</td>
-            <td class="num muted">\${isRepaid ? fmtUtc(l.closedAt) : l.status === 'rejected' ? '—' : fmtUtc(l.dueAt)}</td>
-          </tr>
-        \`;
-      }).join('');
+    function renderLoanRow(l, includeBorrower) {
+      const isRepaid = l.status === 'repaid';
+      const interestDisplay = isRepaid ? (l.interestPaid ?? 0) : l.accruedInterest;
+      const totalDisplay = isRepaid ? (l.totalRepaid ?? (l.principal + (l.interestPaid ?? 0))) : l.totalOwed;
+      const totalLabel = isRepaid ? (fmtNum(totalDisplay) + ' <span class="muted" style="font-size:11px;">paid</span>') : fmtNum(totalDisplay);
+      const statusCls = loanStatusTone(l.status);
+      return \`
+        <tr class="clickable \${state.selectedLoanId === l.id ? 'selected-row' : ''}" data-loan-id="\${l.id}">
+          <td class="mono muted">#\${l.id}</td>
+          \${includeBorrower ? '<td class="mono" title="' + esc(l.clodOwner) + '">' + esc(l.displayName || l.clodOwner) + '</td>' : ''}
+          <td class="num">\${fmtNum(l.principal)}</td>
+          <td class="num \${l.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(interestDisplay)}</td>
+          <td class="num"><strong>\${totalLabel}</strong></td>
+          <td class="num muted">\${l.collateralRequired > 0 ? fmtNum(l.collateralRequired) : '—'}</td>
+          <td class="mono \${statusCls}" title="\${esc(l.rejectionReason || '')}">\${esc(l.status)}\${l.rejectionReason ? ' <span class="muted" style="font-size:11px">· ' + esc(l.rejectionReason) + '</span>' : ''}</td>
+          <td class="num muted">\${isRepaid ? fmtUtc(l.closedAt) : l.status === 'rejected' ? '—' : fmtUtc(l.dueAt)}</td>
+        </tr>
+      \`;
     }
 
     function renderLoans() {
       const myBody = document.getElementById('myLoansBody');
       if (myBody) {
         const myLoans = state.data?.me?.myLoans ?? (state.data?.auth?.user?.isAdmin ? [] : (state.data?.loans ?? []));
-        myBody.innerHTML = renderLoanRows(myLoans, false);
+        renderPaginatedTable('myLoans', 'myLoansBody', myLoans, (l) => renderLoanRow(l, false), {
+          colSpan: 7,
+          emptyText: 'No loans yet.',
+          noun: 'loans',
+        });
       }
       const adminBody = document.getElementById('adminLoansBody');
       if (adminBody) {
-        adminBody.innerHTML = renderLoanRows(state.data?.loans ?? [], true);
+        renderPaginatedTable('adminLoans', 'adminLoansBody', state.data?.loans ?? [], (l) => renderLoanRow(l, true), {
+          colSpan: 8,
+          emptyText: 'No loans yet.',
+          noun: 'loans',
+        });
       }
     }
 
@@ -576,10 +687,9 @@ ${API_DOCS_PAGE_HTML}
         heading.textContent = (borrowerBal.displayName || borrowerBal.clodOwner) + ' — No Active Loan';
         tag.className = 'mono pos';
         tag.textContent = 'clear';
-        const pastHtml = (pastLoans && pastLoans.length > 0)
-          ? '<div class="table-wrap" style="margin-top:14px;"><table><thead><tr><th>ID</th><th class="num">Principal</th><th class="num">Interest Paid</th><th>Status</th><th class="num">Created</th></tr></thead><tbody>' +
-            pastLoans.map((l) => \`<tr class="clickable" data-loan-id="\${l.id}"><td class="mono muted">#\${l.id}</td><td class="num">\${fmtNum(l.principal)}</td><td class="num gold">\${fmtNum(l.interestPaid ?? l.accruedInterest)}</td><td class="mono \${loanStatusTone(l.status)}">\${esc(l.status)}</td><td class="num muted">\${fmtUtc(l.createdAt)}</td></tr>\`).join('') +
-            '</tbody></table></div>'
+        const hasPast = Array.isArray(pastLoans) && pastLoans.length > 0;
+        const pastHtml = hasPast
+          ? '<div class="table-wrap" style="margin-top:14px;"><table><thead><tr><th>ID</th><th class="num">Principal</th><th class="num">Interest Paid</th><th>Status</th><th class="num">Created</th></tr></thead><tbody id="detailPastLoansBody"></tbody></table></div>'
           : '';
         content.innerHTML = \`
           <div class="grid-3" style="margin-bottom:0;">
@@ -589,6 +699,11 @@ ${API_DOCS_PAGE_HTML}
           </div>
           \${pastHtml}
         \`;
+        if (hasPast) {
+          renderPaginatedTable('detailPastLoans', 'detailPastLoansBody', pastLoans, (l) => \`
+            <tr class="clickable" data-loan-id="\${l.id}"><td class="mono muted">#\${l.id}</td><td class="num">\${fmtNum(l.principal)}</td><td class="num gold">\${fmtNum(l.interestPaid ?? l.accruedInterest)}</td><td class="mono \${loanStatusTone(l.status)}">\${esc(l.status)}</td><td class="num muted">\${fmtUtc(l.createdAt)}</td></tr>
+          \`, { colSpan: 5, emptyText: 'No past loans.', noun: 'loans', resetPage: true });
+        }
         return;
       }
 
@@ -606,13 +721,6 @@ ${API_DOCS_PAGE_HTML}
           : msLeft >= 0
             ? 'Due in ' + fmtDuration(msLeft) + ' (' + fmtUtc(loan.dueAt) + ')'
             : 'Overdue by ' + fmtDuration(msLeft);
-
-      const intRows = (loan.interestHistory ?? []).length > 0
-        ? loan.interestHistory.map((r) => \`<tr><td class="mono">\${esc(r.runDate)}</td><td class="mono muted">\${(r.rateBps / 100).toFixed(2)}%/day</td><td class="num gold">+\${fmtNum(r.interestAdded)}</td></tr>\`).join('')
-        : '<tr><td colspan="3" class="empty">No interest accrued yet.</td></tr>';
-      const repRows = (loan.repayments ?? []).length > 0
-        ? loan.repayments.map((r) => \`<tr><td class="mono \${r.source === 'collateral_seizure' ? 'neg' : 'pos'}">\${esc(r.source.replace(/_/g, ' '))}</td><td class="num pos">\${fmtNum(r.amount)}</td><td class="num muted">\${fmtNum(r.appliedInterest)}</td><td class="num muted">\${fmtNum(r.appliedPrincipal)}</td><td class="num muted">\${fmtUtc(r.createdAt)}</td></tr>\`).join('')
-        : '<tr><td colspan="5" class="empty">No repayments recorded yet.</td></tr>';
 
       const interestStatLabel = isRepaid ? 'Interest Paid' : 'Accrued Interest';
       const interestStatVal = isRepaid ? (loan.interestPaid ?? 0) : loan.accruedInterest;
@@ -641,17 +749,23 @@ ${API_DOCS_PAGE_HTML}
           <div class="table-wrap">
             <table>
               <thead><tr><th>Interest Date (ET)</th><th>Rate</th><th class="num">Added</th></tr></thead>
-              <tbody>\${intRows}</tbody>
+              <tbody id="detailInterestBody"></tbody>
             </table>
           </div>
           <div class="table-wrap">
             <table>
               <thead><tr><th>Payment</th><th class="num">Amount</th><th class="num">Interest</th><th class="num">Principal</th><th class="num">Time</th></tr></thead>
-              <tbody>\${repRows}</tbody>
+              <tbody id="detailRepaymentsBody"></tbody>
             </table>
           </div>
         </div>
       \`;
+      renderPaginatedTable('detailInterest', 'detailInterestBody', loan.interestHistory ?? [], (r) => \`
+        <tr><td class="mono">\${esc(r.runDate)}</td><td class="mono muted">\${(r.rateBps / 100).toFixed(2)}%/day</td><td class="num gold">+\${fmtNum(r.interestAdded)}</td></tr>
+      \`, { colSpan: 3, emptyText: 'No interest accrued yet.', noun: 'entries', resetPage: true });
+      renderPaginatedTable('detailRepayments', 'detailRepaymentsBody', loan.repayments ?? [], (r) => \`
+        <tr><td class="mono \${r.source === 'collateral_seizure' ? 'neg' : 'pos'}">\${esc(r.source.replace(/_/g, ' '))}</td><td class="num pos">\${fmtNum(r.amount)}</td><td class="num muted">\${fmtNum(r.appliedInterest)}</td><td class="num muted">\${fmtNum(r.appliedPrincipal)}</td><td class="num muted">\${fmtUtc(r.createdAt)}</td></tr>
+      \`, { colSpan: 5, emptyText: 'No repayments recorded yet.', noun: 'repayments', resetPage: true });
       renderLoans();
     }
 
@@ -1331,7 +1445,7 @@ ${API_DOCS_CLIENT_SCRIPT}
       const visibleQueue = (d.queuedActions ?? []).filter((q) => q.status === 'queued');
       if (d.me && visibleQueue.length > 0 && qBox && qBody) {
         qBox.classList.remove('hidden');
-        qBody.innerHTML = visibleQueue.map((q) => \`
+        renderPaginatedTable('queuedActions', 'queuedActionsBody', visibleQueue, (q) => \`
           <tr>
             <td class="mono \${q.actionType === 'withdraw' ? 'neg' : 'pos'}">\${esc(q.actionType)}</td>
             <td class="num">\${fmtNum(q.amount)}</td>
@@ -1339,7 +1453,7 @@ ${API_DOCS_CLIENT_SCRIPT}
             <td class="num muted">\${fmtUtc(q.createdAt)}</td>
             <td class="num"><button type="button" class="btn ghost cancel-queue-btn" data-qid="\${esc(q.id)}" style="padding:3px 8px;font-size:11px;">Cancel</button></td>
           </tr>
-        \`).join('');
+        \`, { colSpan: 5, emptyText: 'No queued actions.', noun: 'actions' });
       } else if (qBox) {
         qBox.classList.add('hidden');
       }
@@ -1623,36 +1737,28 @@ ${API_DOCS_CLIENT_SCRIPT}
 
       const runsBody = document.getElementById('interestRunsBody');
       if (runsBody) {
-        if (!d.interestRuns || d.interestRuns.length === 0) {
-          runsBody.innerHTML = '<tr><td colspan="4" class="empty">No interest runs yet.</td></tr>';
-        } else {
-          runsBody.innerHTML = d.interestRuns.map((r) => \`
-            <tr>
-              <td class="mono">\${esc(r.run_date)}</td>
-              <td class="num muted">\${((r.rate_bps ?? 100) / 100).toFixed(2)}%/d</td>
-              <td class="num gold">+\${fmtNum(r.total_paid)}</td>
-              <td class="num muted">\${fmtUtc(r.executed_at)}</td>
-            </tr>
-          \`).join('');
-        }
+        renderPaginatedTable('interestRuns', 'interestRunsBody', d.interestRuns ?? [], (r) => \`
+          <tr>
+            <td class="mono">\${esc(r.run_date)}</td>
+            <td class="num muted">\${((r.rate_bps ?? 100) / 100).toFixed(2)}%/d</td>
+            <td class="num gold">+\${fmtNum(r.total_paid)}</td>
+            <td class="num muted">\${fmtUtc(r.executed_at)}</td>
+          </tr>
+        \`, { colSpan: 4, emptyText: 'No interest runs yet.', noun: 'runs' });
       }
 
       const wtBody = document.getElementById('wealthTaxRunsBody');
       if (wtBody) {
-        if (!d.wealthTaxRuns || d.wealthTaxRuns.length === 0) {
-          wtBody.innerHTML = '<tr><td colspan="6" class="empty">No wealth tax runs yet.</td></tr>';
-        } else {
-          wtBody.innerHTML = d.wealthTaxRuns.map((r) => \`
-            <tr>
-              <td class="mono">\${esc(r.run_date)}</td>
-              <td class="mono muted">#\${esc(r.clod_entry_id)}</td>
-              <td class="num neg">−\${fmtNum(r.bank_tax_amount)}</td>
-              <td class="num muted">\${fmtNum(r.passed_through_amount)}</td>
-              <td class="num \${r.reserve_absorbed_amount > 0 ? 'neg' : 'muted'}">−\${fmtNum(r.reserve_absorbed_amount)}</td>
-              <td class="num muted">\${Number(r.depositors_taxed || 0)}</td>
-            </tr>
-          \`).join('');
-        }
+        renderPaginatedTable('wealthTaxRuns', 'wealthTaxRunsBody', d.wealthTaxRuns ?? [], (r) => \`
+          <tr>
+            <td class="mono">\${esc(r.run_date)}</td>
+            <td class="mono muted">#\${esc(r.clod_entry_id)}</td>
+            <td class="num neg">−\${fmtNum(r.bank_tax_amount)}</td>
+            <td class="num muted">\${fmtNum(r.passed_through_amount)}</td>
+            <td class="num \${r.reserve_absorbed_amount > 0 ? 'neg' : 'muted'}">−\${fmtNum(r.reserve_absorbed_amount)}</td>
+            <td class="num muted">\${Number(r.depositors_taxed || 0)}</td>
+          </tr>
+        \`, { colSpan: 6, emptyText: 'No wealth tax runs yet.', noun: 'runs' });
       }
 
       const docVaultEl = document.getElementById('docVault');
@@ -1706,6 +1812,7 @@ ${API_DOCS_CLIENT_SCRIPT}
 
     document.getElementById('accountSearch')?.addEventListener('input', (e) => {
       state.search = e.target.value;
+      if (state.tablePages?.accounts) state.tablePages.accounts.page = 1;
       renderAccounts();
     });
 

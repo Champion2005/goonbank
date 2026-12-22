@@ -1667,14 +1667,21 @@ describe('GoonBank Paginated Activity Query', () => {
       assert.equal(db.getPaginatedActivity({ page: 999, perPage: 10 }).page, 4);
       assert.equal(db.getPaginatedActivity({ page: -5, perPage: 10 }).page, 1);
 
-      // perPage = 25 (2 pages: 25 + 12) and invalid perPage falls back to 25
+      // perPage = 25 (2 pages: 25 + 12) and invalid perPage falls back to 10 (default)
       const p25Page1 = db.getPaginatedActivity({ page: 1, perPage: 25 });
       assert.equal(p25Page1.perPage, 25);
       assert.equal(p25Page1.totalPages, 2);
       assert.equal(p25Page1.items.length, 25);
       const p25Page2 = db.getPaginatedActivity({ page: 2, perPage: 25 });
       assert.equal(p25Page2.items.length, 12);
-      assert.equal(db.getPaginatedActivity({ perPage: 42 }).perPage, 25);
+      assert.equal(db.getPaginatedActivity({ perPage: 42 }).perPage, 10);
+      assert.equal(db.getPaginatedActivity({}).perPage, 10);
+
+      // perPage = 50 (1 page with all 37 items)
+      const p50 = db.getPaginatedActivity({ page: 1, perPage: 50 });
+      assert.equal(p50.perPage, 50);
+      assert.equal(p50.totalPages, 1);
+      assert.equal(p50.items.length, 37);
 
       // perPage = 100 (1 page with all 37 items)
       const p100 = db.getPaginatedActivity({ page: 1, perPage: 100 });
@@ -4926,6 +4933,10 @@ describe('GoonFed Two-Rate Policy, Reserve Pool Shares, Bond Quotas & XC Fee Sha
 
   it('dashboard inline scripts have valid syntax, no undefined/redeclared identifiers, and valid static DOM IDs', () => {
     const html = renderDashboardHtml();
+    assert.ok(html.includes('renderPaginatedTable'));
+    assert.ok(html.includes('<option value="10" selected>10 / page</option>'));
+    assert.ok(html.includes('<option value="50">50 / page</option>'));
+    assert.ok(html.includes('100 / page'));
     const domIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]!));
     const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1]!);
     assert.ok(scripts.length >= 1, 'expected at least one inline <script> block');

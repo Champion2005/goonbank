@@ -644,8 +644,9 @@ ${ACTIVITY_SUBPAGE_HTML}
                   <option value="all" selected>All people</option>
                 </select>
                 <select id="adminActivityPerPage" class="select" aria-label="All activity records per page">
-                  <option value="10">10 / page</option>
-                  <option value="25" selected>25 / page</option>
+                  <option value="10" selected>10 / page</option>
+                  <option value="25">25 / page</option>
+                  <option value="50">50 / page</option>
                   <option value="100">100 / page</option>
                 </select>
               </div>
@@ -1151,27 +1152,23 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       const lots = Array.isArray(u?.lots) ? u.lots : [];
       setTxt('resLotsSummary', lots.length + ' lot' + (lots.length === 1 ? '' : 's'));
       if (lotsBody) {
-        if (lots.length === 0) {
-          lotsBody.innerHTML = '<tr><td colspan="5" class="empty">No share lots yet. Stake above to join the pool.</td></tr>';
-        } else {
-          lotsBody.innerHTML = lots.map((l) => {
-            const srcLabel = l.source === 'grandfathered' ? 'Grandfathered' : l.source === 'wallet' ? 'Wallet' : 'Deposit';
-            const lotPnl = Number(l.currentValue || 0) - Number(l.costBasis || 0);
-            const pnlCls = lotPnl > 0 ? 'pos' : lotPnl < 0 ? 'neg' : 'muted';
-            const pnlText = (lotPnl > 0 ? '+' : lotPnl < 0 ? '−' : '') + fmtNum(Math.abs(lotPnl));
-            const unlockMs = new Date(l.lockedUntil).getTime() - Date.now();
-            const statusText = l.isUnlocked ? 'Unlocked' : ('Unlocks in ' + fmtDuration(Math.max(0, unlockMs)));
-            return (
-              '<tr>' +
-                '<td><div><strong>' + fmtNum(l.shares) + '</strong></div><div class="muted" style="font-size:11px;">' + esc(srcLabel) + '</div></td>' +
-                '<td class="num gold">' + fmtNum(l.currentValue) + '</td>' +
-                '<td class="num muted">' + fmtNum(l.costBasis) + '</td>' +
-                '<td class="num ' + pnlCls + '">' + pnlText + '</td>' +
-                '<td class="num ' + (l.isUnlocked ? 'pos' : 'muted') + '">' + esc(statusText) + '</td>' +
-              '</tr>'
-            );
-          }).join('');
-        }
+        renderPaginatedTable('reserveLots', 'reserveLotsBody', lots, (l) => {
+          const srcLabel = l.source === 'grandfathered' ? 'Grandfathered' : l.source === 'wallet' ? 'Wallet' : 'Deposit';
+          const lotPnl = Number(l.currentValue || 0) - Number(l.costBasis || 0);
+          const pnlCls = lotPnl > 0 ? 'pos' : lotPnl < 0 ? 'neg' : 'muted';
+          const pnlText = (lotPnl > 0 ? '+' : lotPnl < 0 ? '−' : '') + fmtNum(Math.abs(lotPnl));
+          const unlockMs = new Date(l.lockedUntil).getTime() - Date.now();
+          const statusText = l.isUnlocked ? 'Unlocked' : ('Unlocks in ' + fmtDuration(Math.max(0, unlockMs)));
+          return (
+            '<tr>' +
+              '<td><div><strong>' + fmtNum(l.shares) + '</strong></div><div class="muted" style="font-size:11px;">' + esc(srcLabel) + '</div></td>' +
+              '<td class="num gold">' + fmtNum(l.currentValue) + '</td>' +
+              '<td class="num muted">' + fmtNum(l.costBasis) + '</td>' +
+              '<td class="num ' + pnlCls + '">' + pnlText + '</td>' +
+              '<td class="num ' + (l.isUnlocked ? 'pos' : 'muted') + '">' + esc(statusText) + '</td>' +
+            '</tr>'
+          );
+        }, { colSpan: 5, emptyText: 'No share lots yet. Stake above to join the pool.', noun: 'lots' });
       }
 
       const redeemBtn = document.getElementById('reserveRedeemBtn');

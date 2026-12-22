@@ -147,43 +147,39 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
       setTxt('myBondsSummary', activeCount + ' active · ' + myBonds.length + ' total');
 
       if (myBody) {
-        if (myBonds.length === 0) {
-          myBody.innerHTML = '<tr><td colspan="6" class="empty">No bonds yet. Lock a fixed-rate bond above to start.</td></tr>';
-        } else {
-          myBody.innerHTML = myBonds.map((b) => {
-            const v = b.valuation;
-            if (b.status !== 'active') {
-              const pnl = (b.settlementPayout ?? b.faceValue) - b.principal;
-              const statusCls = b.status === 'matured' ? 'pos' : 'gold';
-              return (
-                '<tr>' +
-                  '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd<div class="' + statusCls + '" style="font-size:11px;">' + esc(b.status.replace('_', ' ')) + '</div></td>' +
-                  '<td class="num">' + fmtNum(b.principal) + '</td>' +
-                  '<td class="num muted">' + fedFmtPct2(b.lockedDailyRateBps) + '/d</td>' +
-                  '<td class="num ' + (pnl >= 0 ? 'pos' : 'neg') + '"><strong>' + fmtNum(b.settlementPayout ?? b.faceValue) + '</strong><div class="muted" style="font-size:11px;">' + (pnl >= 0 ? '+' : '−') + fmtNum(Math.abs(pnl)) + '</div></td>' +
-                  '<td class="num muted">' + fmtUtc(b.settledAt) + '</td>' +
-                  '<td class="num muted">Settled</td>' +
-                '</tr>'
-              );
-            }
-
-            const msLeft = Math.max(0, new Date(b.maturityAt).getTime() - Date.now());
-            const netPnlCls = v.netPnlIfSoldNow >= 0 ? 'pos' : 'neg';
-            const wtDed = Number(b.wealthTaxDeducted || 0);
-            const wtSub = wtDed > 0 ? '<div class="neg" style="font-size:11px;">Tax −' + fmtNum(wtDed) + '</div>' : '';
-            const mtmTip = 'Market discount ' + fedFmtPct2(v.marketDiscountRateBps) + '/d · Book ' + fmtNum(v.bookValue) + ' · MTM ' + fmtNum(v.fairMarkToMarket);
+        renderPaginatedTable('myBonds', 'myBondsBody', myBonds, (b) => {
+          const v = b.valuation;
+          if (b.status !== 'active') {
+            const pnl = (b.settlementPayout ?? b.faceValue) - b.principal;
+            const statusCls = b.status === 'matured' ? 'pos' : 'gold';
             return (
               '<tr>' +
-                '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd<div class="muted" style="font-size:11px;">' + fmtDuration(msLeft) + ' left · ' + v.progressPct + '%</div></td>' +
-                '<td class="num">' + fmtNum(b.principal) + wtSub + '</td>' +
-                '<td class="num" title="' + esc(mtmTip) + '">' + fedFmtPct2(b.lockedDailyRateBps) + '/d</td>' +
-                '<td class="num ' + netPnlCls + '" title="' + esc(mtmTip) + '"><strong>' + fmtNum(v.netBuybackPayout) + '</strong><div style="font-size:11px;">' + (v.netPnlIfSoldNow >= 0 ? '+' : '−') + fmtNum(Math.abs(v.netPnlIfSoldNow)) + ' · ' + (v.netPnlPctIfSoldNow >= 0 ? '+' : '') + v.netPnlPctIfSoldNow + '%</div></td>' +
-                '<td class="num gold"><strong>' + fmtNum(b.faceValue) + '</strong><div class="muted" style="font-size:11px;">' + fmtUtc(b.maturityAt) + '</div></td>' +
-                '<td class="num"><button type="button" class="btn ghost redeem-bond-btn" data-bond-id="' + b.id + '" data-payout="' + v.netBuybackPayout + '" data-face="' + b.faceValue + '" data-mkt="' + esc(fedFmtPct2(v.marketDiscountRateBps)) + '">Sell Early</button></td>' +
+                '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd<div class="' + statusCls + '" style="font-size:11px;">' + esc(b.status.replace('_', ' ')) + '</div></td>' +
+                '<td class="num">' + fmtNum(b.principal) + '</td>' +
+                '<td class="num muted">' + fedFmtPct2(b.lockedDailyRateBps) + '/d</td>' +
+                '<td class="num ' + (pnl >= 0 ? 'pos' : 'neg') + '"><strong>' + fmtNum(b.settlementPayout ?? b.faceValue) + '</strong><div class="muted" style="font-size:11px;">' + (pnl >= 0 ? '+' : '−') + fmtNum(Math.abs(pnl)) + '</div></td>' +
+                '<td class="num muted">' + fmtUtc(b.settledAt) + '</td>' +
+                '<td class="num muted">Settled</td>' +
               '</tr>'
             );
-          }).join('');
-        }
+          }
+
+          const msLeft = Math.max(0, new Date(b.maturityAt).getTime() - Date.now());
+          const netPnlCls = v.netPnlIfSoldNow >= 0 ? 'pos' : 'neg';
+          const wtDed = Number(b.wealthTaxDeducted || 0);
+          const wtSub = wtDed > 0 ? '<div class="neg" style="font-size:11px;">Tax −' + fmtNum(wtDed) + '</div>' : '';
+          const mtmTip = 'Market discount ' + fedFmtPct2(v.marketDiscountRateBps) + '/d · Book ' + fmtNum(v.bookValue) + ' · MTM ' + fmtNum(v.fairMarkToMarket);
+          return (
+            '<tr>' +
+              '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd<div class="muted" style="font-size:11px;">' + fmtDuration(msLeft) + ' left · ' + v.progressPct + '%</div></td>' +
+              '<td class="num">' + fmtNum(b.principal) + wtSub + '</td>' +
+              '<td class="num" title="' + esc(mtmTip) + '">' + fedFmtPct2(b.lockedDailyRateBps) + '/d</td>' +
+              '<td class="num ' + netPnlCls + '" title="' + esc(mtmTip) + '"><strong>' + fmtNum(v.netBuybackPayout) + '</strong><div style="font-size:11px;">' + (v.netPnlIfSoldNow >= 0 ? '+' : '−') + fmtNum(Math.abs(v.netPnlIfSoldNow)) + ' · ' + (v.netPnlPctIfSoldNow >= 0 ? '+' : '') + v.netPnlPctIfSoldNow + '%</div></td>' +
+              '<td class="num gold"><strong>' + fmtNum(b.faceValue) + '</strong><div class="muted" style="font-size:11px;">' + fmtUtc(b.maturityAt) + '</div></td>' +
+              '<td class="num"><button type="button" class="btn ghost redeem-bond-btn" data-bond-id="' + b.id + '" data-payout="' + v.netBuybackPayout + '" data-face="' + b.faceValue + '" data-mkt="' + esc(fedFmtPct2(v.marketDiscountRateBps)) + '">Sell Early</button></td>' +
+            '</tr>'
+          );
+        }, { colSpan: 6, emptyText: 'No bonds yet. Lock a fixed-rate bond above to start.', noun: 'bonds' });
       }
     }
 

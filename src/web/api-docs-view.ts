@@ -495,12 +495,12 @@ const GB_ENDPOINTS: EndpointSpec[] = [
     params: [
       { field: 'type', type: 'query · string', required: false, description: 'all (default), deposit, withdrawal, borrow, repayment, bond_buy, bond_mature, bond_redeem, wealth_tax, interest.' },
       { field: 'page', type: 'query · integer', required: false, description: '1-indexed page number (default 1).' },
-      { field: 'perPage', type: 'query · integer', required: false, description: '10, 25 (default), or 100.' },
+      { field: 'perPage', type: 'query · integer', required: false, description: '10 (default), 25, 50, or 100.' },
     ],
-    curl: `curl -H "Authorization: Bearer $CLOD_API_KEY" "${GB_ORIGIN}/api/v1/activity?type=all&page=1&perPage=25"`,
+    curl: `curl -H "Authorization: Bearer $CLOD_API_KEY" "${GB_ORIGIN}/api/v1/activity?type=all&page=1&perPage=10"`,
     response: `{
   "page": 1,
-  "perPage": 25,
+  "perPage": 10,
   "total": 12,
   "items": [{ "type": "deposit", "amount": 25000, "createdAt": "2026-12-21T04:10:00.000Z" }]
 }`,
