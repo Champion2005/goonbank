@@ -23,35 +23,48 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
 
       <!-- Authenticated My Account Shell -->
       <div id="accountAuthedShell" class="stack hidden">
-        <!-- Persistent Summary Strip -->
-        <div class="grid-4" style="margin-bottom:0;">
-          <div class="mini-stat"><div class="k">GoonBank Balance</div><div class="v" id="acctSumTotal">0</div></div>
-          <div class="mini-stat"><div class="k">Withdrawable</div><div class="v pos" id="acctSumWithdrawable">0</div></div>
-          <div class="mini-stat"><div class="k">Active Loan Owed</div><div class="v gold" id="acctSumLoanOwed">0</div></div>
-          <div class="mini-stat"><div class="k">Active Bonds</div><div class="v gold" id="acctSumBonds">0</div></div>
-        </div>
-
-        <!-- Subpage Navigation -->
+        <!-- Grouped Subpage Navigation -->
         <nav class="subnav" id="accountSubNav" aria-label="Account sections">
-          <a href="/account/wallet" data-route="/account/wallet" data-sub="wallet" class="active">Wallet</a>
-          <a href="/account/worth" data-route="/account/worth" data-sub="goonworth">GoonWorth™</a>
-          <a href="/account/goonpay" data-route="/account/goonpay" data-sub="goonpay">GoonPay™</a>
-          <a href="/account/loans" data-route="/account/loans" data-sub="loans">Loans</a>
-          <a href="/account/bonds" data-route="/account/bonds" data-sub="bonds">Bonds</a>
-          <a href="/account/collateral" data-route="/account/collateral" data-sub="collateral">Cross-Collateral</a>
-          <a href="/account/reserve" data-route="/account/reserve" data-sub="reserve">Reserve Pool</a>
-          <a href="/account/activity" data-route="/account/activity" data-sub="activity">Activity</a>
-          <a href="/account/admin" data-route="/account/admin" data-sub="admin" id="adminSubNavLink" class="hidden">Admin</a>
+          <div class="subnav-group" role="group" aria-label="Cash">
+            <span class="subnav-group-label">Cash</span>
+            <a href="/account/wallet" data-route="/account/wallet" data-sub="wallet" class="active">Wallet</a>
+            <a href="/account/goonpay" data-route="/account/goonpay" data-sub="goonpay">GoonPay™</a>
+            <a href="/account/worth" data-route="/account/worth" data-sub="goonworth">GoonWorth™</a>
+          </div>
+          <span class="subnav-sep" aria-hidden="true"></span>
+          <div class="subnav-group" role="group" aria-label="Earn">
+            <span class="subnav-group-label">Earn</span>
+            <a href="/account/bonds" data-route="/account/bonds" data-sub="bonds">Bonds</a>
+            <a href="/account/reserve" data-route="/account/reserve" data-sub="reserve">Reserve Pool</a>
+          </div>
+          <span class="subnav-sep" aria-hidden="true"></span>
+          <div class="subnav-group" role="group" aria-label="Credit and Log">
+            <span class="subnav-group-label">Credit &amp; Log</span>
+            <a href="/account/loans" data-route="/account/loans" data-sub="loans">Loans</a>
+            <a href="/account/activity" data-route="/account/activity" data-sub="activity">Activity</a>
+          </div>
+          <a href="/account/admin" data-route="/account/admin" data-sub="admin" id="adminSubNavLink" class="subnav-admin hidden">Admin</a>
         </nav>
 
         <!-- SUBPAGE: WALLET (/account or /account/wallet) -->
         <div id="sub-wallet" class="account-subpage active stack">
           <section class="card highlight">
-            <div class="grid-4" style="margin-bottom:14px;">
-              <div class="mini-stat"><div class="k" id="walletClodLabel">wallet@user</div><div class="v gold" id="walletClodBal">—</div></div>
-              <div class="mini-stat"><div class="k">Eligible (≥24h)</div><div class="v pos" id="walletEligible">0</div><div class="muted" style="font-size:11px;margin-top:4px;" id="walletEstShare">0.00%/d yield · 1% vs 2% wealth tax</div></div>
-              <div class="mini-stat"><div class="k">Locked (&lt;24h)</div><div class="v muted" id="walletLocked">0</div></div>
-              <div class="mini-stat"><div class="k">Collateral / XC</div><div class="v muted" id="walletCollateral">0</div></div>
+            <div class="grid-3" style="margin-bottom:14px;">
+              <div class="mini-stat">
+                <div class="k">Clod Wallet</div>
+                <div class="v gold" id="walletClodBal">—</div>
+                <div class="muted mono" style="font-size:11px;margin-top:4px;" id="walletClodLabel">wallet@user</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">GoonBank Balance</div>
+                <div class="v" id="walletGbTotal">0</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="walletGbWithdrawable">All withdrawable</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Locked Collateral</div>
+                <div class="v muted" id="walletCollateral">0</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="walletCollateralNote">None locked</div>
+              </div>
             </div>
 
             <div class="action-grid" style="margin-top:0;">
@@ -65,7 +78,7 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
                   </span>
                 </div>
                 <div class="action-row">
-                  <input type="number" id="depositAmount" class="input" min="0.01" step="any" placeholder="Amount" required />
+                  <input type="text" inputmode="decimal" data-comma-num="1" id="depositAmount" class="input" placeholder="Amount" autocomplete="off" required />
                   <button type="submit" class="btn" id="depositBtn">Deposit</button>
                 </div>
                 <div id="depositFeedback" class="inline-status"></div>
@@ -81,15 +94,17 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
                   </span>
                 </div>
                 <div class="action-row">
-                  <input type="number" id="withdrawAmount" class="input" min="0.01" step="any" placeholder="Amount" required />
+                  <input type="text" inputmode="decimal" data-comma-num="1" id="withdrawAmount" class="input" placeholder="Amount" autocomplete="off" required />
                   <button type="submit" class="btn" id="withdrawBtn">Withdraw</button>
                 </div>
                 <div id="withdrawFeedback" class="inline-status"></div>
               </form>
             </div>
 
+            <p class="muted" style="font-size:12px;margin-top:12px;">GoonBank deposits pay 1% daily wealth tax vs 2% in Clod wallets above ¢1,000,000.</p>
+
             <div class="token-bar">
-              <div id="tokenStatusText">Connect your Clod account once to enable one-click deposits, GoonPay™, wallet repayments, Reserve Pool staking, and /goonbank Discord commands.</div>
+              <div id="tokenStatusText">Connect Clod for one-click deposits, GoonPay™, and /gb Discord commands.</div>
               <a href="/auth/clod" class="btn" id="connectClodBtn">Connect Clod</a>
               <div id="savedTokenActions" class="inline-form hidden">
                 <a href="/auth/clod" class="btn ghost" id="reconnectClodBtn">Reconnect</a>
@@ -100,7 +115,7 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
 
             <div id="queuedActionsBox" class="hidden" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
               <div class="section-head" style="margin-bottom:8px;">
-                <span class="section-title" style="font-size:13px;">Queued Actions (Auto-retry on Clod recovery)</span>
+                <span class="section-title" style="font-size:13px;">Queued Actions · Auto-retries when Clod recovers</span>
               </div>
               <div class="table-wrap">
                 <table>
@@ -118,6 +133,30 @@ export const ACCOUNT_PAGE_HTML = `    <!-- PAGE: MY ACCOUNT (/account/*) -->
               </div>
             </div>
           </section>
+
+          <!-- Folded Cross-Collateral Card -->
+          <section class="card" id="acctXcCard">
+            <div class="section-head" style="margin-bottom:0;">
+              <div>
+                <h2 class="section-title">ClodStreet Cross-Collateral</h2>
+                <p class="muted" id="acctXcSubtitle" style="font-size:12.5px;margin-top:3px;">Disabled · Use unlocked GoonBank deposits to back ClodStreet margin.</p>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <button type="button" id="acctXcToggleBtn" class="btn">Enable Cross-Collateral</button>
+                <a href="https://clodstreet.apatel.xyz" target="_blank" rel="noopener noreferrer" class="btn ghost">ClodStreet ↗</a>
+              </div>
+            </div>
+
+            <div id="acctXcStatsGrid" class="grid-3 hidden" style="margin-top:14px;margin-bottom:0;">
+              <div class="mini-stat"><div class="k">Max Pledgeable</div><div class="v" id="acctXcMax">0</div></div>
+              <div class="mini-stat"><div class="k" id="acctXcLtvLabel">Margin Credit · 80% LTV</div><div class="v gold" id="acctXcLimit">0</div></div>
+              <div class="mini-stat"><div class="k">Currently Pledged</div><div class="v" id="acctXcPledged">0</div></div>
+              <div class="mini-stat hidden" id="acctXcSeizedCard"><div class="k">Total Seized</div><div class="v neg" id="acctXcSeized">0</div></div>
+            </div>
+
+            <p class="muted hidden" id="acctXcYieldNote" style="font-size:12px;margin-top:12px;">Deposits earn 0% yield, so pledged funds forfeit no interest. 75% of ClodStreet fees flow into the Reserve Pool.</p>
+            <div id="acctXcFeedback" class="inline-status" style="margin-top:10px;"></div>
+          </section>
         </div>
 
 ${GOONWORTH_SUBPAGE_HTML}
@@ -128,107 +167,84 @@ ${LOANS_SUBPAGE_HTML}
 
 ${BONDS_SUBPAGE_HTML}
 
-        <!-- SUBPAGE: CROSS-COLLATERAL (/account/collateral) -->
-        <div id="sub-collateral" class="account-subpage stack">
-          <section class="card highlight">
-            <div class="section-head">
-              <div>
-                <h2 class="section-title">ClodStreet Cross-Collateral</h2>
-                <p class="muted" id="acctXcSubtitle" style="font-size:12.5px;margin-top:2px;">Disabled · Opt in to back ClodStreet margin with unlocked GoonBank deposits (LTV adjusts with the Fed regime).</p>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <button type="button" id="acctXcToggleBtn" class="btn">Enable Cross-Collateral</button>
-                <a href="https://clodstreet.apatel.xyz" target="_blank" rel="noopener noreferrer" class="btn ghost">ClodStreet ↗</a>
-              </div>
-            </div>
-
-            <div class="grid-4" style="margin-bottom:14px;">
-              <div class="mini-stat"><div class="k">Max Pledgeable</div><div class="v" id="acctXcMax">0</div></div>
-              <div class="mini-stat"><div class="k" id="acctXcLtvLabel">Regime LTV Margin Credit</div><div class="v gold" id="acctXcLimit">0</div></div>
-              <div class="mini-stat"><div class="k">Currently Pledged</div><div class="v" id="acctXcPledged">0</div></div>
-              <div class="mini-stat"><div class="k">Total Seized</div><div class="v muted" id="acctXcSeized">0</div></div>
-            </div>
-
-            <p class="muted" id="acctXcYieldNote" style="font-size:12.5px;">Deposits earn 0% yield, so pledged funds forfeit no interest. 75% of all ClodStreet fee revenue (commissions, margin interest, and 1.00% liquidation fees) flows to GoonBank&rsquo;s Reserve Pool.</p>
-            <div id="acctXcFeedback" class="inline-status" style="margin-top:10px;"></div>
-          </section>
-        </div>
-
-        <!-- SUBPAGE: RESERVE POOL (/account/reserve — replaces Seed) -->
+        <!-- SUBPAGE: RESERVE POOL (/account/reserve) -->
         <div id="sub-reserve" class="account-subpage stack">
+          <!-- Section A: Your Position -->
           <section class="card highlight">
-            <div class="section-head">
-              <div>
-                <h2 class="section-title">Reserve Pool Shares</h2>
-                <p class="muted" style="font-size:12px;margin-top:2px;">Managed equity buffer with capped share supply. 100% of GoonBank revenue and 75% of all ClodStreet fee revenue flow into the Reserve Pool (0% depositor split).</p>
-              </div>
+            <div class="section-head" style="margin-bottom:10px;">
+              <h2 class="section-title">Your Position</h2>
               <span class="mono muted" id="reserveWalletHint" style="font-size:12px;">Syncing...</span>
             </div>
 
-            <div class="grid-4" style="margin-bottom:12px;">
+            <div id="resPosEmpty">
+              <div class="res-hero-shares" style="color:var(--text-0);font-size:1.7rem;">0<span class="res-hero-unit">shares owned</span></div>
+              <p class="muted" style="font-size:13px;margin-top:8px;">Stake ClodCoins to own a share of GoonBank&rsquo;s equity pool. 100% of GoonBank fees and 75% of ClodStreet fees raise the share price over time.</p>
+            </div>
+
+            <div id="resPosFilled" class="hidden">
+              <div class="res-hero-top">
+                <div class="res-hero-shares"><span id="resMyShares">0</span><span class="res-hero-unit">shares</span></div>
+                <span class="res-hero-slice" id="resMyOwnership">0% of Reserve Pool</span>
+              </div>
+              <div class="grid-3" style="margin-bottom:0;">
+                <div class="mini-stat">
+                  <div class="k">Current Value</div>
+                  <div class="v" id="resMyValue">0 CC</div>
+                  <div class="muted" style="font-size:11px;margin-top:4px;" id="resMyPriceNote">At 100.00 CC per share</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="k">Total P&amp;L</div>
+                  <div class="v" id="resMyPnl">0 CC</div>
+                  <div class="muted" style="font-size:11px;margin-top:4px;" id="resMyCostBasis">Cost basis 0 CC</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="k">Redeemable Now</div>
+                  <div class="v pos" id="resMyUnlocked">0 shares</div>
+                  <div class="muted" style="font-size:11px;margin-top:4px;" id="resMyLockedNote">All shares unlocked</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Section B: Stake & Redeem -->
+          <section class="card">
+            <div class="grid-3" style="margin-bottom:14px;">
               <div class="mini-stat">
                 <div class="k">Share Price</div>
-                <div class="v gold" id="resSharePrice">100.00</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="resEstYield">Est. daily yield: —</div>
+                <div class="v gold" id="resSharePrice">100.00 CC</div>
               </div>
               <div class="mini-stat">
-                <div class="k">Your Value</div>
-                <div class="v" id="resMyValue">0</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="resMySharesMeta">0 shares</div>
-              </div>
-              <div class="mini-stat">
-                <div class="k">Share Offering</div>
+                <div class="k">Staking Capacity</div>
                 <div class="v" id="resOfferingStatus">—</div>
                 <div class="muted" style="font-size:11px;margin-top:4px;" id="resOfferingCapacity">Syncing capacity...</div>
               </div>
               <div class="mini-stat">
-                <div class="k">Reserve Coverage</div>
-                <div class="v" id="resRatio">—</div>
+                <div class="k">Redemptions</div>
+                <div class="v" id="resRedemptionStatus">—</div>
                 <div class="muted" style="font-size:11px;margin-top:4px;" id="resGateStatus">—</div>
               </div>
-            </div>
-
-            <div class="grid-4" style="margin-bottom:12px;">
-              <div class="mini-stat">
-                <div class="k">Circulating Shares</div>
-                <div class="v" id="resCirculatingShares">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="resPoolEquity">Equity: —</div>
-              </div>
-              <div class="mini-stat">
-                <div class="k">Authorized Supply</div>
-                <div class="v" id="resAuthorizedShares">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="resTargetEquity">Target equity: —</div>
-              </div>
-              <div class="mini-stat">
-                <div class="k">Available New Shares</div>
-                <div class="v gold" id="resAvailableShares">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="resAvailableCapacity">Remaining: —</div>
-              </div>
-              <div class="mini-stat">
-                <div class="k">7-Day Bank Revenue</div>
-                <div class="v pos" id="resRev7d">0</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;">100% retained in pool</div>
-              </div>
-            </div>
-
-            <div class="muted mono" id="resNavBreakdown" style="font-size:11.5px;margin-bottom:14px;line-height:1.6;">
-              NAV: Vault Balance + Performing Loans + ClodStreet Backing − Deposits − Active Bonds = Reserve Equity
             </div>
 
             <div class="action-grid" style="margin-top:0;">
               <form id="reserveStakeForm" class="action-box">
                 <div class="metric-label" style="margin-bottom:0;">
-                  <span>Stake into Reserve Pool</span>
+                  <span>Stake ClodCoins</span>
                   <select id="reserveStakeSource" class="select" style="width:auto;padding:4px 8px;font-size:12px;">
                     <option value="deposit">GoonBank Deposits</option>
                     <option value="wallet">Clod Wallet</option>
                   </select>
                 </div>
-                <div class="action-row">
-                  <input type="number" id="reserveStakeAmount" class="input" min="10" step="any" placeholder="Amount (min 10 CC)" required />
+                <div class="runner-quick-group" style="margin-top:8px;">
+                  <button type="button" class="btn ghost runner-qf res-stake-qf" data-rsqf="0.25">25%</button>
+                  <button type="button" class="btn ghost runner-qf res-stake-qf" data-rsqf="0.5">50%</button>
+                  <button type="button" class="btn ghost runner-qf res-stake-qf" data-rsqf="1">Max</button>
+                </div>
+                <div class="action-row" style="margin-top:8px;">
+                  <input type="text" inputmode="decimal" data-comma-num="1" id="reserveStakeAmount" class="input" placeholder="Min 10 CC" autocomplete="off" required />
                   <button type="submit" class="btn" id="reserveStakeBtn">Stake</button>
                 </div>
-                <div class="muted" id="resStakeHelp" style="font-size:11.5px;margin-top:6px;">72-hour lockup per stake lot. Historical seeds are grandfathered and unlocked.</div>
+                <div class="res-preview-line muted" id="resStakePreview">Enter an amount to preview shares</div>
+                <div class="muted" id="resStakeHelp" style="font-size:11.5px;margin-top:4px;">Min 10 CC · 72h lockup per stake.</div>
                 <div id="reserveStakeFeedback" class="inline-status"></div>
               </form>
 
@@ -237,70 +253,19 @@ ${BONDS_SUBPAGE_HTML}
                   <span>Redeem Unlocked Shares</span>
                   <button type="button" class="btn ghost runner-qf" id="reserveRedeemMaxBtn">Max</button>
                 </div>
-                <div class="action-row">
-                  <input type="number" id="reserveRedeemShares" class="input" min="0.01" step="any" placeholder="Shares to redeem" required />
+                <div class="action-row" style="margin-top:8px;">
+                  <input type="text" inputmode="decimal" data-comma-num="1" id="reserveRedeemShares" class="input" placeholder="Shares to redeem" autocomplete="off" required />
                   <button type="submit" class="btn ghost" id="reserveRedeemBtn">Redeem</button>
                 </div>
-                <div class="muted" id="resRedeemHelp" style="font-size:11.5px;margin-top:6px;">0.50% fee stays in the pool. Open while pool solvency requirements and full cash backing of deposits &amp; bonds are met.</div>
+                <div class="res-preview-line muted" id="resRedeemPreview">Enter shares to preview payout</div>
+                <div class="muted" id="resRedeemHelp" style="font-size:11.5px;margin-top:4px;">0.50% exit fee stays in the pool · Unlocked shares only.</div>
                 <div id="reserveRedeemFeedback" class="inline-status"></div>
               </form>
             </div>
           </section>
 
-          <section class="card" id="clodStreetTreasuryCard">
-            <div class="section-head">
-              <div>
-                <h2 class="section-title">ClodStreet Treasury Health</h2>
-                <p class="muted" style="font-size:12px;margin-top:2px;">75% of all ClodStreet fee revenue remits to the Reserve Pool; 25% stays in ClodStreet. Vault backing is dynamically balanced to preserve trading liquidity.</p>
-              </div>
-              <span class="mono muted" id="csTreasuryPolledAt" style="font-size:11.5px;">Syncing...</span>
-            </div>
-            <div class="grid-4" style="margin-bottom:0;">
-              <div class="mini-stat">
-                <div class="k">Effective Backing</div>
-                <div class="v gold" id="csEffectiveBacking">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="csNetDeployed">Net deployed: —</div>
-              </div>
-              <div class="mini-stat">
-                <div class="k">Free Risk Buffer</div>
-                <div class="v" id="csFreeBuffer">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;" id="csTargetBand">Target: —</div>
-              </div>
-              <div class="mini-stat">
-                <div class="k">Pending Remittance (75%)</div>
-                <div class="v pos" id="csPendingRemit">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;">Queued for Reserve Pool</div>
-              </div>
-              <div class="mini-stat">
-                <div class="k">Lifetime Remitted</div>
-                <div class="v" id="csLifetimeRemit">—</div>
-                <div class="muted" style="font-size:11px;margin-top:4px;">25% retained by ClodStreet</div>
-              </div>
-            </div>
-          </section>
-
-          <section class="card">
-            <div class="section-head">
-              <h2 class="section-title">Pool Revenue Breakdown</h2>
-              <span class="mono muted" id="resRevLifetime" style="font-size:12px;">Lifetime: 0</span>
-            </div>
-            <div class="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Revenue Source</th>
-                    <th class="num">Last 7 Days</th>
-                    <th class="num">Lifetime</th>
-                  </tr>
-                </thead>
-                <tbody id="reserveRevenueBody">
-                  <tr><td colspan="3" class="empty">No revenue recorded yet.</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section class="card">
+          <!-- Section C: Your Share Lots -->
+          <section class="card" id="resLotsCard">
             <div class="section-head">
               <h2 class="section-title">Your Share Lots</h2>
               <span class="mono muted" id="resLotsSummary" style="font-size:12px;">0 lots</span>
@@ -309,19 +274,70 @@ ${BONDS_SUBPAGE_HTML}
               <table>
                 <thead>
                   <tr>
-                    <th>Source</th>
-                    <th class="num">Shares</th>
+                    <th>Shares</th>
+                    <th class="num">Value Now</th>
                     <th class="num">Cost Basis</th>
-                    <th class="num">Current Value</th>
-                    <th class="num">Unlock Status</th>
+                    <th class="num">P&amp;L</th>
+                    <th class="num">Status</th>
                   </tr>
                 </thead>
                 <tbody id="reserveLotsBody">
-                  <tr><td colspan="5" class="empty">No reserve shares yet.</td></tr>
+                  <tr><td colspan="5" class="empty">No share lots yet. Stake above to join the pool.</td></tr>
                 </tbody>
               </table>
             </div>
           </section>
+
+          <!-- Section D: Collapsed Pool Internals & 7-Day Revenue -->
+          <details class="acct-drawer" id="resInternalsDrawer">
+            <summary class="acct-drawer-summary">
+              <span>Pool Internals &amp; 7-Day Revenue</span>
+              <span class="acct-drawer-chevron" aria-hidden="true">▸</span>
+            </summary>
+            <div class="acct-drawer-body stack">
+              <div class="grid-4" style="margin-bottom:0;">
+                <div class="mini-stat">
+                  <div class="k">Pool Equity</div>
+                  <div class="v gold" id="resPoolEquity">—</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="k">Circulating Shares</div>
+                  <div class="v" id="resCirculatingShares">—</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="k">Authorized Supply</div>
+                  <div class="v" id="resAuthorizedShares">—</div>
+                </div>
+                <div class="mini-stat">
+                  <div class="k">Reserve Coverage</div>
+                  <div class="v" id="resRatio">—</div>
+                </div>
+              </div>
+
+              <div class="muted" id="resInternalsNote" style="font-size:12px;line-height:1.55;">
+                Est. 7d fee yield: — · Pool capital also pays Clod&rsquo;s 1% daily wealth tax.
+              </div>
+
+              <div class="muted mono" id="resNavBreakdown" style="font-size:11.5px;line-height:1.6;">
+                Vault + Loans + ClodStreet Backing − Deposits − Active Bonds = Reserve Equity
+              </div>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Revenue Source</th>
+                      <th class="num">Last 7 Days</th>
+                      <th class="num">Lifetime</th>
+                    </tr>
+                  </thead>
+                  <tbody id="reserveRevenueBody">
+                    <tr><td colspan="3" class="empty">No revenue recorded yet.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
         </div>
 
 ${ACTIVITY_SUBPAGE_HTML}
@@ -346,7 +362,7 @@ ${ACTIVITY_SUBPAGE_HTML}
                 <div class="muted" style="font-size:11px;margin-top:4px;">Reserve ratio: <strong id="adminReserveRatio">—</strong></div>
               </div>
               <div class="mini-stat">
-                <div class="k">Net Reserve (Equity)</div>
+                <div class="k">Net Reserve Equity</div>
                 <div class="v" id="kpiReserve">—</div>
                 <div class="muted" style="font-size:11px;margin-top:4px;">Free after bond yield: <strong id="adminFreeReserve">—</strong></div>
               </div>
@@ -374,18 +390,18 @@ ${ACTIVITY_SUBPAGE_HTML}
                 <div class="muted" style="font-size:11px;margin-top:4px;">Unpaid bond yield: <strong id="adminBondUnpaidYield">0</strong></div>
               </div>
               <div class="mini-stat">
-                <div class="k">Operating Profit (Pre-Tax)</div>
+                <div class="k">Pre-Tax Operating Profit</div>
                 <div class="v pos" id="adminOperatingProfit">—</div>
                 <div class="muted" style="font-size:11px;margin-top:4px;">7d avg rev: <strong class="pos" id="adminLoanRevDaily">0</strong>/d</div>
               </div>
               <div class="mini-stat">
-                <div class="k">Est. Bank Wealth Tax (1%)</div>
+                <div class="k">Est. Bank Wealth Tax · 1%</div>
                 <div class="v neg" id="adminBurnTax">—</div>
                 <div class="muted" style="font-size:11px;margin-top:4px;" id="adminBurnTaxSource">—</div>
               </div>
             </div>
             <div class="muted" style="font-size:12px;margin-bottom:12px;">
-              Net daily cashflow (incl. 1% wealth tax on Reserve Pool capital): <strong class="mono" id="adminNetDailyBurn">—</strong> · <span id="adminAfterTaxNote"></span>
+              Net daily cashflow incl. 1% wealth tax on Reserve Pool capital: <strong class="mono" id="adminNetDailyBurn">—</strong> · <span id="adminAfterTaxNote"></span>
             </div>
 
             <div class="grid-4" style="margin-bottom:0;">
@@ -416,6 +432,39 @@ ${ACTIVITY_SUBPAGE_HTML}
             </div>
           </section>
 
+          <!-- Moved from Reserve Pool: ClodStreet Treasury Health -->
+          <section class="card" id="clodStreetTreasuryCard">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title">ClodStreet Treasury Health</h2>
+                <p class="muted" style="font-size:12px;margin-top:2px;">75% of ClodStreet fee revenue remits to the Reserve Pool; 25% stays in ClodStreet. Vault backing balances automatically to preserve liquidity.</p>
+              </div>
+              <span class="mono muted" id="csTreasuryPolledAt" style="font-size:11.5px;">Syncing...</span>
+            </div>
+            <div class="grid-4" style="margin-bottom:0;">
+              <div class="mini-stat">
+                <div class="k">Effective Backing</div>
+                <div class="v gold" id="csEffectiveBacking">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="csNetDeployed">Net deployed: —</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Free Risk Buffer</div>
+                <div class="v" id="csFreeBuffer">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;" id="csTargetBand">Target: —</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Pending Remittance · 75%</div>
+                <div class="v pos" id="csPendingRemit">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">Queued for Reserve Pool</div>
+              </div>
+              <div class="mini-stat">
+                <div class="k">Lifetime Remitted</div>
+                <div class="v" id="csLifetimeRemit">—</div>
+                <div class="muted" style="font-size:11px;margin-top:4px;">25% retained by ClodStreet</div>
+              </div>
+            </div>
+          </section>
+
           <section class="card">
             <div class="section-head">
               <h2 class="section-title">Daily Interest Runs</h2>
@@ -425,10 +474,10 @@ ${ACTIVITY_SUBPAGE_HTML}
               <table>
                 <thead>
                   <tr>
-                    <th>Date (ET)</th>
+                    <th>Date</th>
                     <th class="num">Effective Yield</th>
                     <th class="num">Paid to Savers</th>
-                    <th class="num">Executed (UTC)</th>
+                    <th class="num">Executed</th>
                   </tr>
                 </thead>
                 <tbody id="interestRunsBody">
@@ -441,13 +490,13 @@ ${ACTIVITY_SUBPAGE_HTML}
           <section class="card">
             <div class="section-head">
               <h2 class="section-title">Wealth Tax Runs</h2>
-              <span class="mono muted" id="adminWealthTaxRefundMeta" style="font-size:12px;">1 run/day cap · deposits-first, then active bonds (&gt;¢1M combined)</span>
+              <span class="mono muted" id="adminWealthTaxRefundMeta" style="font-size:12px;">1 run/day cap · Deposits first, then active bonds above ¢1,000,000 combined</span>
             </div>
             <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Date (ET)</th>
+                    <th>Date</th>
                     <th>Entry ID</th>
                     <th class="num">Bank Tax</th>
                     <th class="num">Passed Through</th>
@@ -473,8 +522,8 @@ ${ACTIVITY_SUBPAGE_HTML}
                   <tr>
                     <th>Account</th>
                     <th class="num">Total</th>
-                    <th class="num">Eligible (≥24h)</th>
-                    <th class="num">Locked (&lt;24h)</th>
+                    <th class="num">Eligible ≥24h</th>
+                    <th class="num">Locked &lt;24h</th>
                     <th class="num">Collateral</th>
                     <th class="num">Loan Owed</th>
                   </tr>
@@ -505,7 +554,7 @@ ${ACTIVITY_SUBPAGE_HTML}
                     <th class="num">Owed / Paid</th>
                     <th class="num">Collateral</th>
                     <th>Status</th>
-                    <th class="num">Due / Closed (UTC)</th>
+                    <th class="num">Due / Closed</th>
                   </tr>
                 </thead>
                 <tbody id="adminLoansBody">
@@ -552,7 +601,7 @@ ${ACTIVITY_SUBPAGE_HTML}
                     <th>Account</th>
                     <th class="num">Amount</th>
                     <th>Status</th>
-                    <th class="num">Time (UTC)</th>
+                    <th class="num">Time</th>
                   </tr>
                 </thead>
                 <tbody id="adminActivityBody">
@@ -601,19 +650,18 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       const me = d.me;
       const displayUser = me.account.displayName || auth.user.username;
       const gs = me.account.goonScore;
+      const gbTotal = Number(me.account.total || 0);
+      const gbFree = Number(me.account.withdrawable || 0);
       if (headerMeta) {
-        headerMeta.textContent = displayUser + (gs && gs.tier ? (' · GoonScore ' + gs.score + ' (' + gs.tier.name + ')') : '');
+        const parts = [displayUser, 'GoonBank ' + fmtNum(gbTotal) + ' CC'];
+        if (Math.abs(gbTotal - gbFree) >= 0.01) {
+          parts.push(fmtNum(gbFree) + ' CC withdrawable');
+        }
+        if (gs && typeof gs.score === 'number') {
+          parts.push('GoonScore™ ' + fmtNum(gs.score));
+        }
+        headerMeta.textContent = parts.join(' · ');
       }
-
-      // Persistent 4-card summary
-      document.getElementById('acctSumTotal').textContent = fmtNum(me.account.total);
-      document.getElementById('acctSumWithdrawable').textContent = fmtNum(me.account.withdrawable);
-      const loanOwedEl = document.getElementById('acctSumLoanOwed');
-      loanOwedEl.textContent = fmtNum(me.account.activeLoanOwed);
-      loanOwedEl.className = 'v ' + (me.account.activeLoanStatus === 'defaulted' ? 'neg' : me.account.activeLoanOwed > 0 ? 'gold' : 'muted');
-      const bondsEl = document.getElementById('acctSumBonds');
-      bondsEl.textContent = fmtNum(me.account.activeBondsPrincipal ?? 0);
-      bondsEl.className = 'v ' + ((me.account.activeBondsPrincipal ?? 0) > 0 ? 'gold' : 'muted');
 
       // Wallet subpage stats
       const walletTag = 'wallet@' + displayUser;
@@ -622,30 +670,52 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         : '—';
       document.getElementById('walletClodLabel').textContent = walletTag;
       document.getElementById('walletClodBal').textContent = walletBalText;
-      document.getElementById('walletEligible').textContent = fmtNum(me.account.eligible);
-      const estShareEl = document.getElementById('walletEstShare');
-      if (estShareEl) {
-        estShareEl.textContent = '0.00%/d yield · 1% vs 2% wealth tax';
+
+      document.getElementById('walletGbTotal').textContent = fmtNum(gbTotal);
+      const gbWdrEl = document.getElementById('walletGbWithdrawable');
+      if (gbWdrEl) {
+        gbWdrEl.textContent = Math.abs(gbTotal - gbFree) >= 0.01
+          ? (fmtNum(gbFree) + ' CC withdrawable')
+          : 'All withdrawable';
       }
-      document.getElementById('walletLocked').textContent = fmtNum(me.account.locked);
-      const colTotal = (me.account.collateralLocked ?? 0) + (me.account.crossCollateralLocked ?? 0);
+
+      const colLoan = Number(me.account.collateralLocked ?? 0);
+      const colXc = Number(me.account.crossCollateralLocked ?? 0);
+      const colTotal = colLoan + colXc;
       const colEl = document.getElementById('walletCollateral');
-      colEl.textContent = colTotal > 0 ? fmtNum(colTotal) : '0';
-      colEl.className = 'v ' + (colTotal > 0 ? 'gold' : 'muted');
+      if (colEl) {
+        colEl.textContent = colTotal > 0 ? fmtNum(colTotal) : '0';
+        colEl.className = 'v ' + (colTotal > 0 ? 'gold' : 'muted');
+      }
+      const colNoteEl = document.getElementById('walletCollateralNote');
+      if (colNoteEl) {
+        if (colLoan > 0 && colXc > 0) {
+          colNoteEl.textContent = fmtNum(colLoan) + ' loan · ' + fmtNum(colXc) + ' ClodStreet';
+        } else if (colLoan > 0) {
+          colNoteEl.textContent = 'Loan collateral';
+        } else if (colXc > 0) {
+          colNoteEl.textContent = 'ClodStreet margin';
+        } else {
+          colNoteEl.textContent = 'None locked';
+        }
+      }
 
       const hasToken = Boolean(me.hasClodToken);
       const depBtn = document.getElementById('depositBtn');
       if (depBtn) depBtn.disabled = !hasToken;
 
-      // Cross-Collateral subpage
+      // Cross-Collateral card folded into Wallet
       const cc = me.crossCollateral || { enabled: false, pledgedAmount: 0, maxPledgeable: 0, totalSeized: 0 };
       const activeLtvPct = d.fed?.xcLtvPct ?? 80;
       const xcSubEl = document.getElementById('acctXcSubtitle');
       const xcBtn = document.getElementById('acctXcToggleBtn');
+      const xcGrid = document.getElementById('acctXcStatsGrid');
+      const xcNoteEl = document.getElementById('acctXcYieldNote');
+      const xcSeizedCard = document.getElementById('acctXcSeizedCard');
       if (xcSubEl) {
         xcSubEl.textContent = cc.enabled
-          ? ('Enabled · Up to ' + activeLtvPct + '% LTV (current Fed regime) of your unlocked GoonBank deposits can back ClodStreet margin.')
-          : ('Disabled · Opt in to back up to ' + activeLtvPct + '% LTV (current Fed regime) of ClodStreet margin with your unlocked GoonBank deposits.');
+          ? ('Enabled · Up to ' + activeLtvPct + '% LTV margin credit on ClodStreet')
+          : 'Disabled · Use unlocked GoonBank deposits to back ClodStreet margin.';
       }
       if (xcBtn) {
         xcBtn.textContent = cc.enabled ? 'Disable Cross-Collateral' : 'Enable Cross-Collateral';
@@ -654,24 +724,67 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         xcBtn.disabled = cc.enabled && (cc.pledgedAmount || 0) > 0.005;
         xcBtn.title = xcBtn.disabled ? 'Close cross-collateralized ClodStreet positions before disabling' : '';
       }
+      if (xcGrid) {
+        xcGrid.classList.toggle('hidden', !cc.enabled);
+      }
+      if (xcNoteEl) {
+        xcNoteEl.classList.toggle('hidden', !cc.enabled);
+        xcNoteEl.textContent =
+          'Deposits earn 0% yield, so pledged funds forfeit no interest. Current LTV is ' + activeLtvPct +
+          '% under the Fed regime. 75% of ClodStreet fees flow into the Reserve Pool.';
+      }
       document.getElementById('acctXcMax').textContent = fmtNum(cc.maxPledgeable || 0);
       const xcLtvLabel = document.getElementById('acctXcLtvLabel');
-      if (xcLtvLabel) xcLtvLabel.textContent = activeLtvPct + '% LTV Margin Credit (current regime)';
+      if (xcLtvLabel) xcLtvLabel.textContent = 'Margin Credit · ' + activeLtvPct + '% LTV';
       document.getElementById('acctXcLimit').textContent = fmtNum(Math.floor((cc.maxPledgeable || 0) * (activeLtvPct / 100)));
       document.getElementById('acctXcPledged').textContent = fmtNum(cc.pledgedAmount || 0);
-      const seizedEl = document.getElementById('acctXcSeized');
-      seizedEl.textContent = fmtNum(cc.totalSeized || 0);
-      seizedEl.className = 'v ' + ((cc.totalSeized || 0) > 0 ? 'neg' : 'muted');
-      const xcNoteEl = document.getElementById('acctXcYieldNote');
-      if (xcNoteEl) {
-        xcNoteEl.textContent =
-          'Deposits earn 0% yield, so pledged funds forfeit no interest. New opens allow up to ' + activeLtvPct +
-          '% LTV under the current Fed regime (85% Dovish / 80% Neutral / 65% Hawkish / 60% Crunch). 75% of all ClodStreet fee revenue flows to GoonBank Reserve Pool.';
+      const seizedVal = Number(cc.totalSeized || 0);
+      if (xcSeizedCard) {
+        xcSeizedCard.classList.toggle('hidden', seizedVal <= 0);
       }
+      const seizedEl = document.getElementById('acctXcSeized');
+      if (seizedEl) seizedEl.textContent = fmtNum(seizedVal);
 
       const reserveHint = document.getElementById('reserveWalletHint');
       if (reserveHint) {
-        reserveHint.textContent = hasToken ? (walletTag + ': ' + walletBalText) : 'Deposit staking ready · Connect Clod for wallet staking';
+        reserveHint.textContent = hasToken ? (walletTag + ': ' + walletBalText) : 'Deposit staking ready';
+      }
+      updateReservePreviews();
+    }
+
+    function updateReservePreviews() {
+      const data = state.reserve;
+      const sharePrice = Number(data?.pool?.sharePrice || 100);
+      const safePrice = sharePrice > 0 ? sharePrice : 100;
+
+      const stakeEl = document.getElementById('reserveStakeAmount');
+      const stakePreview = document.getElementById('resStakePreview');
+      if (stakePreview) {
+        const amt = parseNumInput(stakeEl ? stakeEl.value : '');
+        if (Number.isFinite(amt) && amt >= 10) {
+          const estShares = amt / safePrice;
+          stakePreview.textContent = 'Est. ' + fmtNum(estShares) + ' shares at ' + fmtNumFixed(safePrice, 2) + ' CC per share';
+          stakePreview.className = 'res-preview-line';
+        } else {
+          stakePreview.textContent = 'Enter an amount to preview shares';
+          stakePreview.className = 'res-preview-line muted';
+        }
+      }
+
+      const redeemEl = document.getElementById('reserveRedeemShares');
+      const redeemPreview = document.getElementById('resRedeemPreview');
+      if (redeemPreview) {
+        const shares = parseNumInput(redeemEl ? redeemEl.value : '');
+        if (Number.isFinite(shares) && shares > 0) {
+          const gross = shares * safePrice;
+          const fee = Math.round(gross * 0.005 * 100) / 100;
+          const net = Math.max(0, Math.round((gross - fee) * 100) / 100);
+          redeemPreview.textContent = 'Est. ' + fmtNumFixed(net, 2) + ' CC net payout · ' + fmtNumFixed(fee, 2) + ' CC fee';
+          redeemPreview.className = 'res-preview-line';
+        } else {
+          redeemPreview.textContent = 'Enter shares to preview payout';
+          redeemPreview.className = 'res-preview-line muted';
+        }
       }
     }
 
@@ -694,25 +807,41 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       const u = data.user || null;
       const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
 
-      setTxt('resSharePrice', Number(p.sharePrice || 100).toFixed(2) + ' CC');
-      const realSign = (p.estRealDailyRevenueYieldPct || 0) >= 0 ? '+' : '';
-      setTxt('resEstYield', 'Est. ' + Number(p.estDailyRevenueYieldPct || 0).toFixed(2) + '%/d (' + realSign + Number(p.estRealDailyRevenueYieldPct || 0).toFixed(2) + '% real)');
+      const sharePrice = Number(p.sharePrice || 100);
+      const totalSharesOwned = Number(u?.totalShares || 0);
+      const unlockedShares = Number(u?.unlockedShares || 0);
+      const lockedShares = Math.max(0, totalSharesOwned - unlockedShares);
+      const hasShares = totalSharesOwned > 0;
 
-      if (u) {
+      document.getElementById('resPosEmpty')?.classList.toggle('hidden', hasShares);
+      document.getElementById('resPosFilled')?.classList.toggle('hidden', !hasShares);
+
+      if (hasShares && u) {
+        setTxt('resMyShares', fmtNum(totalSharesOwned));
+        const ownershipPct = typeof u.ownershipPct === 'number' && Number.isFinite(u.ownershipPct)
+          ? u.ownershipPct
+          : (p.totalShares > 0 ? (totalSharesOwned / p.totalShares) * 100 : 0);
+        setTxt('resMyOwnership', ownershipPct.toFixed(2) + '% of Reserve Pool');
         setTxt('resMyValue', fmtNum(u.currentValue || 0) + ' CC');
+        setTxt('resMyPriceNote', 'At ' + fmtNumFixed(sharePrice, 2) + ' CC per share');
+
         const pnl = Number(u.unrealizedPnl || 0);
-        setTxt('resMySharesMeta', fmtNum(u.totalShares || 0) + ' shares · P&L ' + (pnl >= 0 ? '+' : '−') + fmtNum(Math.abs(pnl)));
-      } else {
-        setTxt('resMyValue', '0 CC');
-        setTxt('resMySharesMeta', '0 shares');
+        const costBasis = Number(u.costBasis || 0);
+        const pnlPct = costBasis > 0 ? (pnl / costBasis) * 100 : 0;
+        const pnlEl = document.getElementById('resMyPnl');
+        if (pnlEl) {
+          const sign = pnl > 0 ? '+' : pnl < 0 ? '−' : '';
+          const pctSign = pnlPct > 0 ? '+' : pnlPct < 0 ? '−' : '';
+          pnlEl.textContent = sign + fmtNum(Math.abs(pnl)) + ' CC · ' + pctSign + Math.abs(pnlPct).toFixed(2) + '%';
+          pnlEl.className = 'v ' + (pnl > 0 ? 'pos' : pnl < 0 ? 'neg' : 'muted');
+        }
+        setTxt('resMyCostBasis', 'Cost basis ' + fmtNum(costBasis) + ' CC');
+
+        setTxt('resMyUnlocked', fmtNum(unlockedShares) + ' shares');
+        setTxt('resMyLockedNote', lockedShares > 0 ? (fmtNum(lockedShares) + ' shares locked · 72h') : 'All shares unlocked');
       }
 
-      const ratioEl = document.getElementById('resRatio');
-      if (ratioEl) {
-        ratioEl.textContent = p.reserveRatioPct !== null ? (fmtNum(p.reserveRatioPct) + '%') : '—';
-        ratioEl.className = 'v ' + (p.redemptionsOpen ? 'pos' : 'neg');
-      }
-      setTxt('resGateStatus', p.redemptionsOpen ? ('Open (max ' + fmtNum(p.maxRedeemablePayout) + ' CC)') : (p.redemptionGateReason || 'Redemptions paused'));
+      setTxt('resSharePrice', fmtNumFixed(sharePrice, 2) + ' CC');
 
       const offeringOpen = p.offeringOpen !== false;
       const offStatusEl = document.getElementById('resOfferingStatus');
@@ -723,18 +852,37 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       setTxt(
         'resOfferingCapacity',
         offeringOpen
-          ? (fmtNum(p.availableOfferingCapacity || 0) + ' CC remaining')
-          : '0 available · no dilution',
+          ? (fmtNum(p.availableOfferingCapacity || 0) + ' CC available')
+          : 'No new shares available',
       );
+
+      const redStatusEl = document.getElementById('resRedemptionStatus');
+      if (redStatusEl) {
+        redStatusEl.textContent = p.redemptionsOpen ? 'Open' : 'Paused';
+        redStatusEl.className = 'v ' + (p.redemptionsOpen ? 'pos' : 'neg');
+      }
+      setTxt(
+        'resGateStatus',
+        p.redemptionsOpen
+          ? ('Up to ' + fmtNum(p.maxRedeemablePayout) + ' CC')
+          : (p.redemptionGateReason || 'Solvency floor active'),
+      );
+
+      const ratioEl = document.getElementById('resRatio');
+      if (ratioEl) {
+        ratioEl.textContent = p.reserveRatioPct !== null ? (fmtNum(p.reserveRatioPct) + '%') : '—';
+        ratioEl.className = 'v ' + (p.redemptionsOpen ? 'pos' : 'neg');
+      }
       setTxt('resCirculatingShares', fmtNum(p.totalShares || 0));
       setTxt('resAuthorizedShares', fmtNum(p.authorizedShares ?? p.totalShares ?? 0));
-      setTxt('resTargetEquity', 'Target equity: ' + (typeof p.targetReserveEquity === 'number' ? fmtNum(p.targetReserveEquity) + ' CC' : '—'));
-      setTxt('resAvailableShares', offeringOpen ? fmtNum(p.availableSharesToMint || 0) : '0');
-      setTxt('resAvailableCapacity', offeringOpen ? ('Capacity: ' + fmtNum(p.availableOfferingCapacity || 0) + ' CC') : 'Direct transfers go to deposits');
+      setTxt('resPoolEquity', p.reserveEquity !== null && p.reserveEquity !== undefined ? (fmtNum(p.reserveEquity) + ' CC') : '—');
 
-      setTxt('resRev7d', '+' + fmtNum(rev.total7d || 0) + ' CC');
-      setTxt('resPoolEquity', 'Equity: ' + (p.reserveEquity !== null ? fmtNum(p.reserveEquity) + ' CC' : '—'));
-      setTxt('resRevLifetime', 'Lifetime: ' + fmtNum(rev.lifetimeTotal || 0) + ' CC');
+      const internalsNote = document.getElementById('resInternalsNote');
+      if (internalsNote) {
+        const grossYield = Number(p.estDailyRevenueYieldPct || 0).toFixed(2);
+        internalsNote.textContent =
+          'Est. 7d fee yield: ' + grossYield + '%/d gross · Pool capital also pays Clod\u2019s 1% daily wealth tax.';
+      }
 
       const navEl = document.getElementById('resNavBreakdown');
       if (navEl) {
@@ -745,8 +893,8 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         const bnd = fmtNum(p.activeBondsBookValue || 0);
         const eq = p.reserveEquity !== null && p.reserveEquity !== undefined ? fmtNum(p.reserveEquity) : '—';
         navEl.textContent =
-          'NAV: Vault ' + vb + ' + Loans ' + lp + ' + ClodStreet Backing ' + csb +
-          ' − Deposits ' + dep + ' − Active Bonds ' + bnd + ' = Equity ' + eq + ' CC';
+          'Vault ' + vb + ' + Loans ' + lp + ' + ClodStreet Backing ' + csb +
+          ' − Deposits ' + dep + ' − Active Bonds ' + bnd + ' = Reserve Equity ' + eq + ' CC';
       }
 
       const cs = data.clodStreetTreasury || null;
@@ -768,32 +916,37 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       }
       if (stakeHelp) {
         stakeHelp.textContent = offeringOpen
-          ? '72-hour lockup per stake lot. Historical seeds are grandfathered and unlocked.'
-          : 'Offering is currently full (0 shares available). Direct wallet transfers overflow safely into deposits.';
+          ? 'Min 10 CC · 72h lockup per stake.'
+          : 'Offering is full. Direct wallet transfers overflow safely into deposits.';
       }
 
       const revBody = document.getElementById('reserveRevenueBody');
       if (revBody) {
-        const cs7d = rev.bySource7d?.clodstreet_revenue_share ?? rev.bySource7d?.xc_fee_share ?? 0;
-        const csLife = rev.bySourceLifetime?.clodstreet_revenue_share ?? rev.bySourceLifetime?.xc_fee_share ?? 0;
-        const retained7d = rev.retainedByReserve7d ?? rev.total7d ?? 0;
+        const cs7d = Number(rev.bySource7d?.clodstreet_revenue_share ?? rev.bySource7d?.xc_fee_share ?? 0);
+        const csLife = Number(rev.bySourceLifetime?.clodstreet_revenue_share ?? rev.bySourceLifetime?.xc_fee_share ?? 0);
+        const loan7d = Number(rev.bySource7d?.loan_interest || 0);
+        const loanLife = Number(rev.bySourceLifetime?.loan_interest || 0);
+        const bondBuy7d = Number(rev.bySource7d?.bond_buy_spread || 0);
+        const bondBuyLife = Number(rev.bySourceLifetime?.bond_buy_spread || 0);
+        const bondSell7d = Number(rev.bySource7d?.bond_sell_spread || 0);
+        const bondSellLife = Number(rev.bySourceLifetime?.bond_sell_spread || 0);
+        const gp7d = Number(rev.bySource7d?.goonpay_fee || 0);
+        const gpLife = Number(rev.bySourceLifetime?.goonpay_fee || 0);
+        const tot7d = cs7d + loan7d + bondBuy7d + bondSell7d + gp7d;
+        const totLife = csLife + loanLife + bondBuyLife + bondSellLife + gpLife;
         const rows = [
-          ['ClodStreet revenue share (75%)', cs7d, csLife, 'pos', '+'],
-          ['Bond buy spreads', rev.bySource7d?.bond_buy_spread || 0, rev.bySourceLifetime?.bond_buy_spread || 0, 'pos', '+'],
-          ['Bond early-exit spreads', rev.bySource7d?.bond_sell_spread || 0, rev.bySourceLifetime?.bond_sell_spread || 0, 'pos', '+'],
-          ['Loan interest earned', rev.bySource7d?.loan_interest || 0, rev.bySourceLifetime?.loan_interest || 0, 'pos', '+'],
-          ['GoonPay transfer fees', rev.bySource7d?.goonpay_fee || 0, rev.bySourceLifetime?.goonpay_fee || 0, 'pos', '+'],
-          ['Paid to depositors (0% split)', rev.depositorSharePaid7d ?? 0, null, 'muted', '−'],
-          ['Retained by Reserve Pool (100% net)', retained7d, null, 'pos', '+'],
-          ['Est. bond yield accrued (7d)', rev.estBondYield7d || 0, null, 'muted', '−'],
-          ['Operating profit (pre-tax, 7d)', rev.operatingProfit7d ?? 0, null, (rev.operatingProfit7d || 0) >= 0 ? 'pos' : 'neg', (rev.operatingProfit7d || 0) >= 0 ? '+' : '−'],
-          ['1% wealth tax on Reserve Pool capital (7d)', rev.wealthTaxReserveAbsorbed7d || 0, null, 'neg', '−'],
+          ['ClodStreet fee share · 75%', cs7d, csLife, false],
+          ['Loan interest', loan7d, loanLife, false],
+          ['Bond buy spreads', bondBuy7d, bondBuyLife, false],
+          ['Bond early-exit spreads', bondSell7d, bondSellLife, false],
+          ['GoonPay fees', gp7d, gpLife, false],
+          ['Total', tot7d, totLife, true],
         ];
         revBody.innerHTML = rows.map((r) => (
-          '<tr>' +
+          '<tr' + (r[3] ? ' style="border-top:1px solid var(--border-gold);font-weight:600;"' : '') + '>' +
             '<td>' + esc(r[0]) + '</td>' +
-            '<td class="num ' + r[3] + '">' + r[4] + fmtNum(Math.abs(r[1])) + '</td>' +
-            '<td class="num">' + (r[2] === null ? '—' : fmtNum(r[2])) + '</td>' +
+            '<td class="num ' + (r[3] ? 'gold' : 'pos') + '">+' + fmtNum(r[1]) + '</td>' +
+            '<td class="num' + (r[3] ? ' gold' : '') + '">' + fmtNum(r[2]) + '</td>' +
           '</tr>'
         )).join('');
       }
@@ -803,29 +956,39 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       setTxt('resLotsSummary', lots.length + ' lot' + (lots.length === 1 ? '' : 's'));
       if (lotsBody) {
         if (lots.length === 0) {
-          lotsBody.innerHTML = '<tr><td colspan="5" class="empty">No reserve shares yet. Stake above to join the pool.</td></tr>';
+          lotsBody.innerHTML = '<tr><td colspan="5" class="empty">No share lots yet. Stake above to join the pool.</td></tr>';
         } else {
-          lotsBody.innerHTML = lots.map((l) => (
-            '<tr>' +
-              '<td>' + esc(l.source === 'grandfathered' ? 'Grandfathered seed' : l.source === 'wallet' ? 'Clod wallet' : 'GoonBank deposit') + '</td>' +
-              '<td class="num">' + fmtNum(l.shares) + '</td>' +
-              '<td class="num muted">' + fmtNum(l.costBasis) + '</td>' +
-              '<td class="num gold">' + fmtNum(l.currentValue) + '</td>' +
-              '<td class="num ' + (l.isUnlocked ? 'pos' : 'muted') + '">' + (l.isUnlocked ? 'Unlocked' : ('Unlocks ' + esc(l.lockedUntil.slice(5, 16).replace('T', ' ')) + ' UTC')) + '</td>' +
-            '</tr>'
-          )).join('');
+          lotsBody.innerHTML = lots.map((l) => {
+            const srcLabel = l.source === 'grandfathered' ? 'Grandfathered' : l.source === 'wallet' ? 'Wallet' : 'Deposit';
+            const lotPnl = Number(l.currentValue || 0) - Number(l.costBasis || 0);
+            const pnlCls = lotPnl > 0 ? 'pos' : lotPnl < 0 ? 'neg' : 'muted';
+            const pnlText = (lotPnl > 0 ? '+' : lotPnl < 0 ? '−' : '') + fmtNum(Math.abs(lotPnl));
+            const unlockMs = new Date(l.lockedUntil).getTime() - Date.now();
+            const statusText = l.isUnlocked ? 'Unlocked' : ('Unlocks in ' + fmtDuration(Math.max(0, unlockMs)));
+            return (
+              '<tr>' +
+                '<td><div><strong>' + fmtNum(l.shares) + '</strong></div><div class="muted" style="font-size:11px;">' + esc(srcLabel) + '</div></td>' +
+                '<td class="num gold">' + fmtNum(l.currentValue) + '</td>' +
+                '<td class="num muted">' + fmtNum(l.costBasis) + '</td>' +
+                '<td class="num ' + pnlCls + '">' + pnlText + '</td>' +
+                '<td class="num ' + (l.isUnlocked ? 'pos' : 'muted') + '">' + esc(statusText) + '</td>' +
+              '</tr>'
+            );
+          }).join('');
         }
       }
 
       const redeemBtn = document.getElementById('reserveRedeemBtn');
       if (redeemBtn) {
-        redeemBtn.disabled = !p.redemptionsOpen || !u || (u.unlockedShares || 0) <= 0;
+        redeemBtn.disabled = !p.redemptionsOpen || !u || unlockedShares <= 0;
       }
+      updateReservePreviews();
     }
 
     function activateAccountSubpage(sub) {
-      const normalized = sub === 'seed' ? 'reserve' : sub;
-      const valid = ['wallet', 'goonworth', 'goonpay', 'loans', 'bonds', 'collateral', 'reserve', 'activity', 'admin'];
+      const scrollToXc = sub === 'collateral';
+      const normalized = sub === 'seed' ? 'reserve' : sub === 'collateral' ? 'wallet' : sub;
+      const valid = ['wallet', 'goonworth', 'goonpay', 'loans', 'bonds', 'reserve', 'activity', 'admin'];
       const target = valid.includes(normalized) ? normalized : 'wallet';
       state.accountSub = target;
       document.querySelectorAll('#accountSubNav a').forEach((a) => {
@@ -834,10 +997,15 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
       document.querySelectorAll('#page-account .account-subpage').forEach((el) => {
         el.classList.toggle('active', el.id === 'sub-' + target);
       });
+      if (scrollToXc) {
+        requestAnimationFrame(() => {
+          document.getElementById('acctXcCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
       if (target === 'goonworth' && typeof loadGoonWorth === 'function') void loadGoonWorth();
       if (target === 'goonpay' && typeof loadGoonPay === 'function') void loadGoonPay();
       if (target === 'bonds' && typeof loadFed === 'function') void loadFed();
-      if (target === 'reserve') void loadReservePool();
+      if (target === 'reserve' || target === 'admin') void loadReservePool();
       if (target === 'activity' && typeof loadActivity === 'function') void loadActivity();
       if (target === 'admin' && typeof loadAdminActivity === 'function') void loadAdminActivity();
     }
@@ -858,7 +1026,7 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
             : (Number(me.account.withdrawable) || 0);
           const val = Math.floor(base * frac * 100) / 100;
           const inp = document.getElementById(kind === 'deposit' ? 'depositAmount' : 'withdrawAmount');
-          if (inp && val > 0) inp.value = String(val);
+          if (inp && val > 0) inp.value = formatNumForInput(val);
         });
       });
 
@@ -866,14 +1034,18 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         e.preventDefault();
         const btn = document.getElementById('depositBtn');
         const input = document.getElementById('depositAmount');
-        const amount = Number(input.value);
+        const amount = parseNumInput(input.value);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          showInlineStatus('depositFeedback', 'Enter a valid deposit amount.', 'error');
+          return;
+        }
         btn.disabled = true;
         try {
           const res = await apiMutate('POST', '/api/actions/deposit', { amount });
           input.value = '';
           showInlineStatus(
             'depositFeedback',
-            res.queued ? res.message : ('Deposited ' + fmtNum(amount) + ' to GoonBank (entry #' + res.entryId + ').'),
+            res.queued ? res.message : ('Deposited ' + fmtNum(amount) + ' CC to GoonBank · entry #' + res.entryId + '.'),
             'ok',
           );
           await load();
@@ -891,14 +1063,18 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         e.preventDefault();
         const btn = document.getElementById('withdrawBtn');
         const input = document.getElementById('withdrawAmount');
-        const amount = Number(input.value);
+        const amount = parseNumInput(input.value);
+        if (!Number.isFinite(amount) || amount <= 0) {
+          showInlineStatus('withdrawFeedback', 'Enter a valid withdrawal amount.', 'error');
+          return;
+        }
         btn.disabled = true;
         try {
           const res = await apiMutate('POST', '/api/actions/withdraw', { amount });
           input.value = '';
           showInlineStatus(
             'withdrawFeedback',
-            res.queued ? res.message : ('Withdrew ' + fmtNum(amount) + ' to your Clod wallet (entry #' + res.entryId + ').'),
+            res.queued ? res.message : ('Withdrew ' + fmtNum(amount) + ' CC to your Clod wallet · entry #' + res.entryId + '.'),
             'ok',
           );
           await load();
@@ -929,10 +1105,37 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         }
       });
 
+      document.querySelectorAll('.res-stake-qf').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const me = state.data?.me;
+          if (!me) return;
+          const src = document.getElementById('reserveStakeSource')?.value || 'deposit';
+          const frac = Number(btn.dataset.rsqf) || 1;
+          const base = src === 'wallet'
+            ? (Number(me.account.clodWalletBalance) || 0)
+            : (Number(me.account.withdrawable) || 0);
+          const cap = state.reserve?.pool?.offeringOpen !== false && typeof state.reserve?.pool?.availableOfferingCapacity === 'number'
+            ? Math.min(base, state.reserve.pool.availableOfferingCapacity)
+            : base;
+          const val = Math.floor(Math.max(0, cap) * frac * 100) / 100;
+          const inp = document.getElementById('reserveStakeAmount');
+          if (inp && val > 0) {
+            inp.value = formatNumForInput(val);
+            updateReservePreviews();
+          }
+        });
+      });
+
+      document.getElementById('reserveStakeAmount')?.addEventListener('input', updateReservePreviews);
+      document.getElementById('reserveRedeemShares')?.addEventListener('input', updateReservePreviews);
+
       document.getElementById('reserveRedeemMaxBtn')?.addEventListener('click', () => {
         const u = state.reserve?.user;
         const inp = document.getElementById('reserveRedeemShares');
-        if (u && inp && u.unlockedShares > 0) inp.value = String(u.unlockedShares);
+        if (u && inp && u.unlockedShares > 0) {
+          inp.value = formatNumForInput(u.unlockedShares);
+          updateReservePreviews();
+        }
       });
 
       document.getElementById('reserveStakeForm')?.addEventListener('submit', async (e) => {
@@ -940,8 +1143,11 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         const btn = document.getElementById('reserveStakeBtn');
         const inp = document.getElementById('reserveStakeAmount');
         const src = document.getElementById('reserveStakeSource')?.value || 'deposit';
-        const amount = Number(inp.value);
-        if (!Number.isFinite(amount) || amount <= 0) return;
+        const amount = parseNumInput(inp.value);
+        if (!Number.isFinite(amount) || amount < 10) {
+          showInlineStatus('reserveStakeFeedback', 'Enter at least 10 CC to stake.', 'error');
+          return;
+        }
         if (!window.confirm('Stake ' + fmtNum(amount) + ' CC into the Reserve Pool from ' + (src === 'wallet' ? 'your Clod wallet' : 'your GoonBank deposits') + '? Shares lock for 72 hours.')) {
           return;
         }
@@ -949,12 +1155,13 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         try {
           const res = await apiMutate('POST', '/api/actions/reserve/stake', { source: src, amount });
           inp.value = '';
-          showInlineStatus('reserveStakeFeedback', 'Staked ' + fmtNum(amount) + ' CC and received ' + fmtNum(res.sharesMinted) + ' shares @ ' + Number(res.sharePrice || 100).toFixed(2) + ' CC.', 'ok');
+          showInlineStatus('reserveStakeFeedback', 'Staked ' + fmtNum(amount) + ' CC and received ' + fmtNum(res.sharesMinted) + ' shares at ' + fmtNumFixed(Number(res.sharePrice || 100), 2) + ' CC.', 'ok');
           await Promise.all([loadReservePool(), load()]);
         } catch (err) {
           showInlineStatus('reserveStakeFeedback', err.message, 'error');
         } finally {
           btn.disabled = state.reserve?.pool?.offeringOpen === false;
+          updateReservePreviews();
         }
       });
 
@@ -962,21 +1169,25 @@ export const ACCOUNT_CLIENT_SCRIPT = `    let accountEventsBound = false;
         e.preventDefault();
         const btn = document.getElementById('reserveRedeemBtn');
         const inp = document.getElementById('reserveRedeemShares');
-        const shares = Number(inp.value);
-        if (!Number.isFinite(shares) || shares <= 0) return;
-        if (!window.confirm('Redeem ' + fmtNum(shares) + ' Reserve Pool shares to your Clod wallet (0.50% fee retained in the pool)?')) {
+        const shares = parseNumInput(inp.value);
+        if (!Number.isFinite(shares) || shares <= 0) {
+          showInlineStatus('reserveRedeemFeedback', 'Enter a valid number of shares to redeem.', 'error');
+          return;
+        }
+        if (!window.confirm('Redeem ' + fmtNum(shares) + ' Reserve Pool shares to your Clod wallet? A 0.50% exit fee stays in the pool.')) {
           return;
         }
         btn.disabled = true;
         try {
           const res = await apiMutate('POST', '/api/actions/reserve/redeem', { shares });
           inp.value = '';
-          showInlineStatus('reserveRedeemFeedback', 'Redeemed ' + fmtNum(res.sharesBurned) + ' shares for ' + fmtNum(res.netPayout) + ' CC (fee ' + fmtNum(res.fee) + ' CC).', 'ok');
+          showInlineStatus('reserveRedeemFeedback', 'Redeemed ' + fmtNum(res.sharesBurned) + ' shares for ' + fmtNum(res.netPayout) + ' CC · ' + fmtNum(res.fee) + ' CC fee.', 'ok');
           await Promise.all([loadReservePool(), load()]);
         } catch (err) {
           showInlineStatus('reserveRedeemFeedback', err.message, 'error');
         } finally {
           btn.disabled = !state.reserve?.pool?.redemptionsOpen || !state.reserve?.user || (state.reserve?.user?.unlockedShares || 0) <= 0;
+          updateReservePreviews();
         }
       });
     }

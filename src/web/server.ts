@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import type { AppConfig } from '../config.js';
 import {
+  computeBorrowableLimits,
   computeEffectiveUncollateralizedCap,
   computeLoanUtilizationSurchargeBps,
   getLoanTiers,
@@ -489,21 +490,22 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
               toUnits(depShare.eligibleDepositsTotal),
           ) / 100
         : 0;
-    const unlockedDeposits = Math.max(0, breakdown.total - cc.pledgedAmount);
+    const unlockedDeposits = Math.max(0, breakdown.total - breakdown.collateralLocked - cc.pledgedAmount);
     const lifetimeRepaidLoanInterest = db.getEligibleRepaidLoanInterest(session.discordId);
     const earnedUncollateralizedCap = computeEffectiveUncollateralizedCap({
       tierCap: goonScore.tier.uncollateralizedCap,
       lifetimeInterestPaid: lifetimeRepaidLoanInterest,
       totalLoanPool: loanPool.totalLoanPool,
     });
-    const personalCap = Math.max(
+    const { personalLoanCap: personalCap, maxBorrowable } = computeBorrowableLimits({
+      unlockedDeposits,
+      collateralMultiplier: goonScore.tier.collateralMultiplier,
       earnedUncollateralizedCap,
-      Math.floor(unlockedDeposits * goonScore.tier.collateralMultiplier * 100) / 100,
-    );
-    const maxBorrowable =
-      openLoan || vaultState.circuitState !== 'closed'
-        ? 0
-        : Math.min(personalCap, loanPool.availableLoanPool);
+      totalLoanPool: loanPool.totalLoanPool,
+      availableLoanPool: loanPool.availableLoanPool,
+      hasOpenLoan: Boolean(openLoan),
+      clodOnline: vaultState.circuitState === 'closed',
+    });
 
     const clodWalletBalance = db.getKnownOwnerWalletBalance(session.discordId);
     const depositRepayCapacity = openLoan
@@ -3295,21 +3297,22 @@ export function startWebServer(deps: WebServerDeps): Promise<WebServerHandle> {
         const loans = db.getLoansByOwner(resolvedOwner, 25);
         const history = db.getUserHistory(resolvedOwner, 25);
         const cc = db.getCrossCollateralState(resolvedOwner);
-        const unlockedDeposits = Math.max(0, breakdown.total - cc.pledgedAmount);
+        const unlockedDeposits = Math.max(0, breakdown.total - breakdown.collateralLocked - cc.pledgedAmount);
         const lifetimeRepaidLoanInterest = db.getEligibleRepaidLoanInterest(resolvedOwner);
         const earnedUncollateralizedCap = computeEffectiveUncollateralizedCap({
           tierCap: goonScore.tier.uncollateralizedCap,
           lifetimeInterestPaid: lifetimeRepaidLoanInterest,
           totalLoanPool: loanPool.totalLoanPool,
         });
-        const personalCap = Math.max(
+        const { personalLoanCap: personalCap, maxBorrowable } = computeBorrowableLimits({
+          unlockedDeposits,
+          collateralMultiplier: goonScore.tier.collateralMultiplier,
           earnedUncollateralizedCap,
-          Math.floor(unlockedDeposits * goonScore.tier.collateralMultiplier * 100) / 100,
-        );
-        const maxBorrowable =
-          openLoan || vaultState.circuitState !== 'closed'
-            ? 0
-            : Math.min(personalCap, loanPool.availableLoanPool);
+          totalLoanPool: loanPool.totalLoanPool,
+          availableLoanPool: loanPool.availableLoanPool,
+          hasOpenLoan: Boolean(openLoan),
+          clodOnline: vaultState.circuitState === 'closed',
+        });
 
         sendJson(
           res,

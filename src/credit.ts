@@ -1,4 +1,5 @@
 import type { LoanConfig } from './config.js';
+import { fromUnits, toUnits } from './money.js';
 
 export const GOONSCORE_MIN = 300;
 export const GOONSCORE_MAX = 900;
@@ -582,5 +583,47 @@ export function previewLoanRepaymentGoonScore(params: {
     reasonCode,
     cappedByDailyLimit,
     dailyCap: currentProfile.dailyCap,
+  };
+}
+
+/**
+ * Computes exact collateral-aware personal borrowing cap and max borrowable amount,
+ * matching `underwriteAndReserveLoan` in `src/db.ts` to the exact fixed-point unit.
+ */
+export function computeBorrowableLimits(params: {
+  unlockedDeposits: number;
+  collateralMultiplier: number;
+  earnedUncollateralizedCap: number;
+  totalLoanPool: number;
+  availableLoanPool: number;
+  hasOpenLoan?: boolean;
+  clodOnline?: boolean;
+}): {
+  maxUnsecuredCap: number;
+  personalLoanCap: number;
+  maxBorrowable: number;
+} {
+  const userDepositUnits = toUnits(Math.max(0, params.unlockedDeposits));
+  const uncollateralizedUnits = toUnits(Math.max(0, params.earnedUncollateralizedCap));
+  const totalPoolUnits = toUnits(Math.max(0, params.totalLoanPool));
+  const maxUnsecuredUnits =
+    totalPoolUnits > 0
+      ? Math.max(uncollateralizedUnits, Math.floor(totalPoolUnits * 0.25))
+      : uncollateralizedUnits;
+  const collateralBackedCapUnits = Math.min(
+    Math.floor(userDepositUnits * params.collateralMultiplier),
+    userDepositUnits + maxUnsecuredUnits,
+  );
+  const personalCapUnits = Math.max(uncollateralizedUnits, collateralBackedCapUnits);
+  const availablePoolUnits = toUnits(Math.max(0, params.availableLoanPool));
+  const maxBorrowableUnits =
+    params.hasOpenLoan || params.clodOnline === false
+      ? 0
+      : Math.min(personalCapUnits, availablePoolUnits);
+
+  return {
+    maxUnsecuredCap: fromUnits(maxUnsecuredUnits),
+    personalLoanCap: fromUnits(personalCapUnits),
+    maxBorrowable: fromUnits(maxBorrowableUnits),
   };
 }

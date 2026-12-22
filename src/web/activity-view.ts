@@ -33,7 +33,7 @@ export const ACTIVITY_SUBPAGE_HTML = `      <!-- SUBPAGE: PERSONAL ACTIVITY (/ac
                   <th>Type</th>
                   <th class="num">Amount</th>
                   <th>Status</th>
-                  <th class="num">Time (UTC)</th>
+                  <th class="num">Time</th>
                 </tr>
               </thead>
               <tbody id="activityBody">

@@ -22,8 +22,8 @@ export const BONDS_SUBPAGE_HTML = `      <!-- SUBPAGE: BONDS (/account/bonds) --
                 </select>
               </div>
               <div>
-                <label for="bondAmountInput" class="bond-label">Principal (from unlocked deposits)</label>
-                <input type="number" id="bondAmountInput" class="input" min="10" step="any" placeholder="e.g. 25000" required />
+                <label for="bondAmountInput" class="bond-label">Principal</label>
+                <input type="text" inputmode="decimal" data-comma-num="1" id="bondAmountInput" class="input" placeholder="25,000" autocomplete="off" required />
               </div>
               <div style="display:flex;align-items:flex-end;gap:6px;">
                 <button type="button" class="btn ghost bond-pct-btn" data-pct="0.25">25%</button>
@@ -33,11 +33,10 @@ export const BONDS_SUBPAGE_HTML = `      <!-- SUBPAGE: BONDS (/account/bonds) --
               </div>
             </div>
 
-            <div class="grid-4" style="margin-top:12px;margin-bottom:0;">
-              <div class="mini-stat"><div class="k">Locked Daily Rate</div><div class="v gold" id="bondPvRate">—</div></div>
-              <div class="mini-stat"><div class="k">Buy Spread Fee</div><div class="v muted" id="bondPvFee">—</div></div>
+            <div class="grid-3" style="margin-top:12px;margin-bottom:0;">
               <div class="mini-stat"><div class="k">Maturity Payout</div><div class="v pos" id="bondPvFace">—</div></div>
-              <div class="mini-stat"><div class="k">Net Profit (after fee)</div><div class="v gold" id="bondPvProfit">—</div></div>
+              <div class="mini-stat"><div class="k">Net Profit</div><div class="v gold" id="bondPvProfit">—</div></div>
+              <div class="mini-stat"><div class="k">Buy Fee</div><div class="v muted" id="bondPvFee">—</div></div>
             </div>
             <div id="buyBondFeedback" class="inline-status" style="margin-top:10px;"></div>
           </form>
@@ -48,7 +47,7 @@ export const BONDS_SUBPAGE_HTML = `      <!-- SUBPAGE: BONDS (/account/bonds) --
             <div>
               <h2 class="section-title">My Bonds Portfolio</h2>
               <p class="muted" style="font-size:12px;margin-top:2px;">
-                Hold to maturity for 100% Face Value, or sell early at live Mark-to-Market PV (0.50% 1d/3d · 1.00% 7d · 1.50% 30d spread). Active bonds pay the 1% daily Clod wealth tax above your ¢1M combined threshold (deposits deducted first, then proportionally across active bonds).
+                Hold to maturity for full payout, or sell early anytime at a 0.50%–1.50% spread. Active bonds count toward Clod&rsquo;s 1% daily wealth tax above ¢1,000,000.
               </p>
             </div>
             <span class="mono muted" id="myBondsSummary" style="font-size:12px;">0 active</span>
@@ -60,15 +59,14 @@ export const BONDS_SUBPAGE_HTML = `      <!-- SUBPAGE: BONDS (/account/bonds) --
                 <tr>
                   <th>Bond</th>
                   <th class="num">Principal</th>
-                  <th class="num">Locked vs Mkt</th>
-                  <th class="num">Book / MTM Value</th>
-                  <th class="num">Early Buyback</th>
-                  <th class="num">Maturity (Face)</th>
+                  <th class="num">Locked Rate</th>
+                  <th class="num">Sell Now</th>
+                  <th class="num">At Maturity</th>
                   <th class="num">Action</th>
                 </tr>
               </thead>
               <tbody id="myBondsBody">
-                <tr><td colspan="7" class="empty">No bonds yet. Lock a fixed-rate bond above to start.</td></tr>
+                <tr><td colspan="6" class="empty">No bonds yet. Lock a fixed-rate bond above to start.</td></tr>
               </tbody>
             </table>
           </div>
@@ -81,27 +79,25 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
       const data = state.fed.data;
       const cur = data?.current;
       const term = Number(document.getElementById('bondTermSelect')?.value || state.fed.selectedTerm || 7);
-      const amt = Number(document.getElementById('bondAmountInput')?.value || 0);
+      const amt = parseNumInput(document.getElementById('bondAmountInput')?.value || '');
       const pt = cur?.curve?.find((c) => c.termDays === term);
 
-      const rateEl = document.getElementById('bondPvRate');
       const feeEl = document.getElementById('bondPvFee');
       const faceEl = document.getElementById('bondPvFace');
       const profEl = document.getElementById('bondPvProfit');
 
       const buySpreads = { 1: 25, 3: 35, 7: 50, 30: 100 };
-      const spreadBps = data.bondRules?.buySpreadsBps?.[term + 'd'] ?? buySpreads[term] ?? 25;
+      const spreadBps = data?.bondRules?.buySpreadsBps?.[term + 'd'] ?? buySpreads[term] ?? 25;
 
       if (!pt) return;
-      if (rateEl) rateEl.textContent = fedFmtPct2(pt.dailyRateBps) + ' / day';
-      if (amt >= 10) {
+      if (Number.isFinite(amt) && amt >= 10) {
         const fee = Math.round(amt * (spreadBps / 10000) * 100) / 100;
         const netPrin = Math.max(0, Math.round((amt - fee) * 100) / 100);
         const face = Math.round(netPrin * Math.pow(1 + pt.dailyRateBps / 10000, term) * 100) / 100;
         const profit = Math.round((face - amt) * 100) / 100;
-        if (feeEl) feeEl.textContent = fmtNum(fee) + ' (' + (spreadBps / 100).toFixed(2) + '%)';
+        if (feeEl) feeEl.textContent = fmtNum(fee) + ' · ' + (spreadBps / 100).toFixed(2) + '%';
         if (faceEl) faceEl.textContent = fmtNum(face);
-        if (profEl) profEl.textContent = (profit >= 0 ? '+' : '−') + fmtNum(Math.abs(profit)) + ' (' + fmtNum((profit / amt) * 100) + '%)';
+        if (profEl) profEl.textContent = (profit >= 0 ? '+' : '−') + fmtNum(Math.abs(profit)) + ' · ' + (profit >= 0 ? '+' : '−') + fmtNum(Math.abs((profit / amt) * 100)) + '%';
       } else {
         if (feeEl) feeEl.textContent = (spreadBps / 100).toFixed(2) + '%';
         if (faceEl) faceEl.textContent = '—';
@@ -124,8 +120,10 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
           const tq = quotas?.terms?.find((t) => t.termDays === pt.termDays) || null;
           const spBps = tq ? tq.buySpreadBps : (buySpreads[pt.termDays] ?? 25);
           const quotaText = quotas?.paused
-            ? 'Paused (<115%)'
-            : (tq ? ('Left: ' + fmtNum(tq.principalRemaining) + ' CC') : ('Buy fee: ' + (spBps / 100).toFixed(2) + '%'));
+            ? 'Paused'
+            : (tq && tq.principalLimit > 0 && tq.principalRemaining < tq.principalLimit * 0.25)
+              ? ('Left ' + fmtNum(tq.principalRemaining) + ' CC')
+              : ('Fee ' + (spBps / 100).toFixed(2) + '%');
           return (
             '<button type="button" class="bond-tenor-card ' + (isSel ? 'is-selected' : '') + '" data-term="' + pt.termDays + '">' +
               '<div class="bond-tenor-head">' +
@@ -134,7 +132,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
               '<div class="bond-tenor-rate">' + fedFmtPct2(pt.dailyRateBps) + '<span>/day</span></div>' +
               '<div class="bond-tenor-meta">' +
                 '<span class="pos">+' + fmtNum(pt.totalReturnPct) + '% gross</span>' +
-                '<span class="muted">Fee ' + (spBps / 100).toFixed(2) + '% · ' + esc(quotaText) + '</span>' +
+                '<span class="muted">' + esc(quotaText) + '</span>' +
               '</div>' +
             '</button>'
           );
@@ -150,7 +148,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
 
       if (myBody) {
         if (myBonds.length === 0) {
-          myBody.innerHTML = '<tr><td colspan="7" class="empty">No bonds yet. Lock a fixed-rate bond above to start.</td></tr>';
+          myBody.innerHTML = '<tr><td colspan="6" class="empty">No bonds yet. Lock a fixed-rate bond above to start.</td></tr>';
         } else {
           myBody.innerHTML = myBonds.map((b) => {
             const v = b.valuation;
@@ -159,10 +157,9 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
               const statusCls = b.status === 'matured' ? 'pos' : 'gold';
               return (
                 '<tr>' +
-                  '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd <span class="' + statusCls + '" style="font-size:11px;margin-left:4px;">' + esc(b.status.replace('_', ' ')) + '</span></td>' +
+                  '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd<div class="' + statusCls + '" style="font-size:11px;">' + esc(b.status.replace('_', ' ')) + '</div></td>' +
                   '<td class="num">' + fmtNum(b.principal) + '</td>' +
                   '<td class="num muted">' + fedFmtPct2(b.lockedDailyRateBps) + '/d</td>' +
-                  '<td class="num muted">' + (b.settlementMarketRateBps ? 'Sold @ ' + fedFmtPct2(b.settlementMarketRateBps) + '/d' : 'Matured') + '</td>' +
                   '<td class="num ' + (pnl >= 0 ? 'pos' : 'neg') + '"><strong>' + fmtNum(b.settlementPayout ?? b.faceValue) + '</strong><div class="muted" style="font-size:11px;">' + (pnl >= 0 ? '+' : '−') + fmtNum(Math.abs(pnl)) + '</div></td>' +
                   '<td class="num muted">' + fmtUtc(b.settledAt) + '</td>' +
                   '<td class="num muted">Settled</td>' +
@@ -171,20 +168,18 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
             }
 
             const msLeft = Math.max(0, new Date(b.maturityAt).getTime() - Date.now());
-            const deltaCls = v.rateDeltaBps > 0 ? 'pos' : v.rateDeltaBps < 0 ? 'neg' : 'muted';
-            const rateGainCls = v.rateGainPnl > 0 ? 'pos' : v.rateGainPnl < 0 ? 'neg' : 'muted';
             const netPnlCls = v.netPnlIfSoldNow >= 0 ? 'pos' : 'neg';
             const wtDed = Number(b.wealthTaxDeducted || 0);
             const wtSub = wtDed > 0 ? '<div class="neg" style="font-size:11px;">Tax −' + fmtNum(wtDed) + '</div>' : '';
+            const mtmTip = 'Market discount ' + fedFmtPct2(v.marketDiscountRateBps) + '/d · Book ' + fmtNum(v.bookValue) + ' · MTM ' + fmtNum(v.fairMarkToMarket);
             return (
               '<tr>' +
-                '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd<div class="muted" style="font-size:11px;">' + fmtDuration(msLeft) + ' left (' + v.progressPct + '%)</div></td>' +
+                '<td class="mono"><strong>#' + b.id + '</strong> · ' + b.termDays + 'd<div class="muted" style="font-size:11px;">' + fmtDuration(msLeft) + ' left · ' + v.progressPct + '%</div></td>' +
                 '<td class="num">' + fmtNum(b.principal) + wtSub + '</td>' +
-                '<td class="num"><strong>' + fedFmtPct2(b.lockedDailyRateBps) + '</strong><div class="' + deltaCls + '" style="font-size:11px;">Mkt ' + fedFmtPct2(v.marketDiscountRateBps) + ' (' + fedFmtBpsSigned(v.rateDeltaBps) + ')</div></td>' +
-                '<td class="num"><div>' + fmtNum(v.fairMarkToMarket) + '</div><div class="' + rateGainCls + '" style="font-size:11px;">Book ' + fmtNum(v.bookValue) + ' (' + (v.rateGainPnl >= 0 ? '+' : '−') + fmtNum(Math.abs(v.rateGainPnl)) + ' rate)</div></td>' +
-                '<td class="num ' + netPnlCls + '"><strong>' + fmtNum(v.netBuybackPayout) + '</strong><div style="font-size:11px;">' + (v.netPnlIfSoldNow >= 0 ? '+' : '−') + fmtNum(Math.abs(v.netPnlIfSoldNow)) + ' (' + (v.netPnlPctIfSoldNow >= 0 ? '+' : '') + v.netPnlPctIfSoldNow + '%)</div></td>' +
+                '<td class="num" title="' + esc(mtmTip) + '">' + fedFmtPct2(b.lockedDailyRateBps) + '/d</td>' +
+                '<td class="num ' + netPnlCls + '" title="' + esc(mtmTip) + '"><strong>' + fmtNum(v.netBuybackPayout) + '</strong><div style="font-size:11px;">' + (v.netPnlIfSoldNow >= 0 ? '+' : '−') + fmtNum(Math.abs(v.netPnlIfSoldNow)) + ' · ' + (v.netPnlPctIfSoldNow >= 0 ? '+' : '') + v.netPnlPctIfSoldNow + '%</div></td>' +
                 '<td class="num gold"><strong>' + fmtNum(b.faceValue) + '</strong><div class="muted" style="font-size:11px;">' + fmtUtc(b.maturityAt) + '</div></td>' +
-                '<td class="num"><button type="button" class="btn ghost redeem-bond-btn" data-bond-id="' + b.id + '" data-payout="' + v.netBuybackPayout + '" data-face="' + b.faceValue + '">Sell Early</button></td>' +
+                '<td class="num"><button type="button" class="btn ghost redeem-bond-btn" data-bond-id="' + b.id + '" data-payout="' + v.netBuybackPayout + '" data-face="' + b.faceValue + '" data-mkt="' + esc(fedFmtPct2(v.marketDiscountRateBps)) + '">Sell Early</button></td>' +
               '</tr>'
             );
           }).join('');
@@ -227,7 +222,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
           const val = Math.floor(avail * pct * 100) / 100;
           const inp = document.getElementById('bondAmountInput');
           if (inp && val > 0) {
-            inp.value = String(val);
+            inp.value = formatNumForInput(val);
             updateBondPreview();
           }
         });
@@ -237,14 +232,18 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
         e.preventDefault();
         const btn = document.getElementById('buyBondBtn');
         const termDays = Number(document.getElementById('bondTermSelect').value);
-        const amount = Number(document.getElementById('bondAmountInput').value);
+        const amount = parseNumInput(document.getElementById('bondAmountInput').value);
+        if (!Number.isFinite(amount) || amount < 10) {
+          showInlineStatus('buyBondFeedback', 'Enter at least 10 CC to lock a bond.', 'error');
+          return;
+        }
         btn.disabled = true;
         try {
           const res = await apiMutate('POST', '/api/bonds/buy', { termDays, amount });
           document.getElementById('bondAmountInput').value = '';
           showInlineStatus(
             'buyBondFeedback',
-            'Locked ' + res.bond.termDays + 'd GoonBank Bond #' + res.bond.id + ' (' + fmtNum(res.bond.principal) + ' @ ' + fedFmtPct2(res.bond.lockedDailyRateBps) + '/d → ' + fmtNum(res.bond.faceValue) + ' at maturity).',
+            'Locked ' + res.bond.termDays + 'd GoonBank Bond #' + res.bond.id + ' · ' + fmtNum(res.bond.principal) + ' at ' + fedFmtPct2(res.bond.lockedDailyRateBps) + '/d → ' + fmtNum(res.bond.faceValue) + ' at maturity.',
             'ok',
           );
           await Promise.all([loadFed(), load()]);
@@ -261,7 +260,9 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
         const bondId = Number(btn.dataset.bondId);
         const payout = Number(btn.dataset.payout);
         const face = Number(btn.dataset.face);
-        if (!window.confirm('Sell GoonBank Bond #' + bondId + ' early to GoonBank for ~' + fmtNum(payout) + ' ClodCoins (vs ' + fmtNum(face) + ' at maturity)?')) {
+        const mkt = btn.dataset.mkt || '';
+        const rateNote = mkt ? ' Market discount rate: ' + mkt + '/d.' : '';
+        if (!window.confirm('Sell GoonBank Bond #' + bondId + ' early for ~' + fmtNum(payout) + ' CC instead of ' + fmtNum(face) + ' CC at maturity?' + rateNote)) {
           return;
         }
         btn.disabled = true;
@@ -269,7 +270,7 @@ export const BONDS_CLIENT_SCRIPT = `    let bondsEventsBound = false;
           const res = await apiMutate('POST', '/api/bonds/' + bondId + '/redeem');
           showInlineStatus(
             'redeemBondFeedback',
-            'Sold GoonBank Bond #' + bondId + ' back to GoonBank for ' + fmtNum(res.payout) + ' ClodCoins.',
+            'Sold GoonBank Bond #' + bondId + ' back to GoonBank for ' + fmtNum(res.payout) + ' CC.',
             'ok',
           );
           await Promise.all([loadFed(), load()]);

@@ -360,33 +360,33 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
                 <div class="gp-seg" role="group" aria-label="Deliver to">
                   <button type="button" class="gp-seg-btn is-active" data-gp-to="wallet" aria-pressed="true">
                     <span>Clod Wallet</span>
-                    <span class="gp-seg-sub">Direct on Clod</span>
+                    <span class="gp-seg-sub">100,000 CC flat fee</span>
                   </button>
                   <button type="button" class="gp-seg-btn" data-gp-to="deposit" aria-pressed="false">
                     <span>GoonBank Deposit</span>
-                    <span class="gp-seg-sub">Instant deposit</span>
+                    <span class="gp-seg-sub">0 CC bank-to-bank</span>
                   </button>
                 </div>
               </div>
 
               <div class="gp-field">
                 <div class="gp-label">
-                  <label for="gpAmount">Amount (CC)</label>
+                  <label for="gpAmount">Amount</label>
                   <span class="runner-quick-group">
                     <button type="button" class="btn ghost runner-qf gp-qf" data-gpqf="0.25">25%</button>
                     <button type="button" class="btn ghost runner-qf gp-qf" data-gpqf="0.5">50%</button>
                     <button type="button" class="btn ghost runner-qf gp-qf" data-gpqf="1">Max</button>
                   </span>
                 </div>
-                <input type="number" id="gpAmount" class="input" min="0.01" step="any" placeholder="0.00" autocomplete="off" required />
+                <input type="text" inputmode="decimal" data-comma-num="1" id="gpAmount" class="input" placeholder="0.00" autocomplete="off" required />
               </div>
 
               <div class="gp-field">
                 <div class="gp-label">
-                  <label for="gpNote">Note (optional)</label>
+                  <label for="gpNote">Note</label>
                   <span class="mono muted" id="gpNoteCounter" style="font-size:11px;">0 / 60</span>
                 </div>
-                <input type="text" id="gpNote" class="input" maxlength="60" placeholder="Optional memo (e.g. split, trade, invoice)" autocomplete="off" />
+                <input type="text" id="gpNote" class="input" maxlength="60" placeholder="Optional memo" autocomplete="off" />
               </div>
 
               <div class="gp-fee-box" aria-live="polite">
@@ -395,7 +395,7 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
                   <strong id="gpQuoteAmount">0 CC</strong>
                 </div>
                 <div class="gp-fee-row">
-                  <span id="gpFeeFormulaLabel">Fee (100,000 flat)</span>
+                  <span id="gpFeeFormulaLabel">Fee · 100,000 flat</span>
                   <strong id="gpQuoteFee">0 CC</strong>
                 </div>
                 <div class="gp-fee-row total">
@@ -458,7 +458,7 @@ export const GOONPAY_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONPAY (/account/goonp
                   <th class="num">Amount</th>
                   <th class="num">Fee</th>
                   <th>Note</th>
-                  <th class="num">Time (UTC)</th>
+                  <th class="num">Time</th>
                 </tr>
               </thead>
               <tbody id="gpTransfersBody">
@@ -593,14 +593,17 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       syncGoonPayChannelToggles();
       const gp = state.goonpay.data;
       const amtInput = document.getElementById('gpAmount');
-      const rawAmt = Number(amtInput ? amtInput.value : 0);
+      const rawAmt = parseNumInput(amtInput ? amtInput.value : '');
       const fromSrc = state.goonpay.fromSource || 'wallet';
       const toSrc = state.goonpay.toSource || 'wallet';
-      const q = gpComputeQuote(rawAmt, gp, fromSrc, toSrc);
+      const q = gpComputeQuote(Number.isFinite(rawAmt) ? rawAmt : 0, gp, fromSrc, toSrc);
 
       const balEl = document.getElementById('gpWalletBalanceLabel');
+      const fromField = document.getElementById('gpFromField');
       const srcBal = gpActiveSourceBalance(gp);
       if (balEl) {
+        const hideDupBal = Boolean(fromField && !fromField.classList.contains('hidden'));
+        balEl.classList.toggle('hidden', hideDupBal);
         const balStr = typeof srcBal === 'number' ? fmtNum(srcBal) + ' CC' : '—';
         balEl.textContent = (fromSrc === 'deposit' ? 'Withdrawable: ' : 'Wallet: ') + balStr;
       }
@@ -623,13 +626,13 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
       if (amtEl) amtEl.textContent = fmtNum(q.amount) + ' CC';
       if (feeLabelEl) {
         if (q.waiverReason === 'internal_deposit') {
-          feeLabelEl.textContent = 'Fee (waived · GoonBank to GoonBank)';
+          feeLabelEl.textContent = 'Fee · Waived, GoonBank to GoonBank';
         } else if (q.waiverReason === 'deposit_threshold') {
-          feeLabelEl.textContent = 'Fee (waived · >10M deposits)';
+          feeLabelEl.textContent = 'Fee · Waived, over 10,000,000 deposits';
         } else if (toSrc === 'wallet') {
-          feeLabelEl.textContent = 'Fee (' + fmtNum(q.flat) + ' flat · wallet delivery)';
+          feeLabelEl.textContent = 'Fee · ' + fmtNum(q.flat) + ' flat, wallet delivery';
         } else {
-          feeLabelEl.textContent = 'Fee (' + fmtNum(q.flat) + ' flat)';
+          feeLabelEl.textContent = 'Fee · ' + fmtNum(q.flat) + ' flat';
         }
       }
       if (feeEl) {
@@ -653,8 +656,8 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         } else {
           const remaining = Math.max(0, Math.round((q.threshold - q.deposits) * 100) / 100);
           waiverEl.textContent =
-            'Hold >' + fmtNum(q.threshold) + ' CC in deposits for 0-fee wallet-to-deposit transfers (' +
-            fmtNum(remaining) + ' CC away), or send from GoonBank Deposits for 0 fees.';
+            'Hold over ' + fmtNum(q.threshold) + ' CC in deposits for 0-fee wallet-to-deposit transfers · ' +
+            fmtNum(remaining) + ' CC away · Or send from GoonBank Deposits for 0 fees.';
           waiverEl.classList.remove('hidden');
         }
       }
@@ -664,7 +667,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         if (insufficient) {
           const shortfall = Math.max(0.01, Math.round((q.total - srcBal) * 100) / 100);
           const srcName = fromSrc === 'deposit' ? 'withdrawable deposits' : 'wallet balance';
-          warnEl.textContent = 'Exceeds ' + srcName + ' by ' + fmtNum(shortfall) + ' CC (available: ' + fmtNum(srcBal) + ' CC).';
+          warnEl.textContent = 'Exceeds ' + srcName + ' by ' + fmtNum(shortfall) + ' CC · Available ' + fmtNum(srcBal) + ' CC.';
           warnEl.classList.remove('hidden');
         } else {
           warnEl.textContent = '';
@@ -961,7 +964,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
             : Math.min(maxAmt, Math.floor(bal * frac * 100) / 100);
           const inp = document.getElementById('gpAmount');
           if (inp && val > 0) {
-            inp.value = String(val);
+            inp.value = formatNumForInput(val);
             updateGoonPayQuote();
           }
         });
@@ -998,7 +1001,7 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
         const recipientId = state.goonpay.selectedId;
         const amountInp = document.getElementById('gpAmount');
         const noteInp = document.getElementById('gpNote');
-        const amount = Number(amountInp ? amountInp.value : 0);
+        const amount = parseNumInput(amountInp ? amountInp.value : '');
         const note = noteInp ? noteInp.value.trim() : '';
 
         if (!recipientId) {
@@ -1026,10 +1029,10 @@ export const GOONPAY_CLIENT_SCRIPT = `    if (!state.goonpay) {
           if (counter) counter.textContent = '0 / 60';
 
           const feePart = res.feeWaived
-            ? ' (0 CC fee · waived)'
-            : (' + ' + fmtNum(res.fee) + ' CC fee');
-          const destPart = res.toSource === 'deposit' ? ' (GoonBank Deposit)' : '';
-          const entryPart = res.transferEntryId ? (' (entry #' + res.transferEntryId + ')') : ' (instant book transfer)';
+            ? ' · 0 CC fee waived'
+            : (' · ' + fmtNum(res.fee) + ' CC fee');
+          const destPart = res.toSource === 'deposit' ? ' · GoonBank Deposit' : '';
+          const entryPart = res.transferEntryId ? (' · entry #' + res.transferEntryId) : ' · instant book transfer';
           const msg =
             'Sent ' + fmtNum(res.amount) + ' CC to ' + (res.recipientName || recipientId) +
             destPart + feePart + entryPart + '.' +

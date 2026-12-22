@@ -655,21 +655,131 @@ export const DASHBOARD_STYLES = `
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 4px;
+      gap: 6px 10px;
       border-bottom: 1px solid var(--border);
-      padding-bottom: 8px;
+      padding-bottom: 10px;
+    }
+    .subnav-group {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 3px;
+    }
+    .subnav-group-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-2);
+      margin-right: 4px;
+      user-select: none;
+    }
+    .subnav-sep {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+      margin: 0 2px;
+      flex-shrink: 0;
+    }
+    .subnav-admin {
+      margin-left: auto;
     }
     .subnav a {
       text-decoration: none;
       color: var(--text-1);
       font-size: 13px;
       font-weight: 500;
-      padding: 6px 12px;
+      padding: 6px 11px;
       border-radius: 7px;
       transition: color 0.15s, background 0.15s;
     }
     .subnav a:hover { color: var(--text-0); background: var(--bg-1); }
     .subnav a.active { color: var(--gold); background: var(--gold-soft); }
+
+    @media (max-width: 780px) {
+      .subnav-sep { display: none; }
+      .subnav-admin { margin-left: 0; }
+    }
+
+    /* Reserve Pool Hero Position & Previews */
+    .res-hero-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 6px 14px;
+      margin-bottom: 16px;
+    }
+    .res-hero-shares {
+      font-family: var(--font-mono);
+      font-size: clamp(1.9rem, 3.8vw, 2.75rem);
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.08;
+      font-variant-numeric: tabular-nums;
+      color: var(--gold);
+    }
+    .res-hero-unit {
+      font-family: var(--font-mono);
+      font-size: 0.95rem;
+      font-weight: 400;
+      color: var(--text-2);
+      margin-left: 6px;
+    }
+    .res-hero-slice {
+      font-family: var(--font-mono);
+      font-size: 13px;
+      color: var(--text-1);
+    }
+    .res-preview-line {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--gold);
+      margin-top: 7px;
+      min-height: 16px;
+    }
+    .res-preview-line.muted { color: var(--text-2); }
+
+    /* Collapsible My Account Drawers */
+    .acct-drawer {
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .acct-drawer[open] {
+      border-color: var(--border-gold);
+    }
+    .acct-drawer-summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 16px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--text-0);
+      user-select: none;
+      transition: background 0.15s;
+    }
+    .acct-drawer-summary:hover {
+      background: rgba(255, 255, 255, 0.025);
+    }
+    .acct-drawer-summary::-webkit-details-marker { display: none; }
+    .acct-drawer-chevron {
+      font-family: var(--font-mono);
+      color: var(--text-2);
+      transition: transform 0.15s ease, color 0.15s ease;
+    }
+    .acct-drawer[open] > .acct-drawer-summary .acct-drawer-chevron {
+      transform: rotate(90deg);
+      color: var(--gold);
+    }
+    .acct-drawer-body {
+      border-top: 1px solid var(--border);
+      padding: 16px;
+    }
 
     .account-subpage { display: none !important; }
     .account-subpage.active { display: flex !important; flex-direction: column; gap: 20px; }
@@ -1017,7 +1127,8 @@ export const DASHBOARD_STYLES = `
     }
     .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
     .field label { font-size: 12px; color: var(--text-1); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-    .field input[type="number"] {
+    .field input[type="number"],
+    .field input[data-comma-num] {
       background: var(--bg-0);
       border: 1px solid var(--border);
       border-radius: 7px;
@@ -1491,11 +1602,12 @@ export const DASHBOARD_STYLES = `
     }
 
     @media (max-width: 640px) {
-      .grid-2, .grid-4 { grid-template-columns: 1fr; }
+      .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
       .input,
       .search,
       .select,
-      .field input[type="number"] {
+      .field input[type="number"],
+      .field input[data-comma-num] {
         font-size: 16px;
         min-height: 42px;
       }

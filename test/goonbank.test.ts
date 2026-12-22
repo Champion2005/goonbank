@@ -22,7 +22,7 @@ import {
   getBondBuySpreadBps,
   getBondEarlyExitSpreadBps,
 } from '../src/bonds.js';
-import { computeEffectiveUncollateralizedCap } from '../src/credit.js';
+import { computeBorrowableLimits, computeEffectiveUncollateralizedCap } from '../src/credit.js';
 import { renderDashboardHtml } from '../src/web/dashboard.js';
 import { GOONBANK_DISCORD_COMMAND_SCHEMA } from '../src/discord-app.js';
 import { AuthCrypto, createSessionCookieValue, SESSION_COOKIE_NAME } from '../src/web/auth.js';
@@ -2497,11 +2497,24 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(html.includes('id="page-account"'));
     assert.ok(html.includes('id="page-fed"'));
     assert.ok(html.includes('id="page-guide"'));
-    // All 9 My Account subpages exist inside #page-account (including GoonPay™ and GoonWorth™)
+    // My Account subpages exist inside #page-account (Cross-Collateral folded into Wallet)
     const accountSection = html.slice(html.indexOf('id="page-account"'), html.indexOf('id="page-fed"'));
-    for (const sub of ['sub-wallet', 'sub-goonworth', 'sub-goonpay', 'sub-loans', 'sub-bonds', 'sub-collateral', 'sub-reserve', 'sub-activity', 'sub-admin']) {
+    for (const sub of ['sub-wallet', 'sub-goonworth', 'sub-goonpay', 'sub-loans', 'sub-bonds', 'sub-reserve', 'sub-activity', 'sub-admin']) {
       assert.ok(accountSection.includes(`id="${sub}"`), `expected subpage ${sub}`);
     }
+    assert.ok(!accountSection.includes('id="sub-collateral"'), 'sub-collateral should be folded into sub-wallet');
+    assert.ok(accountSection.includes('id="acctXcCard"'));
+    assert.ok(accountSection.includes('id="resMyShares"'));
+    assert.ok(accountSection.includes('id="resMyOwnership"'));
+    assert.ok(accountSection.includes('id="resStakePreview"'));
+    assert.ok(accountSection.includes('id="resRedeemPreview"'));
+    assert.ok(accountSection.includes('id="resInternalsDrawer"'));
+    assert.ok(html.includes("{ key: 'reserveShares', label: 'Reserve Pool Shares'"));
+    assert.ok(accountSection.includes('data-comma-num="1"'));
+    assert.ok(!accountSection.includes('type="number"'));
+    assert.ok(!accountSection.includes('Eligible (≥24h)'));
+    assert.ok(!accountSection.includes('Locked (&lt;24h)'));
+    assert.ok(!accountSection.includes('Paid to depositors (0% split)'));
     assert.ok(!html.includes('landing-eyebrow'));
     assert.ok(!html.includes('cs-promo-eyebrow'));
     assert.ok(!html.includes('adminHealthStatus'));
@@ -2547,7 +2560,7 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(overviewSection.includes('−2.00% / day'));
     assert.ok(overviewSection.includes('−1.00% / day · 0% yield'));
     assert.ok(overviewSection.includes('flat ¢100k fee for wallet deliveries'));
-    assert.ok(html.includes('Fee (100,000 flat)'));
+    assert.ok(html.includes('Fee · 100,000 flat'));
     assert.ok(!html.includes('1,000 + 0.2%'));
     assert.ok(!html.includes('above 500k CC'));
     // Ensure .account-subpage cannot be overridden by .stack display:flex
@@ -5530,5 +5543,77 @@ describe('Reserve Redesign, 0% Yield, Bond Wealth Tax & ClodStreet Auto-Treasury
     } finally {
       db.close();
     }
+  });
+
+  it('computes collateral-aware maxBorrowable matching underwriteAndReserveLoan unsecured cap', () => {
+    // Apex 20x borrower with 100k unlocked deposits in a 1M loan pool:
+    // maxUnsecured = max(0, 25% of 1M) = 250k
+    // multiplier cap = 100k * 20 = 2,000,000
+    // collateral-backed cap = min(2,000,000, 100k + 250k) = 350,000 (NOT 2,000,000!)
+    const apex = computeBorrowableLimits({
+      unlockedDeposits: 100_000,
+      collateralMultiplier: 20,
+      earnedUncollateralizedCap: 0,
+      totalLoanPool: 1_000_000,
+      availableLoanPool: 750_000,
+      hasOpenLoan: false,
+      clodOnline: true,
+    });
+    assert.equal(apex.maxUnsecuredCap, 250_000);
+    assert.equal(apex.personalLoanCap, 350_000);
+    assert.equal(apex.maxBorrowable, 350_000);
+
+    // Standard 5x borrower with 10k unlocked deposits in a 1M loan pool:
+    // multiplier cap = 50k <= 10k + 250k = 260k -> capped by 50k
+    const std = computeBorrowableLimits({
+      unlockedDeposits: 10_000,
+      collateralMultiplier: 5,
+      earnedUncollateralizedCap: 0,
+      totalLoanPool: 1_000_000,
+      availableLoanPool: 750_000,
+      hasOpenLoan: false,
+      clodOnline: true,
+    });
+    assert.equal(std.personalLoanCap, 50_000);
+    assert.equal(std.maxBorrowable, 50_000);
+
+    // Capped by availableLoanPool when pool liquidity is tighter
+    const tight = computeBorrowableLimits({
+      unlockedDeposits: 100_000,
+      collateralMultiplier: 20,
+      earnedUncollateralizedCap: 0,
+      totalLoanPool: 1_000_000,
+      availableLoanPool: 120_000,
+      hasOpenLoan: false,
+      clodOnline: true,
+    });
+    assert.equal(tight.personalLoanCap, 350_000);
+    assert.equal(tight.maxBorrowable, 120_000);
+
+    // Open loan or offline Clod forces maxBorrowable = 0
+    assert.equal(
+      computeBorrowableLimits({
+        unlockedDeposits: 100_000,
+        collateralMultiplier: 5,
+        earnedUncollateralizedCap: 50_000,
+        totalLoanPool: 1_000_000,
+        availableLoanPool: 500_000,
+        hasOpenLoan: true,
+        clodOnline: true,
+      }).maxBorrowable,
+      0,
+    );
+    assert.equal(
+      computeBorrowableLimits({
+        unlockedDeposits: 100_000,
+        collateralMultiplier: 5,
+        earnedUncollateralizedCap: 50_000,
+        totalLoanPool: 1_000_000,
+        availableLoanPool: 500_000,
+        hasOpenLoan: false,
+        clodOnline: false,
+      }).maxBorrowable,
+      0,
+    );
   });
 });

@@ -354,7 +354,7 @@ export const GOONWORTH_SUBPAGE_HTML = `      <!-- SUBPAGE: GOONWORTH (/account/w
                 <thead>
                   <tr>
                     <th>Component</th>
-                    <th class="num">Value (CC)</th>
+                    <th class="num">Value</th>
                     <th class="num">Share</th>
                     <th class="num"></th>
                   </tr>
@@ -384,6 +384,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
       { key: 'wallet', label: 'Clod Wallet', color: '#38bdf8' },
       { key: 'deposits', label: 'GoonBank Deposits', color: '#d4a843' },
       { key: 'bonds', label: 'GoonBank Bonds', color: '#22c55e' },
+      { key: 'reserveShares', label: 'Reserve Pool Shares', color: '#f59e0b' },
       { key: 'clodStreet', label: 'ClodStreet', color: '#a78bfa' },
     ];
 
@@ -638,6 +639,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         '<div class="gw-chart-tip-row"><span>Wallet</span><span>' + esc(fmtNum(pt.wallet)) + '</span></div>' +
         '<div class="gw-chart-tip-row"><span>Deposits</span><span>' + esc(fmtNum(pt.deposits)) + '</span></div>' +
         '<div class="gw-chart-tip-row"><span>Bonds</span><span>' + esc(fmtNum(pt.bonds)) + '</span></div>' +
+        '<div class="gw-chart-tip-row"><span>Reserve Shares</span><span>' + esc(fmtNum(pt.reserveShares || 0)) + '</span></div>' +
         '<div class="gw-chart-tip-row"><span>ClodStreet</span><span>' + esc(fmtNum(pt.clodStreet)) + '</span></div>' +
         (pt.loans > 0 ? '<div class="gw-chart-tip-row"><span class="neg">Loans</span><span class="neg">−' + esc(fmtNum(pt.loans)) + '</span></div>' : '');
 
@@ -736,7 +738,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         const isActive = hoverKey === s.key;
         const isDim = Boolean(hoverKey && hoverKey !== s.key);
         const cls = 'gw-legend-row' + (isActive ? ' is-active' : '') + (isDim ? ' is-dim' : '');
-        const subSuffix = s.key === 'clodStreet' && data && !data.clodStreetConnected ? ' (offline)' : '';
+        const subSuffix = s.key === 'clodStreet' && data && !data.clodStreetConnected ? ' · offline' : '';
         return (
           '<div class="' + cls + '" data-gw-slice="' + esc(s.key) + '">' +
             '<span class="gw-legend-left">' +
@@ -771,21 +773,21 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         ? ('wallet@' + (data.displayName || 'user'))
         : 'Cached wallet balance';
 
-      const depSubParts = [];
-      if ((bd.depositsCrossCollateral || 0) > 0) depSubParts.push(fmtNum(bd.depositsCrossCollateral) + ' XC pledged');
-      if ((bd.depositsCollateral || 0) > 0) depSubParts.push(fmtNum(bd.depositsCollateral) + ' loan col.');
-      const depSub = depSubParts.length > 0 ? ('incl. ' + depSubParts.join(' · ')) : ('Withdrawable: ' + fmtNum(bd.depositsWithdrawable ?? data.deposits));
+      const depLocked = (bd.depositsCrossCollateral || 0) + (bd.depositsCollateral || 0);
+      const depSub = depLocked > 0
+        ? (fmtNum(bd.depositsWithdrawable ?? Math.max(0, (data.deposits || 0) - depLocked)) + ' withdrawable · ' + fmtNum(depLocked) + ' locked')
+        : ('Withdrawable: ' + fmtNum(bd.depositsWithdrawable ?? data.deposits));
 
       const bondsSub = (data.bondsCount || 0) > 0
         ? (data.bondsCount + ' active · Principal ' + fmtNum(data.bondsPrincipal) + ' · Face ' + fmtNum(data.bondsFaceValue))
         : 'No active bonds';
 
-      let csSub = 'Offline / unavailable';
+      let csSub = 'Offline';
       if (data.clodStreetConnected) {
         const openN = bd.clodStreetOpenPositionsCount || 0;
         const cashStr = 'Cash ' + fmtNum(bd.clodStreetCash || 0);
         csSub = openN > 0
-          ? (cashStr + ' · ' + openN + ' pos (P&L ' + gwFmtSigned(bd.clodStreetUnrealizedPnl || 0) + ')')
+          ? (cashStr + ' · ' + openN + ' pos · P&L ' + gwFmtSigned(bd.clodStreetUnrealizedPnl || 0))
           : (cashStr + ' · 0 open positions');
       }
 
@@ -816,7 +818,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         },
         {
           color: '#22c55e',
-          name: 'GoonBank Bonds (MTM)',
+          name: 'GoonBank Bonds',
           sub: bondsSub,
           valText: fmtNum(data.bonds),
           valCls: data.bonds > 0 ? 'pos' : 'muted',
@@ -827,7 +829,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         {
           color: '#f59e0b',
           name: 'Reserve Pool Shares',
-          sub: 'Revenue-sharing buffer (72h lockup)',
+          sub: 'Reserve Pool shares',
           valText: fmtNum(data.reserveShares || 0),
           valCls: (data.reserveShares || 0) > 0 ? 'gold' : 'muted',
           share: pctOf(data.reserveShares || 0),
@@ -836,7 +838,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         },
         {
           color: '#a78bfa',
-          name: 'ClodStreet (Cash & Stocks)',
+          name: 'ClodStreet',
           sub: csSub,
           valText: data.clodStreetConnected ? fmtNum(data.clodStreet) : '—',
           valCls: !data.clodStreetConnected ? 'muted' : data.clodStreet < 0 ? 'neg' : '',
@@ -846,7 +848,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         },
         {
           color: '#ef4444',
-          name: 'Active Loans (−)',
+          name: 'Active Loans',
           sub: loansSub,
           valText: data.loans > 0 ? ('−' + fmtNum(data.loans)) : '0',
           valCls: data.loans > 0 ? 'neg' : 'muted',
@@ -913,7 +915,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
         const rangeLabel = GW_RANGE_LABELS[state.goonworth.range] || 'period';
         deltaEl.className = 'gw-delta ' + tone;
         deltaEl.innerHTML =
-          esc(gwFmtSigned(amt) + ' (' + pctSigned + ')') +
+          esc(gwFmtSigned(amt) + ' · ' + pctSigned) +
           '<span class="gw-delta-range">' + esc(rangeLabel) + '</span>';
       }
 
@@ -935,7 +937,7 @@ export const GOONWORTH_CLIENT_SCRIPT = `    if (!state.goonworth) {
 
       const allocMeta = document.getElementById('gwAllocMeta');
       if (allocMeta) {
-        allocMeta.textContent = data.clodStreetConnected ? '' : 'ClodStreet offline';
+        allocMeta.textContent = '';
       }
 
       renderGoonWorthChart(data);
