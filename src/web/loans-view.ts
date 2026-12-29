@@ -11,31 +11,31 @@ export const LOANS_SUBPAGE_HTML = `      <!-- SUBPAGE: LOANS (/account/loans) --
 
         <!-- Merged Credit Profile Card -->
         <section class="card">
-          <div class="metric-label" style="align-items:baseline;">
+          <div class="metric-label" style="align-items:baseline;margin-bottom:8px;">
             <span class="score-brand">Goon<em>Score</em><sup class="tm">™</sup></span>
             <span class="mono gold" id="myLoanScoreLabel">500 · Standard</span>
           </div>
-          <div class="score-bar-track">
-            <div class="score-bar-fill" id="scoreBarFill" style="width:33.3%;"></div>
+          <div class="score-bar-track" style="height:10px;border-radius:999px;">
+            <div class="score-bar-fill" id="scoreBarFill" style="width:33.3%;border-radius:999px;"></div>
           </div>
-          <div class="rate-sub" id="myLoanScoreNote" style="margin-top:6px;margin-bottom:14px;">Starts at 500 · resets 12:00 AM ET · See <a class="doc-link" href="/guide" data-route="/guide">Guide</a></div>
+          <div class="rate-sub" id="myLoanScoreNote" style="margin-top:8px;margin-bottom:16px;">Starts at 500 · resets 12:00 AM ET · See <a class="doc-link" href="/guide" data-route="/guide">Guide</a></div>
 
-          <div class="grid-4" style="margin-bottom:12px;">
-            <div class="mini-stat">
+          <div class="loan-terms-grid" style="margin-bottom:12px;">
+            <div class="loan-term-cell">
               <div class="k">Your Rate</div>
               <div class="v gold" id="termActiveRate">12.00% / day</div>
-              <div class="muted" style="font-size:11px;margin-top:4px;" id="termWindow">Locked 7d</div>
+              <div class="muted" style="font-size:11px;margin-top:3px;" id="termWindow">Locked 7d</div>
             </div>
-            <div class="mini-stat">
+            <div class="loan-term-cell">
               <div class="k">Max Borrowable</div>
               <div class="v gold" id="termMaxBorrow">0 CC</div>
-              <div class="muted" style="font-size:11px;margin-top:4px;" id="loanPoolSummaryLabel">Collateral-adjusted</div>
+              <div class="muted" style="font-size:11px;margin-top:3px;" id="loanPoolSummaryLabel">Collateral-adjusted</div>
             </div>
-            <div class="mini-stat">
+            <div class="loan-term-cell">
               <div class="k">Deposit Multiplier</div>
               <div class="v" id="termMult">5× deposits</div>
             </div>
-            <div class="mini-stat">
+            <div class="loan-term-cell">
               <div class="k">Uncollateralized Cap</div>
               <div class="v" id="termUncol">0</div>
             </div>

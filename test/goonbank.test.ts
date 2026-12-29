@@ -2585,9 +2585,23 @@ describe('GoonFed Daily Policy, GoonBonds (1d/3d/7d/30d) & Mark-to-Market Early 
     assert.ok(!html.includes('0-fee waiver active'));
     assert.ok(html.includes('id="gpFromField"'));
     assert.ok(html.includes('id="gpToField"'));
+    assert.ok(html.includes('id="borrowLivePreview"'));
+    assert.ok(html.includes("getElementById('borrowConfirmModal')?.classList.add('show')"));
+    assert.ok(!html.includes("getElementById('borrowConfirmModal')?.classList.add('open')"));
+    assert.ok(html.includes("getElementById('borrowConfirmModal')?.classList.remove('show')"));
     const match = html.match(/<script>([\s\S]*?)<\/script>/);
     assert.ok(match);
     new Function(match[1]!);
+
+    // Verify rendered formatNumInputString properly escapes regexes and inserts commas
+    const fnMatch = match[1]!.match(/const formatNumInputString = [\s\S]*?\n    \};/);
+    assert.ok(fnMatch, 'expected formatNumInputString in rendered script');
+    const formatNumInputString = new Function(`${fnMatch[0]}\nreturn formatNumInputString;`)() as (raw: string) => string;
+    assert.equal(formatNumInputString('1234567'), '1,234,567');
+    assert.equal(formatNumInputString('1234567.89'), '1,234,567.89');
+    assert.equal(formatNumInputString('0005000'), '5,000');
+    assert.equal(formatNumInputString('123.45.6'), '123.456');
+    assert.equal(formatNumInputString('.5'), '0.5');
   });
 
   it('resets the 125-pt daily GoonScore cap at midnight (12:00 AM ET) and previews exact loan repayment GoonScore impact', () => {

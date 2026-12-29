@@ -255,6 +255,9 @@ ${API_DOCS_PAGE_HTML}
       calcTierEdited: false,
       tokenRevealed: false,
       repaySource: null,
+      loanPanelMode: null,
+      borrowDraft: '',
+      repayDraft: null,
       tablePages: {},
     };
 
@@ -459,15 +462,20 @@ ${API_DOCS_PAGE_HTML}
       if (!s) return '';
       const dotIdx = s.indexOf('.');
       const intRaw = dotIdx >= 0 ? s.slice(0, dotIdx) : s;
-      const fracRaw = dotIdx >= 0 ? s.slice(dotIdx + 1).replace(/\./g, '') : null;
-      const intTrimmed = intRaw.replace(/^0+(?=\d)/, '');
-      const intFormatted = (intTrimmed || (dotIdx >= 0 ? '0' : '')).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+      const fracRaw = dotIdx >= 0 ? s.slice(dotIdx + 1).replace(/\\./g, '') : null;
+      const intTrimmed = intRaw.replace(/^0+(?=\\d)/, '');
+      const intFormatted = (intTrimmed || (dotIdx >= 0 ? '0' : '')).replace(/\\B(?=(\\d{3})+(?!\\d))/g, ',');
       return fracRaw !== null ? (intFormatted + '.' + fracRaw) : intFormatted;
     };
 
     const formatNumForInput = (val) => {
       if (typeof val !== 'number' || !Number.isFinite(val)) return '';
-      return fmtNum(val);
+      const rounded = Math.round(val * 100) / 100;
+      const hasCents = Math.abs(rounded - Math.trunc(rounded)) > 1e-9;
+      return Number(rounded).toLocaleString('en-US', {
+        minimumFractionDigits: hasCents ? 2 : 0,
+        maximumFractionDigits: 2,
+      });
     };
 
     document.addEventListener('input', (e) => {
@@ -847,6 +855,115 @@ ${API_DOCS_PAGE_HTML}
       );
     }
 
+    function computeBorrowPreview(d, amt) {
+      const acct = d.me.account;
+      const lt = d.config?.loans ?? { termDays: 7, defaultDailyRateBps: 10000, poolUtilizationCap: 0.75 };
+      const termDays = Number(lt.termDays || 7);
+      const tier = acct.goonScore?.tier || getLoanTiers()[1] || getLoanTiers()[0];
+      const lpPricing = d.config?.loanPricing || { fedBaseDailyRateBps: d.fed?.policyDailyRateBps ?? 100, utilizationSurchargeBps: 0 };
+      const fedBps = typeof tier.fedBaseDailyRateBps === 'number' ? tier.fedBaseDailyRateBps : (lpPricing.fedBaseDailyRateBps ?? 100);
+      const spreadBps = typeof tier.spreadOverFedBps === 'number' ? tier.spreadOverFedBps : Math.max(0, tier.dailyRateBps - fedBps);
+
+      const safeAmt = Number.isFinite(amt) && amt > 0 ? amt : 0;
+      const pool = d.loanPool;
+      let surchargeBps = typeof tier.utilizationSurchargeBps === 'number' ? tier.utilizationSurchargeBps : (lpPricing.utilizationSurchargeBps ?? 0);
+      if (safeAmt > 0 && pool && pool.totalLoanPool > 0) {
+        const preUtil = Number(pool.utilizationPct || 0);
+        const postUtil = ((Number(pool.outstandingPrincipal || 0) + safeAmt) / pool.totalLoanPool) * 100;
+        const midUtil = (preUtil + postUtil) / 2;
+        surchargeBps = midUtil > 50 ? Math.min(250, Math.round((midUtil - 50) * 10)) : 0;
+      }
+
+      const effRateBps = fedBps + spreadBps + surchargeBps;
+      const effRate = effRateBps / 10000;
+      const rateFormula = 'Fed Policy ' + (fedBps / 100).toFixed(2) + '% + ' + (spreadBps / 100).toFixed(0) + '% spread' +
+        (surchargeBps > 0 ? (' + ' + (surchargeBps / 100).toFixed(2) + '% utilization') : '');
+
+      const earnedUncol = Number(acct.earnedUncollateralizedCap || 0);
+      const totalPool = Number(pool?.totalLoanPool || 0);
+      const maxUnsecured = totalPool > 0 ? Math.max(earnedUncol, Math.floor(totalPool * 0.25)) : earnedUncol;
+      const mult = Number(tier.collateralMultiplier || 5);
+      const collateralReq = safeAmt <= earnedUncol
+        ? 0
+        : Math.max(Math.ceil((safeAmt / mult) * 100) / 100, Math.max(0, Math.round((safeAmt - maxUnsecured) * 100) / 100));
+
+      const day1Total = safeAmt > 0 ? Math.round(safeAmt * (1 + effRate) * 100) / 100 : 0;
+      const day1Int = Math.max(0, Math.round((day1Total - safeAmt) * 100) / 100);
+      const fullTotal = safeAmt > 0 ? Math.round(safeAmt * Math.pow(1 + effRate, termDays) * 100) / 100 : 0;
+      const fullInt = Math.max(0, Math.round((fullTotal - safeAmt) * 100) / 100);
+      const dueIso = new Date(Date.now() + termDays * 86400000).toISOString();
+
+      return {
+        lt,
+        termDays,
+        tier,
+        fedBps,
+        spreadBps,
+        surchargeBps,
+        effRateBps,
+        effRate,
+        rateFormula,
+        earnedUncol,
+        collateralReq,
+        day1Total,
+        day1Int,
+        fullTotal,
+        fullInt,
+        dueIso,
+      };
+    }
+
+    function updateBorrowLivePreview(d) {
+      const wrap = document.getElementById('borrowLivePreview');
+      if (!wrap || !d || !d.me) return;
+      const inp = document.getElementById('borrowLoanAmount');
+      const raw = inp ? inp.value : '';
+      const amt = parseNumInput(raw);
+      const hasAmt = Number.isFinite(amt) && amt >= 1;
+      const pv = computeBorrowPreview(d, hasAmt ? amt : 0);
+      const maxB = Number(d.me.account.maxBorrowable || 0);
+      const overCap = hasAmt && amt > maxB + 0.0001;
+
+      const rateValEl = document.getElementById('borrowPreviewRate');
+      const rateSubEl = document.getElementById('borrowPreviewRateSub');
+      const colValEl = document.getElementById('borrowPreviewCol');
+      const colSubEl = document.getElementById('borrowPreviewColSub');
+      const payValEl = document.getElementById('borrowPreviewPayoff');
+      const paySubEl = document.getElementById('borrowPreviewPayoffSub');
+      if (!rateValEl || !colValEl || !payValEl) return;
+
+      rateValEl.textContent = (pv.effRateBps / 100).toFixed(2) + '% / day';
+      if (rateSubEl) rateSubEl.textContent = pv.rateFormula;
+
+      if (!hasAmt) {
+        colValEl.className = 'v muted';
+        colValEl.textContent = pv.earnedUncol > 0 ? ('0 CC up to ' + fmtNum(pv.earnedUncol)) : 'Deposit-backed';
+        if (colSubEl) colSubEl.textContent = pv.tier.collateralMultiplier + '× deposit multiplier';
+        payValEl.className = 'v muted';
+        payValEl.textContent = 'Enter an amount';
+        if (paySubEl) paySubEl.textContent = 'Live 1d & ' + pv.termDays + 'd payoff estimate';
+        return;
+      }
+
+      if (overCap) {
+        colValEl.className = 'v neg';
+        colValEl.textContent = 'Over limit';
+        if (colSubEl) colSubEl.textContent = 'Max available: ' + fmtNum(maxB) + ' CC';
+      } else if (pv.collateralReq > 0) {
+        colValEl.className = 'v gold';
+        colValEl.textContent = fmtNum(pv.collateralReq) + ' CC';
+        if (colSubEl) colSubEl.textContent = 'Locked until full payoff';
+      } else {
+        colValEl.className = 'v pos';
+        colValEl.textContent = '0 CC';
+        if (colSubEl) colSubEl.textContent = 'Uncollateralized';
+      }
+
+      payValEl.className = 'v gold';
+      payValEl.textContent = fmtNum(pv.fullTotal) + ' CC';
+      if (paySubEl) paySubEl.textContent = '1d: ' + fmtNum(pv.day1Total) + ' · ' + pv.termDays + 'd term';
+    }
+
     function renderMyLoanActionPanel(d) {
       const card = document.getElementById('myLoanActionCard');
       const title = document.getElementById('myLoanActionTitle');
@@ -854,12 +971,14 @@ ${API_DOCS_PAGE_HTML}
       const body = document.getElementById('myLoanActionBody');
       if (!card || !d.me) {
         if (card) card.classList.add('hidden');
+        state.loanPanelMode = null;
         return;
       }
       card.classList.remove('hidden');
 
       const openLoan = d.me.openLoan;
       if (openLoan) {
+        const nextMode = 'repay:' + openLoan.id;
         const cap = openLoan.depositRepayCapacity || {
           totalDeposits: d.me.account.total ?? 0,
           collateralLocked: d.me.account.collateralLocked ?? 0,
@@ -871,19 +990,9 @@ ${API_DOCS_PAGE_HTML}
         if (!state.repaySource) {
           state.repaySource = !d.me.hasClodToken && cap.maxAmount > 0 ? 'deposits' : 'wallet';
         }
-        const prevAmtInput = document.getElementById('repayLoanAmount');
-        const activeFocus = document.activeElement && document.activeElement.id === 'repayLoanAmount';
-        const preservedAmt = prevAmtInput && activeFocus ? prevAmtInput.value : null;
-
-        title.textContent = 'Active Loan #' + openLoan.id;
-        limitLabel.textContent = 'Current payoff · ' + fmtNum(openLoan.totalOwed) + ' CC';
+        const src = state.repaySource === 'deposits' ? 'deposits' : 'wallet';
         const msLeft = new Date(openLoan.dueAt).getTime() - Date.now();
         const dueStr = msLeft >= 0 ? 'Due in ' + fmtDuration(msLeft) : 'Overdue by ' + fmtDuration(msLeft);
-        const src = state.repaySource === 'deposits' ? 'deposits' : 'wallet';
-        const defaultAmt = preservedAmt !== null
-          ? preservedAmt
-          : formatNumForInput(src === 'deposits' ? Math.min(openLoan.totalOwed, cap.maxAmount || openLoan.totalOwed) : openLoan.totalOwed);
-
         const canRepayNow = src === 'deposits' ? cap.maxAmount > 0 : Boolean(d.me.hasClodToken);
         const canPayFullNow = src === 'deposits' ? Boolean(cap.canPayFull) : Boolean(d.me.hasClodToken);
         const buildHint = (mode) => {
@@ -904,7 +1013,6 @@ ${API_DOCS_PAGE_HTML}
           const wb = d.me.account.clodWalletBalance;
           return 'Repay from Clod wallet' + (typeof wb === 'number' ? ' · Balance ' + fmtNum(wb) + ' CC' : '') + '. Pay Full closes to 0.00 in one click.';
         };
-
         const appliedRateBps = openLoan.status === 'defaulted'
           ? (openLoan.defaultDailyRateBps ?? 10000)
           : (openLoan.dailyRateBps ?? 0);
@@ -912,39 +1020,71 @@ ${API_DOCS_PAGE_HTML}
           ? ((appliedRateBps / 100).toFixed(2) + '% / day · default rate')
           : ((appliedRateBps / 100).toFixed(2) + '% / day · locked');
 
-        body.innerHTML = \`
-          <div class="grid-4" style="margin-bottom:14px;">
-            <div class="mini-stat"><div class="k">Remaining Principal</div><div class="v">\${fmtNum(openLoan.remainingPrincipal)}</div></div>
-            <div class="mini-stat"><div class="k">Accrued Interest</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}">\${fmtNum(openLoan.accruedInterest)}</div><div class="muted" style="font-size:11px;margin-top:4px;">\${esc(appliedRateNote)}</div></div>
-            <div class="mini-stat"><div class="k">Locked Collateral</div><div class="v \${openLoan.collateralRequired > 0 ? 'gold' : 'muted'}">\${fmtNum(openLoan.collateralRequired)}</div></div>
-            <div class="mini-stat"><div class="k">Deadline</div><div class="v \${msLeft < 0 ? 'neg' : ''}" style="font-size:0.9rem;">\${esc(dueStr)}</div></div>
-          </div>
-          <form id="repayLoanForm" class="action-row" style="flex-wrap:wrap;align-items:center;">
-            <label for="repaySourceSelect" class="muted" style="font-size:12px;white-space:nowrap;">Pay from:</label>
-            <select id="repaySourceSelect" class="select" style="min-width:170px;">
-              <option value="wallet"\${src === 'wallet' ? ' selected' : ''}>Wallet</option>
-              <option value="deposits"\${src === 'deposits' ? ' selected' : ''}>GoonBank deposits</option>
-            </select>
-            <input type="text" inputmode="decimal" data-comma-num="1" id="repayLoanAmount" class="input" value="\${esc(defaultAmt)}" placeholder="Repayment amount" autocomplete="off" required />
-            <button type="submit" class="btn" id="repayLoanBtn" \${canRepayNow ? '' : 'disabled'}>Repay</button>
-            <button type="button" class="btn" id="payFullLoanBtn" \${canPayFullNow ? '' : 'disabled'}>Pay Full</button>
-            <button type="button" class="btn ghost" id="inspectMyLoanBtn">Full History</button>
-          </form>
-          <div id="repayScoreImpactWrap" style="margin-top:10px;">\${buildRepayScoreImpactHtml(openLoan, parseNumInput(defaultAmt), false)}</div>
-          <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
-          <p id="repaySourceHint" class="muted" style="font-size:12px;margin-top:8px;">\${esc(buildHint(src))}</p>
-        \`;
+        title.textContent = 'Active Loan #' + openLoan.id;
+        limitLabel.textContent = 'Current payoff · ' + fmtNum(openLoan.totalOwed) + ' CC';
 
-        if (activeFocus) {
-          const inp = document.getElementById('repayLoanAmount');
-          if (inp) inp.focus();
-        }
-
-        const refreshRepayImpact = () => {
+        if (state.loanPanelMode === nextMode && document.getElementById('repayLoanForm')) {
+          const setEl = (id, text, cls) => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.textContent = text;
+            if (cls) el.className = cls;
+          };
+          setEl('repayPrincipalVal', fmtNum(openLoan.remainingPrincipal));
+          setEl('repayInterestVal', fmtNum(openLoan.accruedInterest), 'v ' + (openLoan.status === 'defaulted' ? 'neg' : 'gold'));
+          setEl('repayInterestNote', appliedRateNote);
+          setEl('repayCollateralVal', fmtNum(openLoan.collateralRequired), 'v ' + (openLoan.collateralRequired > 0 ? 'gold' : 'muted'));
+          setEl('repayDueVal', dueStr, 'v ' + (msLeft < 0 ? 'neg' : ''));
+          setEl('repaySourceHint', buildHint(src));
+          const repayBtn = document.getElementById('repayLoanBtn');
+          const fullBtn = document.getElementById('payFullLoanBtn');
+          if (repayBtn) repayBtn.disabled = !canRepayNow;
+          if (fullBtn) fullBtn.disabled = !canPayFullNow;
           const wrap = document.getElementById('repayScoreImpactWrap');
           const inp = document.getElementById('repayLoanAmount');
           if (wrap && inp) {
             wrap.innerHTML = buildRepayScoreImpactHtml(openLoan, parseNumInput(inp.value) || 0, false);
+          }
+          return;
+        }
+
+        state.loanPanelMode = nextMode;
+        const defaultAmt = state.repayDraft !== null
+          ? state.repayDraft
+          : formatNumForInput(src === 'deposits' ? Math.min(openLoan.totalOwed, cap.maxAmount || openLoan.totalOwed) : openLoan.totalOwed);
+
+        body.innerHTML = \`
+          <div class="loan-terms-grid" style="margin-bottom:16px;">
+            <div class="loan-term-cell"><div class="k">Remaining Principal</div><div class="v" id="repayPrincipalVal">\${fmtNum(openLoan.remainingPrincipal)}</div></div>
+            <div class="loan-term-cell"><div class="k">Accrued Interest</div><div class="v \${openLoan.status === 'defaulted' ? 'neg' : 'gold'}" id="repayInterestVal">\${fmtNum(openLoan.accruedInterest)}</div><div class="muted" style="font-size:11px;margin-top:3px;" id="repayInterestNote">\${esc(appliedRateNote)}</div></div>
+            <div class="loan-term-cell"><div class="k">Locked Collateral</div><div class="v \${openLoan.collateralRequired > 0 ? 'gold' : 'muted'}" id="repayCollateralVal">\${fmtNum(openLoan.collateralRequired)}</div></div>
+            <div class="loan-term-cell"><div class="k">Deadline</div><div class="v \${msLeft < 0 ? 'neg' : ''}" id="repayDueVal" style="font-size:0.92rem;">\${esc(dueStr)}</div></div>
+          </div>
+          <form id="repayLoanForm" class="loan-borrow-row">
+            <select id="repaySourceSelect" class="select loan-source-select" aria-label="Repayment source">
+              <option value="wallet"\${src === 'wallet' ? ' selected' : ''}>From Wallet</option>
+              <option value="deposits"\${src === 'deposits' ? ' selected' : ''}>From Deposits</option>
+            </select>
+            <div class="loan-amount-wrap">
+              <input type="text" inputmode="decimal" data-comma-num="1" id="repayLoanAmount" class="loan-amount-input" value="\${esc(defaultAmt)}" placeholder="0" autocomplete="off" required />
+              <span class="loan-amount-unit">CC</span>
+            </div>
+            <button type="submit" class="btn" id="repayLoanBtn" \${canRepayNow ? '' : 'disabled'}>Repay</button>
+            <button type="button" class="btn" id="payFullLoanBtn" \${canPayFullNow ? '' : 'disabled'}>Pay Full</button>
+            <button type="button" class="btn ghost" id="inspectMyLoanBtn">History</button>
+          </form>
+          <div id="repayScoreImpactWrap" style="margin-top:12px;">\${buildRepayScoreImpactHtml(openLoan, parseNumInput(defaultAmt), false)}</div>
+          <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
+          <p id="repaySourceHint" class="muted" style="font-size:12px;margin-top:10px;">\${esc(buildHint(src))}</p>
+        \`;
+
+        const refreshRepayImpact = () => {
+          const latestLoan = state.data?.me?.openLoan || openLoan;
+          const wrap = document.getElementById('repayScoreImpactWrap');
+          const inp = document.getElementById('repayLoanAmount');
+          if (inp) state.repayDraft = inp.value;
+          if (wrap && inp) {
+            wrap.innerHTML = buildRepayScoreImpactHtml(latestLoan, parseNumInput(inp.value) || 0, false);
           }
         };
 
@@ -952,20 +1092,25 @@ ${API_DOCS_PAGE_HTML}
 
         const srcSelect = document.getElementById('repaySourceSelect');
         srcSelect.addEventListener('change', () => {
+          const latestLoan = state.data?.me?.openLoan || openLoan;
+          const latestCap = latestLoan.depositRepayCapacity || cap;
+          const hasTok = Boolean(state.data?.me?.hasClodToken);
           state.repaySource = srcSelect.value === 'deposits' ? 'deposits' : 'wallet';
           const isDep = state.repaySource === 'deposits';
           const repayBtn = document.getElementById('repayLoanBtn');
           const fullBtn = document.getElementById('payFullLoanBtn');
           const amtInput = document.getElementById('repayLoanAmount');
-          repayBtn.disabled = isDep ? cap.maxAmount <= 0 : !d.me.hasClodToken;
-          fullBtn.disabled = isDep ? !cap.canPayFull : !d.me.hasClodToken;
-          amtInput.value = formatNumForInput(isDep ? Math.min(openLoan.totalOwed, cap.maxAmount || openLoan.totalOwed) : openLoan.totalOwed);
+          repayBtn.disabled = isDep ? latestCap.maxAmount <= 0 : !hasTok;
+          fullBtn.disabled = isDep ? !latestCap.canPayFull : !hasTok;
+          amtInput.value = formatNumForInput(isDep ? Math.min(latestLoan.totalOwed, latestCap.maxAmount || latestLoan.totalOwed) : latestLoan.totalOwed);
+          state.repayDraft = amtInput.value;
           document.getElementById('repaySourceHint').textContent = buildHint(state.repaySource);
           refreshRepayImpact();
         });
 
         document.getElementById('inspectMyLoanBtn').addEventListener('click', () => {
-          renderLoanDetailCard(openLoan, d.me.account, []);
+          const latestLoan = state.data?.me?.openLoan || openLoan;
+          renderLoanDetailCard(latestLoan, state.data?.me?.account || d.me.account, []);
         });
 
         document.getElementById('payFullLoanBtn').addEventListener('click', async () => {
@@ -976,6 +1121,7 @@ ${API_DOCS_PAGE_HTML}
           repayBtn.disabled = true;
           try {
             const res = await apiMutate('POST', '/api/actions/repay', { payFull: true, source: mode });
+            state.repayDraft = null;
             const scoreSuffix = formatGoonScoreChangeSuffix(res.goonScoreChange);
             const msg = res.queued
               ? res.message
@@ -1013,6 +1159,7 @@ ${API_DOCS_PAGE_HTML}
           fullBtn.disabled = true;
           try {
             const res = await apiMutate('POST', '/api/actions/repay', { amount: amt, source: mode });
+            state.repayDraft = null;
             const scoreSuffix = formatGoonScoreChangeSuffix(res.goonScoreChange);
             const msg = res.queued
               ? res.message
@@ -1036,44 +1183,105 @@ ${API_DOCS_PAGE_HTML}
           }
         });
       } else {
-        const clodOffline = d.clod.circuitState && d.clod.circuitState !== 'closed';
+        const clodOffline = Boolean(d.clod.circuitState && d.clod.circuitState !== 'closed');
         const maxB = Number(d.me.account.maxBorrowable || 0);
+        const termDays = Number(d.config?.loans?.termDays || 7);
         title.textContent = 'Borrow from Treasury';
         limitLabel.textContent = clodOffline
           ? 'Paused during Clod outage'
           : ('Max borrowable · ' + fmtNum(maxB) + ' CC');
+
+        const footText = clodOffline
+          ? 'New loans resume automatically once Clod API recovers.'
+          : (d.me.account.earnedUncollateralizedCap > 0
+            ? 'Disburses directly to your Clod wallet · Locked ' + termDays + 'd · Repay anytime · Earned uncollateralized ' + fmtNum(d.me.account.earnedUncollateralizedCap) + ' / ' + fmtNum(d.me.account.tierUncollateralizedCap ?? d.me.account.goonScore.tier.uncollateralizedCap) + ' CC.'
+            : 'Disburses directly to your Clod wallet · Locked ' + termDays + 'd · Repay anytime from Wallet or GoonBank deposits.');
+
+        if (state.loanPanelMode === 'borrow' && document.getElementById('borrowLoanForm')) {
+          const inp = document.getElementById('borrowLoanAmount');
+          const submitBtn = document.getElementById('borrowLoanBtn');
+          const footEl = document.getElementById('borrowFootNote');
+          if (inp) {
+            inp.placeholder = clodOffline ? 'Paused while Clod is offline' : ('0 – ' + fmtNum(maxB));
+            inp.disabled = clodOffline;
+          }
+          if (submitBtn) submitBtn.disabled = clodOffline || maxB <= 0;
+          document.querySelectorAll('.borrow-qf').forEach((btn) => {
+            btn.disabled = clodOffline || maxB <= 0;
+          });
+          if (footEl) footEl.textContent = footText;
+          updateBorrowLivePreview(d);
+          return;
+        }
+
+        state.loanPanelMode = 'borrow';
         body.innerHTML = \`
-          <form id="borrowLoanForm" class="action-row" style="flex-wrap:wrap;align-items:center;">
-            <input type="text" inputmode="decimal" data-comma-num="1" id="borrowLoanAmount" class="input" placeholder="\${clodOffline ? 'Clod API offline · new loans paused' : ('Loan amount · max ' + fmtNum(maxB))}" autocomplete="off" \${clodOffline ? 'disabled' : 'required'} />
-            <span class="runner-quick-group">
-              <button type="button" class="btn ghost runner-qf borrow-qf" data-bqf="0.25" \${!clodOffline && maxB > 0 ? '' : 'disabled'}>25%</button>
-              <button type="button" class="btn ghost runner-qf borrow-qf" data-bqf="0.5" \${!clodOffline && maxB > 0 ? '' : 'disabled'}>50%</button>
-              <button type="button" class="btn ghost runner-qf borrow-qf" data-bqf="1" \${!clodOffline && maxB > 0 ? '' : 'disabled'}>Max</button>
-            </span>
-            <button type="submit" class="btn" id="borrowLoanBtn" \${!clodOffline && maxB > 0 ? '' : 'disabled'}>Borrow Now</button>
+          <form id="borrowLoanForm" class="loan-borrow-shell">
+            <div class="loan-borrow-row">
+              <div class="loan-amount-wrap">
+                <input type="text" inputmode="decimal" data-comma-num="1" id="borrowLoanAmount" class="loan-amount-input" value="\${esc(state.borrowDraft)}" placeholder="\${clodOffline ? 'Paused while Clod is offline' : ('0 – ' + fmtNum(maxB))}" autocomplete="off" \${clodOffline ? 'disabled' : 'required'} />
+                <span class="loan-amount-unit">CC</span>
+              </div>
+              <div class="runner-quick-group">
+                <button type="button" class="btn ghost runner-qf borrow-qf" data-bqf="0.25" \${!clodOffline && maxB > 0 ? '' : 'disabled'}>25%</button>
+                <button type="button" class="btn ghost runner-qf borrow-qf" data-bqf="0.5" \${!clodOffline && maxB > 0 ? '' : 'disabled'}>50%</button>
+                <button type="button" class="btn ghost runner-qf borrow-qf" data-bqf="1" \${!clodOffline && maxB > 0 ? '' : 'disabled'}>Max</button>
+              </div>
+              <button type="submit" class="btn loan-borrow-cta" id="borrowLoanBtn" \${!clodOffline && maxB > 0 ? '' : 'disabled'}>Borrow Now</button>
+            </div>
+            <div id="borrowLivePreview" class="loan-preview-strip">
+              <div class="loan-preview-item">
+                <div class="k">Locked Rate</div>
+                <div class="v" id="borrowPreviewRate">—</div>
+                <div class="s" id="borrowPreviewRateSub">—</div>
+              </div>
+              <div class="loan-preview-item">
+                <div class="k">Collateral Needed</div>
+                <div class="v" id="borrowPreviewCol">—</div>
+                <div class="s" id="borrowPreviewColSub">—</div>
+              </div>
+              <div class="loan-preview-item">
+                <div class="k">Est. Payoff</div>
+                <div class="v" id="borrowPreviewPayoff">—</div>
+                <div class="s" id="borrowPreviewPayoffSub">—</div>
+              </div>
+            </div>
           </form>
           <div id="loanActionFeedback" class="inline-status" style="margin-top:10px;"></div>
-          <p class="muted" style="font-size:12px;margin-top:8px;">\${clodOffline ? 'New loans resume once Clod API recovers.' : (d.me.account.earnedUncollateralizedCap > 0 ? 'Disburses to your Clod wallet at your current rate, locked 7d · Earned uncollateralized ' + fmtNum(d.me.account.earnedUncollateralizedCap) + ' / ' + fmtNum(d.me.account.tierUncollateralizedCap ?? d.me.account.goonScore.tier.uncollateralizedCap) + '.' : 'Disburses to your Clod wallet at your current rate, locked 7d · Collateral limit factors in unlocked deposits and the pool unsecured cap.')}</p>
+          <p class="muted" id="borrowFootNote" style="font-size:12px;margin-top:10px;">\${esc(footText)}</p>
         \`;
+
+        updateBorrowLivePreview(d);
+
+        document.getElementById('borrowLoanAmount')?.addEventListener('input', (e) => {
+          state.borrowDraft = e.target.value;
+          if (state.data) updateBorrowLivePreview(state.data);
+        });
 
         document.querySelectorAll('.borrow-qf').forEach((btn) => {
           btn.addEventListener('click', () => {
+            const latestMax = Number(state.data?.me?.account?.maxBorrowable || 0);
             const frac = Number(btn.dataset.bqf) || 1;
-            const val = Math.floor(maxB * frac * 100) / 100;
+            const val = Math.floor(latestMax * frac * 100) / 100;
             const inp = document.getElementById('borrowLoanAmount');
-            if (inp && val > 0) inp.value = formatNumForInput(val);
+            if (inp && val > 0) {
+              inp.value = formatNumForInput(val);
+              state.borrowDraft = inp.value;
+              if (state.data) updateBorrowLivePreview(state.data);
+            }
           });
         });
 
         document.getElementById('borrowLoanForm').addEventListener('submit', (e) => {
           e.preventDefault();
+          const latestMax = Number(state.data?.me?.account?.maxBorrowable || 0);
           const amt = parseNumInput(document.getElementById('borrowLoanAmount').value);
           if (!Number.isFinite(amt) || amt < 1) {
-            showInlineStatus('loanActionFeedback', 'Enter a valid loan amount.', 'error');
+            showInlineStatus('loanActionFeedback', 'Enter a valid loan amount of at least 1 CC.', 'error');
             return;
           }
-          if (amt > maxB + 0.0001) {
-            showInlineStatus('loanActionFeedback', 'Amount exceeds your max borrowable limit of ' + fmtNum(maxB) + ' CC.', 'error');
+          if (amt > latestMax + 0.0001) {
+            showInlineStatus('loanActionFeedback', 'Amount exceeds your max borrowable limit of ' + fmtNum(latestMax) + ' CC.', 'error');
             return;
           }
           openBorrowConfirmModal(amt);
@@ -1085,48 +1293,14 @@ ${API_DOCS_PAGE_HTML}
 
     function closeBorrowConfirmModal() {
       pendingBorrowAmount = null;
-      document.getElementById('borrowConfirmModal')?.classList.remove('open');
+      document.getElementById('borrowConfirmModal')?.classList.remove('show');
     }
 
     function openBorrowConfirmModal(amt) {
       const d = state.data;
       if (!d || !d.me) return;
-      const acct = d.me.account;
-      const lt = d.config?.loans ?? { termDays: 7, defaultDailyRateBps: 10000, poolUtilizationCap: 0.75 };
-      const termDays = Number(lt.termDays || 7);
-      const tier = acct.goonScore?.tier || getLoanTiers()[1] || getLoanTiers()[0];
-      const lpPricing = d.config?.loanPricing || { fedBaseDailyRateBps: d.fed?.policyDailyRateBps ?? 100, utilizationSurchargeBps: 0 };
-      const fedBps = typeof tier.fedBaseDailyRateBps === 'number' ? tier.fedBaseDailyRateBps : (lpPricing.fedBaseDailyRateBps ?? 100);
-      const spreadBps = typeof tier.spreadOverFedBps === 'number' ? tier.spreadOverFedBps : Math.max(0, tier.dailyRateBps - fedBps);
-
-      // Compute mid-utilization surcharge matching underwriteAndReserveLoan
-      const pool = d.loanPool;
-      let surchargeBps = typeof tier.utilizationSurchargeBps === 'number' ? tier.utilizationSurchargeBps : (lpPricing.utilizationSurchargeBps ?? 0);
-      if (pool && pool.totalLoanPool > 0) {
-        const preUtil = Number(pool.utilizationPct || 0);
-        const postUtil = ((Number(pool.outstandingPrincipal || 0) + amt) / pool.totalLoanPool) * 100;
-        const midUtil = (preUtil + postUtil) / 2;
-        surchargeBps = midUtil > 50 ? Math.min(250, Math.round((midUtil - 50) * 10)) : 0;
-      }
-
-      const effRateBps = fedBps + spreadBps + surchargeBps;
-      const effRate = effRateBps / 10000;
-      const rateFormula = 'Fed Policy ' + (fedBps / 100).toFixed(2) + '% + ' + (spreadBps / 100).toFixed(0) + '% spread' +
-        (surchargeBps > 0 ? (' + ' + (surchargeBps / 100).toFixed(2) + '% utilization') : '');
-
-      const earnedUncol = Number(acct.earnedUncollateralizedCap || 0);
-      const totalPool = Number(pool?.totalLoanPool || 0);
-      const maxUnsecured = totalPool > 0 ? Math.max(earnedUncol, Math.floor(totalPool * 0.25)) : earnedUncol;
-      const mult = Number(tier.collateralMultiplier || 5);
-      const collateralReq = amt <= earnedUncol
-        ? 0
-        : Math.max(Math.ceil((amt / mult) * 100) / 100, Math.max(0, Math.round((amt - maxUnsecured) * 100) / 100));
-
-      const day1Total = Math.round(amt * (1 + effRate) * 100) / 100;
-      const day1Int = Math.max(0, Math.round((day1Total - amt) * 100) / 100);
-      const fullTotal = Math.round(amt * Math.pow(1 + effRate, termDays) * 100) / 100;
-      const fullInt = Math.max(0, Math.round((fullTotal - amt) * 100) / 100);
-      const dueIso = new Date(Date.now() + termDays * 86400000).toISOString();
+      const pv = computeBorrowPreview(d, amt);
+      const { lt, termDays, effRateBps, rateFormula, collateralReq, day1Total, day1Int, fullTotal, fullInt, dueIso } = pv;
 
       pendingBorrowAmount = amt;
       const body = document.getElementById('borrowConfirmBody');
@@ -1177,7 +1351,7 @@ ${API_DOCS_PAGE_HTML}
             '<li>If unpaid after ' + termDays + ' days, the loan defaults at ' + (lt.defaultDailyRateBps / 100) + '%/day, locked collateral is seized, and future deposits are garnished.</li>' +
           '</ul>';
       }
-      document.getElementById('borrowConfirmModal')?.classList.add('open');
+      document.getElementById('borrowConfirmModal')?.classList.add('show');
     }
 
     async function inspectLoanById(loanId) {
@@ -1889,6 +2063,7 @@ ${API_DOCS_CLIENT_SCRIPT}
       if (formBtn) formBtn.disabled = true;
       try {
         const res = await apiMutate('POST', '/api/actions/borrow', { amount: amt });
+        state.borrowDraft = '';
         closeBorrowConfirmModal();
         showInlineStatus('loanActionFeedback', 'Loan #' + res.loan.id + ' for ' + fmtNum(amt) + ' CC disbursed to your Clod wallet.', 'ok');
         await load();

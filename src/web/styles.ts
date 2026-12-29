@@ -1155,6 +1155,156 @@ export const DASHBOARD_STYLES = `
     .mini-stat .v { font-family: var(--font-mono); font-size: 1rem; font-weight: 600; color: var(--text-0); }
     .mini-stat .v.sm-inline { font-size: 0.9rem; }
 
+    /* Clean Loan Borrow / Repay Action Layout */
+    .loan-borrow-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .loan-borrow-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .loan-source-select {
+      min-width: 148px;
+      height: 44px;
+    }
+    .loan-amount-wrap {
+      position: relative;
+      flex: 1 1 220px;
+      min-width: 180px;
+      display: flex;
+      align-items: center;
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 0 12px 0 14px;
+      height: 44px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .loan-amount-wrap:focus-within {
+      border-color: var(--gold);
+      box-shadow: 0 0 0 3px rgba(212, 168, 67, 0.14);
+    }
+    .loan-amount-input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-0);
+      font-family: var(--font-mono);
+      font-size: 16px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      padding: 0;
+    }
+    .loan-amount-input::placeholder {
+      color: var(--text-2);
+      font-weight: 400;
+      font-size: 13.5px;
+    }
+    .loan-amount-unit {
+      margin-left: 8px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-2);
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .loan-borrow-cta {
+      height: 44px;
+      padding: 0 20px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .loan-preview-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0;
+      background: rgba(7, 9, 11, 0.55);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .loan-preview-item {
+      padding: 11px 14px;
+      min-width: 0;
+    }
+    .loan-preview-item + .loan-preview-item {
+      border-left: 1px solid var(--border);
+    }
+    .loan-preview-item .k {
+      font-size: 11px;
+      color: var(--text-2);
+      margin-bottom: 3px;
+    }
+    .loan-preview-item .v {
+      font-family: var(--font-mono);
+      font-size: 0.98rem;
+      font-weight: 600;
+      color: var(--text-0);
+      font-variant-numeric: tabular-nums;
+    }
+    .loan-preview-item .s {
+      font-size: 11px;
+      color: var(--text-2);
+      margin-top: 2px;
+      line-height: 1.3;
+    }
+    .loan-terms-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0;
+      background: var(--bg-0);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .loan-term-cell {
+      padding: 12px 14px;
+      min-width: 0;
+    }
+    .loan-term-cell + .loan-term-cell {
+      border-left: 1px solid var(--border);
+    }
+    .loan-term-cell .k {
+      font-size: 11px;
+      color: var(--text-2);
+      margin-bottom: 4px;
+    }
+    .loan-term-cell .v {
+      font-family: var(--font-mono);
+      font-size: 1.02rem;
+      font-weight: 600;
+      color: var(--text-0);
+      font-variant-numeric: tabular-nums;
+    }
+    @media (max-width: 720px) {
+      .loan-preview-strip {
+        grid-template-columns: 1fr;
+      }
+      .loan-preview-item + .loan-preview-item {
+        border-left: none;
+        border-top: 1px solid var(--border);
+      }
+      .loan-terms-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .loan-term-cell:nth-child(3) {
+        border-left: none;
+        border-top: 1px solid var(--border);
+      }
+      .loan-term-cell:nth-child(4) {
+        border-top: 1px solid var(--border);
+      }
+      .loan-borrow-cta {
+        width: 100%;
+      }
+    }
+
     .detail-box { display: none; margin-bottom: 20px; }
     .detail-box.show { display: block; }
     .copy-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
@@ -1173,7 +1323,8 @@ export const DASHBOARD_STYLES = `
       justify-content: center;
       padding: 16px;
     }
-    .modal-backdrop.show {
+    .modal-backdrop.show,
+    .modal-backdrop.open {
       display: flex;
     }
     .modal-dialog {
